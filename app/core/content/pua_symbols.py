@@ -24,6 +24,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from app.core.content import pua_structure
+
 __all__ = ["MATH_TYPE_SYMBOLS", "ArrowRun", "bind_vector_arrows", "font_family",
            "map_char", "map_text", "page_chars", "read_char"]
 
@@ -202,6 +204,10 @@ def _font_name(textpage: Any, index: int) -> str:
 
 _ARROW_HEAD = "\uf072"
 _ARROW_SHAFT = "\uf075"
+# PMExtra 的整支箭头与双字母箭头（600dpi 目检：F029 单字母、F097 头、F099 杆）。
+# 只在结构层开关打开时认，关掉即回旧行为。
+_PM_ARROW_HEADS = {"\uf029", "\uf097"}
+_PM_ARROW_SHAFTS = {"\uf099"}
 # 箭杆段与箭头的纵向中心差、横向缝隙容差（点）：600dpi 实测同带缝隙 ≤0.5pt。
 _SHAFT_Y_TOL_PT = 0.6
 _SHAFT_GAP_PT = 2.0
@@ -225,13 +231,29 @@ class ArrowRun:
 
 
 def _arrow_family(font_name: str | None) -> str:
-    """箭头字形认 MT-Extra 与 KingsoftExtra 两族；查表层族门控不受影响。"""
+    """箭头字形认 MT-Extra、KingsoftExtra 与 PMExtra 三族；查表层族门控不受影响。"""
     name = (font_name or "").lower()
     if "mt-extra" in name:
         return MT_EXTRA
     if "kingsoftextra" in name:
         return KINGSOFT_EXTRA
+    if "pmextra" in name:
+        return PM_EXTRA
     return ""
+
+
+def _arrow_heads(font_name: str | None) -> set[str]:
+    if (_arrow_family(font_name) == PM_EXTRA
+            and pua_structure.ENABLE_PUA_STRUCTURE):
+        return _PM_ARROW_HEADS
+    return {_ARROW_HEAD}
+
+
+def _arrow_shafts(font_name: str | None) -> set[str]:
+    if (_arrow_family(font_name) == PM_EXTRA
+            and pua_structure.ENABLE_PUA_STRUCTURE):
+        return _PM_ARROW_SHAFTS
+    return {_ARROW_SHAFT}
 
 
 def page_chars(textpage: Any, total: int) -> list[tuple[str, tuple | None, str]]:
@@ -249,7 +271,7 @@ def page_chars(textpage: Any, total: int) -> list[tuple[str, tuple | None, str]]
                 box = values
         font = _font_name(textpage, index) if "\uf000" <= char <= "\uf0ff" else ""
         items.append((char, box, font))
-    return items
+    return pua_structure.decode_mirrors(textpage, items)
 
 
 def bind_vector_arrows(
@@ -263,14 +285,15 @@ def bind_vector_arrows(
     skip: set[int] = set()
     claimed: set[int] = set()
     anchors = [index for index, (char, box, font) in enumerate(items)
-               if char == _ARROW_HEAD and box is not None and _arrow_family(font)]
+               if char in _arrow_heads(font) and box is not None
+               and _arrow_family(font)]
     for anchor in anchors:
         family = _arrow_family(items[anchor][2])
         left, bottom, right, top = items[anchor][1]
         center_y = (bottom + top) / 2
         arrows = {anchor}
         shafts = [index for index, (char, box, font) in enumerate(items)
-                  if char == _ARROW_SHAFT and box is not None
+                  if char in _arrow_shafts(font) and box is not None
                   and _arrow_family(font) == family and index not in skip]
         grew = True
         while grew:
@@ -303,7 +326,8 @@ def bind_vector_arrows(
             claimed.update(run)
             consumed = arrows | set(run)
         arrow_ids = [index for index in consumed
-                     if items[index][0] in (_ARROW_HEAD, _ARROW_SHAFT)]
+                     if items[index][0] in {_ARROW_HEAD, _ARROW_SHAFT,
+                                            *_PM_ARROW_HEADS, *_PM_ARROW_SHAFTS}]
         for index in arrow_ids:
             for neighbor in (index - 1, index + 1):
                 if not 0 <= neighbor < len(items) or items[neighbor][0] != " ":
@@ -312,20 +336,25 @@ def bind_vector_arrows(
                 if space_box is None or space_box[2] - space_box[0] <= _ZERO_WIDTH_PT:
                     consumed.add(neighbor)
         skip.update(consumed - set(starts))
+    pua_structure.bind_accents(items, starts, skip)
     return starts, skip
 
 
 def _base_run(items: list[tuple[str, tuple | None, str]], anchor: int,
-              span: tuple[float, float, float, float]) -> tuple[list[int] | None, tuple | None]:
+              span: tuple[float, float, float, float],
+              look_ahead: bool = False) -> tuple[list[int] | None, tuple | None]:
     """箭头跨度正下方找最长的连续字母数字 run；找不到交 (None, None)。
 
-    只看锚点之前的下标（实测基字符都排在箭头前）；下标连续天然保证 run
+    箭头基字符实测都排在箭头前；帽子的字形有时先于基字符入流（I1 实测
+    隔 31 个下标），look_ahead=True 才双向找。下标连续天然保证 run
     不跨 \\r\\n。空字形（无 Unicode 映射）不是字母数字，自动排除。
     """
     left, bottom, right, _top = span
     width = right - left
     candidates: list[int] = []
-    for index in range(anchor):
+    for index in range(len(items) if look_ahead else anchor):
+        if index == anchor:
+            continue
         char, box, _font = items[index]
         if box is None or len(char) != 1 or not char.isascii() or not char.isalnum():
             continue
