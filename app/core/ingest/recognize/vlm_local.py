@@ -19,6 +19,7 @@ import urllib.request
 from typing import Any, Callable
 
 from app.core import wire
+from app.core.content import vlm_notation
 from app.core.ingest.recognize import shared as recognize_shared
 
 logger = logging.getLogger(__name__)
@@ -188,12 +189,13 @@ def recognize_image(png: bytes, endpoint: dict[str, str], *,
         return outcome
     text = str(outcome["text"])
     if kind == "formula":
-        return {"ok": True, "latex": text.strip().strip("$").strip(),
+        return {"ok": True, "latex": vlm_notation.normalize_formula(text),
                 "detail": "本地 VLM 公式已转写"}
     question = _question_json(text)
     if question is None or not str(question.get("stem") or "").strip():
         return {"ok": False, "detail": "本地 VLM 返回的不是可解析的题目 JSON"}
-    return {"ok": True, "question": question, "detail": "本地 VLM 已识别"}
+    return {"ok": True, "question": vlm_notation.normalize_question(question),
+            "detail": "本地 VLM 已识别"}
 
 
 def recognize_image_recovering(png: bytes, endpoint: dict[str, str], *,
