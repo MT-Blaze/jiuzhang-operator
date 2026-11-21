@@ -8,23 +8,29 @@ post/cmap/name 表，没有 glyph 名，也**不能**套通用 Adobe Symbol 表�
 
 查表钥匙是 (字体族, 码位) 两样：字体基名含 ``SymbolMT`` / ``MT-Extra`` 才查，
 其余家族（WPS-Kingsoft、PMExtra 等）与普通私有区字符一律原样保留。
+向量箭头（F072）是重音字形，查表定不了基字符，交给 ``bind_vector_arrows``
+按坐标绑定（MT-Extra 与 KingsoftExtra 两族都认）。
 整块可下架：删掉本文件、把 ``read_char`` 换回 ``textpage.get_text_range`` 即复原。
 """
 
 from __future__ import annotations
 
 import ctypes
+import math
+from dataclasses import dataclass
 from typing import Any, Callable
 
-__all__ = ["MATH_TYPE_SYMBOLS", "font_family", "map_char", "map_text", "read_char"]
+__all__ = ["MATH_TYPE_SYMBOLS", "ArrowRun", "bind_vector_arrows", "font_family",
+           "map_char", "map_text", "page_chars", "read_char"]
 
 SYMBOL_MT = "SymbolMT"
 MT_EXTRA = "MT-Extra"
+KINGSOFT_EXTRA = "KingsoftExtra"
 _FONT_NAME_BYTES = 256
 
 # (字体族, 码位) → Unicode。None = 已识别但故意不换：F072 是字母上方的向量
-# 箭头重音，实测文本流把重音排在整行之后、与基字符隔着换行，字符流内定不了
-# 基字符；换成 U+2192 会错位，裸 \vec 更不允许，只能原样保留。
+# 箭头重音，实测文本流把重音排在整行之后、与基字符隔着换行，查表层定不了
+# 基字符，由 bind_vector_arrows 几何绑定层处理；绑不上的仍原样保留。
 MATH_TYPE_SYMBOLS: dict[tuple[str, int], str | None] = {
     (SYMBOL_MT, 0xF024): "\u2203",  # ∃
     (SYMBOL_MT, 0xF028): "\u0028",  # (
@@ -50,7 +56,7 @@ MATH_TYPE_SYMBOLS: dict[tuple[str, int], str | None] = {
     (SYMBOL_MT, 0xF0D0): "\u2220",  # ∠
     (SYMBOL_MT, 0xF0D7): "\u22C5",  # ⋅
     (MT_EXTRA, 0xF04C): "\u22EF",   # ⋯
-    (MT_EXTRA, 0xF072): None,       # 向量箭头重音：见上，保留原字符
+    (MT_EXTRA, 0xF072): None,       # 向量箭头重音：由几何绑定层处理，见上
 }
 
 
@@ -113,3 +119,170 @@ def _font_name(textpage: Any, index: int) -> str:
         return buffer.value.decode("utf-8", "replace")
     except Exception:  # noqa: BLE001 - 字体名缺席只该让字符原样保留
         return ""
+
+
+# ---------- 向量箭头几何绑定层（#VECTOR-ARROW-01）----------
+#
+# F072 是画在基字母上方的箭头重音，字符流里却排在基字母甚至整行换行之后，
+# 查表换字定不了基字符。这里按坐标绑定：箭头（必要时向左吸收同 y 带的
+# F075 箭杆段）正下方、x 中心落在箭头跨度内、并集铺满跨度的连续字母数字
+# 就是基字符 run。整块可下架：消费点不再调 bind_vector_arrows 即复原。
+
+_ARROW_HEAD = "\uf072"
+_ARROW_SHAFT = "\uf075"
+# 箭杆段与箭头的纵向中心差、横向缝隙容差（点）：600dpi 实测同带缝隙 ≤0.5pt。
+_SHAFT_Y_TOL_PT = 0.6
+_SHAFT_GAP_PT = 2.0
+# 基字符顶边与箭头底边的纵向缝（点）：实测 1.2–3.9pt，容许轻微压线。
+_BASE_GAP_MIN_PT = -0.5
+_BASE_GAP_MAX_PT = 6.0
+# 基字符并集至少铺满箭头跨度的六成，且左缘不能缩进跨度超过三成五——
+# 双字母箭头只找到后一个字母时（并集偏右偏窄）宁可保留原样。
+_BASE_COVER_MIN = 0.6
+_BASE_LEFT_SLACK = 0.35
+# 重音旁的零宽排版空格才吞；有宽度的词间空格不动。
+_ZERO_WIDTH_PT = 0.05
+
+
+@dataclass(frozen=True)
+class ArrowRun:
+    """一条绑定：包装好的行内公式文本＋基字符 run 的并集包围盒。"""
+
+    text: str
+    box: tuple[float, float, float, float]
+
+
+def _arrow_family(font_name: str | None) -> str:
+    """箭头字形认 MT-Extra 与 KingsoftExtra 两族；查表层族门控不受影响。"""
+    name = (font_name or "").lower()
+    if "mt-extra" in name:
+        return MT_EXTRA
+    if "kingsoftextra" in name:
+        return KINGSOFT_EXTRA
+    return ""
+
+
+def page_chars(textpage: Any, total: int) -> list[tuple[str, tuple | None, str]]:
+    """整页 (字符, 包围盒, 字体名) 清单；坏框交 None，非私有区字体名交空串。"""
+    items: list[tuple[str, tuple | None, str]] = []
+    for index in range(total):
+        char = read_char(textpage, index)
+        box = None
+        if char not in ("\r", "\n"):
+            try:
+                values = tuple(float(value) for value in textpage.get_charbox(index))
+            except Exception:  # noqa: BLE001 - 单个坏字形跳过，不拖垮整页
+                values = ()
+            if len(values) == 4 and all(math.isfinite(value) for value in values):
+                box = values
+        font = _font_name(textpage, index) if "\uf000" <= char <= "\uf0ff" else ""
+        items.append((char, box, font))
+    return items
+
+
+def bind_vector_arrows(
+    items: list[tuple[str, tuple | None, str]],
+) -> tuple[dict[int, ArrowRun], set[int]]:
+    """纯函数：(字符, box, 字体名) 清单 → (run 起点 → ArrowRun, 吞掉的下标集)。
+
+    绑不上基字符的箭头一律不进结果，原样保留；绝不凭空编造基字符。
+    """
+    starts: dict[int, ArrowRun] = {}
+    skip: set[int] = set()
+    claimed: set[int] = set()
+    anchors = [index for index, (char, box, font) in enumerate(items)
+               if char == _ARROW_HEAD and box is not None and _arrow_family(font)]
+    for anchor in anchors:
+        family = _arrow_family(items[anchor][2])
+        left, bottom, right, top = items[anchor][1]
+        center_y = (bottom + top) / 2
+        arrows = {anchor}
+        shafts = [index for index, (char, box, font) in enumerate(items)
+                  if char == _ARROW_SHAFT and box is not None
+                  and _arrow_family(font) == family and index not in skip]
+        grew = True
+        while grew:
+            grew = False
+            for index in shafts:
+                if index in arrows:
+                    continue
+                sl, sb, sr, st = items[index][1]
+                # 与箭头同 y 带、横向搭接或缝隙够近就吸收；段可能压在箭头
+                # 底下，不能要求它一定伸出当前左缘（吸收顺序会先把左缘缩过去）。
+                if (abs((sb + st) / 2 - center_y) <= _SHAFT_Y_TOL_PT
+                        and sr >= left - _SHAFT_GAP_PT and sl <= right):
+                    arrows.add(index)
+                    left = min(left, sl)
+                    bottom = min(bottom, sb)
+                    top = max(top, st)
+                    grew = True
+        run, run_box = _base_run(items, anchor, (left, bottom, right, top))
+        if run is None:
+            continue
+        if all(index in claimed for index in run):
+            consumed = arrows | set(run)
+        elif any(index in claimed for index in run):
+            continue
+        else:
+            text = "".join(items[index][0] for index in run)
+            wrapped = (f"$\\vec{{{text}}}$" if len(run) == 1
+                       else f"$\\overrightarrow{{{text}}}$")
+            starts[run[0]] = ArrowRun(wrapped, run_box)
+            claimed.update(run)
+            consumed = arrows | set(run)
+        arrow_ids = [index for index in consumed
+                     if items[index][0] in (_ARROW_HEAD, _ARROW_SHAFT)]
+        for index in arrow_ids:
+            for neighbor in (index - 1, index + 1):
+                if not 0 <= neighbor < len(items) or items[neighbor][0] != " ":
+                    continue
+                space_box = items[neighbor][1]
+                if space_box is None or space_box[2] - space_box[0] <= _ZERO_WIDTH_PT:
+                    consumed.add(neighbor)
+        skip.update(consumed - set(starts))
+    return starts, skip
+
+
+def _base_run(items: list[tuple[str, tuple | None, str]], anchor: int,
+              span: tuple[float, float, float, float]) -> tuple[list[int] | None, tuple | None]:
+    """箭头跨度正下方找最长的连续字母数字 run；找不到交 (None, None)。
+
+    只看锚点之前的下标（实测基字符都排在箭头前）；下标连续天然保证 run
+    不跨 \\r\\n。空字形（无 Unicode 映射）不是字母数字，自动排除。
+    """
+    left, bottom, right, _top = span
+    width = right - left
+    candidates: list[int] = []
+    for index in range(anchor):
+        char, box, _font = items[index]
+        if box is None or len(char) != 1 or not char.isascii() or not char.isalnum():
+            continue
+        cl, _cb, cr, ct = box
+        if not _BASE_GAP_MIN_PT <= bottom - ct <= _BASE_GAP_MAX_PT:
+            continue
+        if not left <= (cl + cr) / 2 <= right:
+            continue
+        candidates.append(index)
+    runs: list[list[int]] = []
+    for index in candidates:
+        if runs and index == runs[-1][-1] + 1:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+    best: list[int] | None = None
+    best_width = 0.0
+    best_box: tuple | None = None
+    for run in runs:
+        boxes = [items[index][1] for index in run]
+        union_left = min(box[0] for box in boxes)
+        union_right = max(box[2] for box in boxes)
+        union_width = union_right - union_left
+        if (union_width < _BASE_COVER_MIN * width
+                or union_left > left + _BASE_LEFT_SLACK * width):
+            continue
+        if union_width > best_width:
+            best = run
+            best_width = union_width
+            best_box = (union_left, min(box[1] for box in boxes),
+                        union_right, max(box[3] for box in boxes))
+    return best, best_box

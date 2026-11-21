@@ -121,18 +121,20 @@ def _pdf_text_lines(page: Any) -> list[dict[str, Any]]:
             missing = 0
             last_top = last_bottom = None
 
-        for index in range(total):
-            char = pua_symbols.read_char(textpage, index)
+        items = pua_symbols.page_chars(textpage, total)
+        arrow_starts, arrow_skip = pua_symbols.bind_vector_arrows(items)
+        for index, (char, box, _font) in enumerate(items):
+            if index in arrow_skip:
+                continue
             if char in ("\r", "\n"):
                 flush()
                 continue
-            try:
-                left, bottom, right, top = (float(value)
-                                            for value in textpage.get_charbox(index))
-            except Exception:  # noqa: BLE001 - 单个坏字形跳过，不拖垮整行
+            if box is None:
                 continue
-            if not all(math.isfinite(value) for value in (left, bottom, right, top)):
-                continue
+            left, bottom, right, top = box
+            if index in arrow_starts:
+                char = arrow_starts[index].text
+                left, bottom, right, top = arrow_starts[index].box
             if not char:
                 # 有框无字的字形：字体里没有 Unicode 映射（数学字母多半如此）。
                 missing += 1
