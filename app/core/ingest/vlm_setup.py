@@ -5,6 +5,7 @@
 pip 四家点击内测速选最快；pip 全败可迁移 engines/mineru 现成 Vulkan 栈
 （engines 内迁移不算出网）。GGUF 三源测速选路＋sha256 逐件校验（vlm_weights）。
 安装/卸载只由老师界面点击发起；体检每次现算（D3b）；失败显性化：人话进状态。
+迁移源缺失或残缺时，失败文案点名下一步该点哪儿（不伪造轮、不承诺以后一定有）。
 """
 
 from __future__ import annotations
@@ -190,16 +191,89 @@ def _set(seat: str, **fields: str) -> None:
         _STATE[seat].update(fields)
 
 
-def _mineru_bin() -> Path | None:
-    """engines/mineru 现成 Vulkan 栈（迁移源）；不在返回 None。"""
+NO_WHEEL_PY = (3, 14)  # 国内镜像无 cp314 预编译轮（欠账事实，不夸大）
+MINERU_ADVICE = ("请先在【模型配置】安装 MinerU 座（装好后本机会出现可迁移的现成 Vulkan 栈），"
+                 "再回来点装本地 VLM。")
+
+
+def _mineru_bin_folder() -> Path:
+    """engines/mineru 的 llama-cpp bin 候选目录；在不在、全不全另由体检判。"""
     base = config.PROJECT_ROOT / "engines" / "mineru"
     folder = base / "Lib" / "site-packages" / ENGINE_MODULE / "bin"
     if sys.platform != "win32":
         hits = sorted(base.glob("lib/python*/site-packages/" + ENGINE_MODULE + "/bin"))
         folder = hits[-1] if hits else folder
+    return folder
+
+
+def _mineru_bin() -> Path | None:
+    """engines/mineru 现成 Vulkan 栈（迁移源）；不在返回 None。"""
+    folder = _mineru_bin_folder()
     if (folder / _server_name()).is_file() and _has_lib(folder, "ggml-vulkan"):
         return folder
     return None
+
+
+def _missing_source_pieces(folder: Path) -> list[str]:
+    missing = []
+    if not (folder / _server_name()).is_file():
+        missing.append("llama-server 可执行文件")
+    if not _has_lib(folder, "ggml-vulkan"):
+        missing.append("ggml-vulkan 运行库")
+    return missing
+
+
+def _no_prebuilt_wheel() -> bool:
+    return tuple(sys.version_info[:2]) >= NO_WHEEL_PY
+
+
+def engine_fallback_report() -> dict[str, Any]:
+    """迁移源体检（纯读：不写盘、不起进程、不出网）：点击前提示与失败文案共用这份判断。
+
+    needs_mineru_first 只在「py>=3.14＋迁移源非 ready＋发动机未装」时为真：
+    发动机已装好的机器不需要再为兜底去装 MinerU。"""
+    base = config.PROJECT_ROOT / "engines" / "mineru"
+    folder = _mineru_bin_folder()
+    missing = _missing_source_pieces(folder)
+    if not base.is_dir():
+        state = "missing"
+    elif missing:
+        state = "incomplete"
+    else:
+        state = "ready"
+    engine_ready = health()["ok"]
+    py = "%d.%d" % sys.version_info[:2]
+    if engine_ready:
+        advice = ""
+    elif state == "ready":
+        advice = ("本机 Python %s 暂无该发动机预编译轮；若 pip 镜像全败，会自动从 engines/mineru "
+                  "复制现成 Vulkan 发动机（离线，不出网）。" % py) if _no_prebuilt_wheel() else ""
+    elif state == "missing":
+        advice = ("本机 Python %s 暂无该发动机预编译轮；" % py) if _no_prebuilt_wheel() else ""
+        advice += "若镜像全败，将需要本机已有 MinerU 现成发动机。" + MINERU_ADVICE
+    else:
+        advice = ("本机 Python %s 暂无该发动机预编译轮；" % py) if _no_prebuilt_wheel() else ""
+        advice += ("engines/mineru 发动机不完整（缺 %s），请先在【模型配置】重装 MinerU 座，"
+                   "再回来装本地 VLM。" % "、".join(missing))
+    return {"source": str(folder) if state == "ready" else None, "state": state,
+            "missing": missing,
+            "needs_mineru_first": _no_prebuilt_wheel() and state != "ready" and not engine_ready,
+            "advice": advice}
+
+
+def _fallback_failure_message(last_error: str) -> str:
+    """pip 全败且迁移未成：按迁移源实测状态给出可执行指引（不承诺以后一定有轮）。"""
+    report = engine_fallback_report()
+    head = "发动机安装全败：%s。" % last_error
+    if _no_prebuilt_wheel():
+        head += ("本机 Python %d.%d 上游暂无该发动机 cp314 预编译轮"
+                 "（CUDA 专轮国内镜像无货，欠账）。" % sys.version_info[:2])
+    if report["state"] == "missing":
+        return head + "本机没有可迁移的现成 Vulkan 栈。" + MINERU_ADVICE
+    if report["state"] == "incomplete":
+        return head + ("engines/mineru 发动机不完整（缺 %s），请先在【模型配置】重装 MinerU 座，"
+                       "再回来装本地 VLM。" % "、".join(report["missing"]))
+    return head + "本机迁移源在但复制失败（见运行日志），请重试安装。"
 
 
 def _migrate_engine(seat: str) -> bool:
@@ -233,6 +307,7 @@ def start_install(seat: str = "qwen") -> dict[str, str]:
         raise VlmSetupError("底座 Python %d.%d 太旧：mineru-llama-cpp 预编译轮需要 3.11+。"
                             % sys.version_info[:2])
     check = health()
+    hint = "" if check["ok"] else engine_fallback_report()["advice"]
     if check["ok"] and weights_ready(seat):
         _set(seat, state="done", step="体检", message="%s 已就绪（%s %s 发动机）。" % (
             label, check["version"], ENGINE_LABELS.get(check["engine"], check["engine"])))
@@ -245,7 +320,8 @@ def start_install(seat: str = "qwen") -> dict[str, str]:
                                  "message": "发动机已装好，正在补齐 %s 的 GGUF 权重（国内源测速选路）。" % label})
         else:
             _STATE[seat].update({"state": "installing", "step": "创建隔离环境",
-                                 "message": "正在创建 engines/vlm/ 独立环境，不碰底座 .venv。"})
+                                 "message": "正在创建 engines/vlm/ 独立环境，不碰底座 .venv。"
+                                            + hint})
         _THREAD[seat] = threading.Thread(target=_install, args=(seat,),
                                          name="jzo-vlm-%s-install" % seat, daemon=True)
     _THREAD[seat].start()
@@ -274,8 +350,7 @@ def _install_engine(seat: str) -> None:
         _set(seat, message="镜像失败，换源重试中（%s）" % last_error)
     if _migrate_engine(seat):
         return
-    raise VlmSetupError("发动机安装全败：%s。CUDA 专轮国内镜像无货（欠账），"
-                        "本机也没有可迁移的现成 Vulkan 栈。" % last_error)
+    raise VlmSetupError(_fallback_failure_message(last_error))
 
 
 def _install(seat: str) -> None:
