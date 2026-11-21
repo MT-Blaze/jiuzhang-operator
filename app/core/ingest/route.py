@@ -34,8 +34,7 @@ def route_payload(kind: str, health: dict[str, Any],
         note = "纯扫描件：文本层读不出字，已退回切图模式，可逐框确认或点【AI识题】。"
     elif garbled:
         note = ("文本层有 %d 个字形读不出（疑似乱码/公式字体缺映射）："
-                "不会自动调用 AI，需要时点【AI识题】。"
-                % int(health.get("missing_chars") or 0))
+                "不会自动调用 AI，需要时点【AI识题】。" % int(health.get("missing_chars") or 0))
     return {
         "channel": kind,
         "text_layer": has_layer,
@@ -281,8 +280,7 @@ def auto_split_pages(name: str, data: bytes, batch_id: str,
                             "data_url": "data:image/png;base64,"
                                         + base64.b64encode(crop["png"]).decode("ascii")}]
                           + (extra.get(key) or []),
-                "page_no": page_no,
-            })
+                "page_no": page_no})
             regions.append(region)
     if not items:
         return notes
@@ -305,7 +303,6 @@ def auto_split_pages(name: str, data: bytes, batch_id: str,
 
 
 # ---------------------------------------------------------------- 坏题分诊与回填
-
 
 def _engine_note(picked: str, kind: str, auto_note: str) -> str:
     """具体档的人话路由说明由 catalog 的 route_note_* 声明；自动档底座自述。"""
@@ -349,12 +346,9 @@ def scan_route(layout_engine: str = layout_router.LAYOUT_AUTO,
 
 def log_stats(report: dict[str, Any]) -> None:
     """静默统计只写服务端日志：一行账，供老师回看时不被弹窗打断。"""
-    logger.info(
-        "[STAT] 本次解析总题数: %d, 坏题数: %d, 坏题率: %.1f%%",
-        int(report.get("total") or 0),
-        int(report.get("bad") or 0),
-        float(report.get("rate") or 0.0) * 100.0,
-    )
+    logger.info("[STAT] 本次解析总题数: %d, 坏题数: %d, 坏题率: %.1f%%",
+                int(report.get("total") or 0), int(report.get("bad") or 0),
+                float(report.get("rate") or 0.0) * 100.0)
 
 
 def log_documents(documents: list[Any]) -> dict[str, Any]:
@@ -364,12 +358,10 @@ def log_documents(documents: list[Any]) -> dict[str, Any]:
     return report
 
 
-async def fill_scan_batch(batch_id: str,
-                          recognize_engine: str = recognize_router.RECOGNIZE_AUTO,
-                          health: dict[str, Any] | None = None,
-                          layout_engine: str = layout_router.LAYOUT_AUTO,
-                          layout: dict[str, Any] | None = None,
-                          gate_note: str = "") -> dict[str, Any]:
+async def fill_scan_batch(
+        batch_id: str, recognize_engine: str = recognize_router.RECOGNIZE_AUTO,
+        health: dict[str, Any] | None = None, layout_engine: str = layout_router.LAYOUT_AUTO,
+        layout: dict[str, Any] | None = None, gate_note: str = "") -> dict[str, Any]:
     """切完题后的分诊：算坏题率、打一行静默统计，再交给识别调度员。
 
     返回值就是写回批次的 route：老师重开批次时能看到这次选了哪两个引擎、

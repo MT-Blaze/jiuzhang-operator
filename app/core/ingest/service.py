@@ -54,15 +54,8 @@ from app.core.ingest.intake.text import (
 from app.core.ingest.layout import router as layout_router
 from app.core.ingest.recognize import router as recognize_router
 
-__all__ = [
-    "classify",
-    "decode_text",
-    "extract_docx_text",
-    "build_documents",
-    "ingest_files",
-    "stage_ingest",
-    "run_ingest_jobs",
-]
+__all__ = ["classify", "decode_text", "extract_docx_text", "build_documents",
+           "ingest_files", "stage_ingest", "run_ingest_jobs"]
 
 
 async def ingest_files(files: Any, layout_engine: str = layout_router.LAYOUT_AUTO,

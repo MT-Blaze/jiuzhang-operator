@@ -152,16 +152,28 @@ class NoteWarnMergeTest(_Isolated):
         self.assertNotIn("![](images/header_photo.jpg)", stem, "图片行已剥不入题干")
 
     async def test_crlf_lf_same_semantics_verbatim(self) -> None:
-        """归一后 CRLF/LF 同语义：同名夹具 note 与题目文档（除 id）逐字一致。"""
+        """归一后 CRLF/LF 同语义：同名夹具 note 与题目文档（除 id 与秒级时间戳）逐字一致。"""
         lf_id = await self._ingest("parity.md", WARN_MD)
         crlf_id = await self._ingest("parity.md", WARN_MD.replace("\n", "\r\n"))
         self.assertEqual(self._note(lf_id), self._note(crlf_id))
         lf_rows = pending.list_batch_questions(lf_id)
         crlf_rows = pending.list_batch_questions(crlf_id)
         self.assertEqual(len(lf_rows["items"]), len(crlf_rows["items"]))
+
+        def comparable(question: dict) -> dict:
+            # 两次落池各取当时钟点：只剔 meta 内的秒级时间戳，其余字段仍逐字比。
+            stable = {k: v for k, v in question.items() if k != "id"}
+            meta = {k: v for k, v in (stable.get("meta") or {}).items()
+                    if k not in ("created_at", "updated_at")}
+            if meta:
+                stable["meta"] = meta
+            else:
+                stable.pop("meta", None)
+            return stable
+
         for lf_row, crlf_row in zip(lf_rows["items"], crlf_rows["items"]):
-            lf_q = {k: v for k, v in lf_row["question"].items() if k != "id"}
-            crlf_q = {k: v for k, v in crlf_row["question"].items() if k != "id"}
+            lf_q = comparable(lf_row["question"])
+            crlf_q = comparable(crlf_row["question"])
             self.assertEqual(lf_q, crlf_q, "归一后 CRLF 与 LF 题目文档须逐字一致")
 
     async def test_lone_cr_old_mac_header_image_warning(self) -> None:
