@@ -16,7 +16,8 @@ from app.core import wire
 from app.core.pending.dedupe import engine as dedupe
 from app.core.bank import questions
 from app.core.bank import service as bank
-from app.core.pending.assets import backup_path, backup_paths, drop_assets
+from app.core.pending.assets import (backup_path, drop_assets,
+                                     remove_batch_files)
 from app.core.pending.batch.batches import batch_card, batch_row, refresh_batch
 from app.core.pending.db import (
     BATCH_ID_RE,
@@ -271,21 +272,19 @@ def delete_batch(batch_id: Any) -> dict[str, Any]:
         raise
     finally:
         con.close()
-    drop_assets(item_assets)
-    drop_assets([{"name": str(entry.get("name") or "")}
-                 for entry in page_assets if isinstance(entry, dict)])
-    for backup in backup_paths(backup_text):
-        try:
-            if backup.is_file():
-                backup.unlink()
-        except OSError:
-            pass
-    return {
+    files_failed = remove_batch_files(
+        item_assets,
+        [entry for entry in page_assets if isinstance(entry, dict)],
+        backup_text)
+    result = {
         "batch_id": text,
         "deleted": True,
         "deleted_questions": len(rows),
         "deleted_pages": len([entry for entry in page_assets if isinstance(entry, dict)]),
     }
+    if files_failed:
+        result["files_failed"] = files_failed
+    return result
 
 
 class BatchPurgeError(PendingError):
@@ -423,13 +422,7 @@ def purge_batch_duplicates(batch_id: str, provider_id: str, drop_ids: Any,
     # 文件层在提交之后：数据已经落定，删不掉的残留文件只是垃圾，记一笔不回滚。
     files_failed: list[dict[str, str]] = []
     for pending_id in deleted:
-        items = assets_by_id.get(pending_id) or []
-        try:
-            drop_assets(items)
-        except (OSError, PendingError) as exc:
-            why = str(exc) or "配图删除失败"
-            files_failed.extend({"name": str(item.get("name") or ""), "why": why}
-                                for item in items)
+        files_failed.extend(drop_assets(assets_by_id.get(pending_id) or []))
     settled = _settle_batch(text_batch)
     return {
         "batch_id": text_batch,
@@ -477,15 +470,13 @@ def _settle_batch(batch_id: str) -> dict[str, Any]:
         # 扫描版批次：一道题都还没有，页面图正是老师的原卷入口，
         # 删掉最后一道切出来的题也不该把原卷一起清掉，否则老师无从再切。
         return card
-    drop_assets([{"name": name} for name in assets])
-    drop_assets([{"name": str(entry.get("name") or "")}
-                 for entry in page_assets if isinstance(entry, dict)])
-    for backup in backup_paths(str(row["source_backup"] or "")):
-        try:
-            if backup.is_file():
-                backup.unlink()
-        except OSError:
-            pass
+    files_failed = remove_batch_files(
+        [{"name": name} for name in assets],
+        [entry for entry in page_assets if isinstance(entry, dict)],
+        str(row["source_backup"] or ""))
+    if files_failed:
+        # 删不掉的残留件逐份点名，别只给一句「清理失败」让老师自己找。
+        card["cleanup_failed"] = files_failed
     # 未审数归零时 ``live`` 本来就是 0，卡片与旧写法 ``batch_card(row, 0)`` 全等；
     # 删的是磁盘上的原文件副本，不影响任何计数，所以卡片在读事务内就算好带回。
     return card

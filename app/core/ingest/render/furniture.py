@@ -68,6 +68,69 @@ def filter_pages(pages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     ]
 
 
+# ---------------------------------------------------------------- 整页跳过
+
+# 全卷文字太少时先不判整页：纯图卷、两页短卷里的「字少」不代表封面或空白。
+_SKIP_TEXT_FLOOR = 100
+_COVER_MAX_CHARS = 150
+_BLANK_MAX_CHARS = 15
+_DIRECTORY_MARK = re.compile(r"目\s*录")
+_DOT_LEADER = re.compile(r"[.．…·]{3,}\s*\d{1,3}\s*$", re.M)
+_SECTION_HEAD = re.compile(r"^\s*[一二三四五六七八九十]+\s*[、.．]", re.M)
+_COVER_MARKERS = ("绝密", "启用前", "注意事项", "考试时间")
+_SHEET_MARKERS = ("答题卡", "准考证号", "填涂", "条形码")
+
+
+def skipped_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """整页跳过判定 → ``[{"page": 页号, "reason": 封面页/...}]``（页图仍保留）。
+
+    只认文字层证据：没有文字层的页一律不跳（纯图卷整卷都靠页图切题）；
+    全卷文字不足 100 字也不判。按答题卡 > 目录 > 封面 > 空白排优先级，
+    命中的页在批次流水里逐页点名，绝不静默丢页。
+    """
+    texts = [_page_text(page) for page in pages]
+    if sum(len(_compact(text)) for text in texts) < _SKIP_TEXT_FLOOR:
+        return []
+    skipped: list[dict[str, Any]] = []
+    for index, text in enumerate(texts):
+        compact = _compact(text)
+        if not compact:
+            continue
+        reason = _skip_reason(index, compact, text)
+        if reason:
+            skipped.append({"page": index + 1, "reason": reason})
+    return skipped
+
+
+def _page_text(page: dict[str, Any]) -> str:
+    return "\n".join(str(line.get("text") or "") for line in page.get("lines") or [])
+
+
+def _skip_reason(index: int, compact: str, text: str) -> str:
+    if _is_answer_sheet(compact, text):
+        return "答题卡页"
+    if _DIRECTORY_MARK.search(compact) or len(_DOT_LEADER.findall(text)) >= 3:
+        return "目录页"
+    if (index == 0 and len(compact) <= _COVER_MAX_CHARS
+            and any(mark in compact for mark in _COVER_MARKERS)):
+        return "封面页"
+    if (len(compact) <= _BLANK_MAX_CHARS and not _has_hanzi(compact)
+            and not _OPTION_START.search(text)):
+        return "空白页"
+    return ""
+
+
+def _is_answer_sheet(compact: str, text: str) -> bool:
+    """答题卡页：有答题卡/准考证等栏目，且整页没有选项行与题号大节。"""
+    if "答题卡" not in compact:
+        return False
+    if sum(mark in compact for mark in _SHEET_MARKERS) < 2:
+        return False
+    if any(_OPTION_START.match(line) for line in text.split("\n")):
+        return False
+    return not _SECTION_HEAD.search(text)
+
+
 def _off_page_lines(pages: list[dict[str, Any]]) -> set[tuple[int, int]]:
     """可见区之外的行：文本层会把裁切掉的水印碎片记成 ``bottom < 0``。
 

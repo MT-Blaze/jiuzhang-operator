@@ -535,6 +535,16 @@ def _merge_solution(pending_id: str, provider_id: str, existing_id: str,
     }
 
 
+def _refuse_placeholders(document: dict[str, Any]) -> None:
+    """占位符判定只留池子那一份，这里只负责在入库前拦下。"""
+    from app.core.pending.pool.service import _placeholder_hits
+
+    hits = _placeholder_hits(document or {})
+    if hits:
+        raise PendingError(
+            "题面还有未清占位符：" + "、".join(hits) + "；请补全后再通过。")
+
+
 def approve(pending_id: str, provider_id: str, *, force: bool = False,
             action: str = "", engine: bool = False,
             document: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -564,10 +574,13 @@ def approve(pending_id: str, provider_id: str, *, force: bool = False,
     if engine:
         from app.core.pending.batch.engine import approve_engine
 
+        _refuse_placeholders(document if isinstance(document, dict)
+                             else item.get("question") or {})
         return approve_engine(pending_id, item, document)
     assets = item.get("assets") or []
     document = copy.deepcopy(item["question"])
     document.pop("id", None)
+    _refuse_placeholders(document)
 
     existing = find_duplicate(provider_id, document, assets)
     if existing and not overwrite and not merge:

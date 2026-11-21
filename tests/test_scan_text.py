@@ -104,6 +104,45 @@ class ParseScanTextTest(unittest.TestCase):
             "求函数的最大值（ ）（  ）\nA. 1\nB. 2")
         self.assertEqual(parsed["stem"], "求函数的最大值（ ）")
 
+    def test_07_speed_table_and_compact_answers_are_read(self) -> None:
+        """答案区的速查表与紧凑行按本块题号取答案，题干不再冒充答案。"""
+        self.assertEqual(scan_text.parse_scan_text("1-5 ACDBA", "3")["answer"], "D")
+        self.assertEqual(
+            scan_text.parse_scan_text("13.充要条件 14.-1 15.2", "14")["answer"],
+            "$-1$")
+
+    def test_08_summary_answer_is_kept_with_review(self) -> None:
+        parsed = scan_text.parse_scan_text(
+            "17. (1)由题意得 x=1；(2)由题意得 y=2", "17")
+        self.assertIn("(1)", parsed["answer"])
+        self.assertIn("摘要行", parsed["answer_review"])
+
+    def test_09_special_answer_stays_empty_with_review(self) -> None:
+        parsed = scan_text.parse_scan_text("19.略", "19")
+        self.assertEqual(parsed["answer"], "")
+        self.assertIn("略", parsed["answer_review"])
+
+    def test_10_solution_closer_fills_an_empty_answer(self) -> None:
+        parsed = scan_text.parse_scan_text(
+            "2. 求 $y$ 的值\n【详解】移项得 $y=3$，故答案为 3", "2")
+        self.assertEqual(parsed["answer"], "3")
+        self.assertEqual(parsed["answer_review"], "")
+
+    def test_11_explicit_answer_wins_over_conflicting_closer(self) -> None:
+        parsed = scan_text.parse_scan_text(
+            "5. 判断\n【答案】A\n【详解】由题意得，故选：B.", "5")
+        self.assertEqual(parsed["answer"], "A")
+        self.assertIn("不一致", parsed["answer_review"])
+
+    def test_12_stripped_label_still_finds_its_compact_answer(self) -> None:
+        """剥题号把答案页首行「12. 1」拆断后，仍按原卷原文取回第 12 题答案。"""
+        parsed = scan_text.parse_scan_text("12. 1\n13. 3\n14. 3", "12")
+        self.assertEqual(parsed["answer"], "1")
+        # 题干行「12. 已知函数…」不是答案：认不出就留空，也不谎报答案区。
+        stem = scan_text.parse_scan_text("12. 已知函数 $f(x)=x$", "12")
+        self.assertEqual(stem["answer"], "")
+        self.assertEqual(stem["answer_review"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

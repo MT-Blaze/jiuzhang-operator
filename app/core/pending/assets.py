@@ -168,8 +168,13 @@ def rewrite_asset_uris(document: dict[str, Any], mapping: dict[str, str]) -> Non
                 image["uri"] = new_uri
 
 
-def drop_assets(assets: Iterable[dict[str, Any]]) -> None:
-    """把配图从 ``pending_assets/`` 里删掉（否决与入库失败都要走这条）。"""
+def drop_assets(assets: Iterable[dict[str, Any]]) -> list[dict[str, str]]:
+    """把配图从 ``pending_assets/`` 里删掉，返回删不掉的（否决与入库失败都走这条）。
+
+    删不掉的残留文件不该让整次操作失败：它只是垃圾，不是数据；但要把名字
+    交回去，批次卡才能如实说「这几份没删掉」。
+    """
+    failed: list[dict[str, str]] = []
     for item in assets or []:
         name = str(item.get("name") or "")
         if not PENDING_ASSET_RE.match(name):
@@ -178,9 +183,26 @@ def drop_assets(assets: Iterable[dict[str, Any]]) -> None:
         try:
             if path.is_file():
                 path.unlink()
-        except OSError:
-            # 删不掉的残留文件不该让整次操作失败：它只是垃圾，不是数据。
-            pass
+        except OSError as error:
+            failed.append({"name": name, "why": str(error) or "删除失败"})
+    return failed
+
+
+def remove_batch_files(item_assets: Iterable[dict[str, Any]],
+                       page_assets: Iterable[dict[str, Any]],
+                       source_backup: str = "") -> list[dict[str, str]]:
+    """批次收口时清磁盘：切图、页图、原文件副本，逐个记下删不掉的。"""
+    failed = drop_assets(item_assets)
+    failed.extend(drop_assets(
+        {"name": str(entry.get("name") or "")}
+        for entry in page_assets or [] if isinstance(entry, dict)))
+    for backup in backup_paths(source_backup):
+        try:
+            if backup.is_file():
+                backup.unlink()
+        except OSError as error:
+            failed.append({"name": backup.name, "why": str(error) or "删除失败"})
+    return failed
 
 
 def backup_path(source_backup: str) -> Path | None:

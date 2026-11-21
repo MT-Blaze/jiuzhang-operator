@@ -264,6 +264,7 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
             continue
         page_images: list[dict[str, Any]] = []
         doc_pages: list[int] = []
+        page_notes: list[str] = []
         scan_mode = page_only
         image_ocr = False
         notes: list[str] = []
@@ -292,10 +293,12 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
                     scan_mode = False
         # 原卷页在识别之后立刻出：哪怕一道题都没拆出来，老师也得能对着原卷补录。
         try:
-            page_images, doc_pages, _page_notes = page_render.build_pages(
+            page_images, doc_pages, page_notes = page_render.build_pages(
                 name, kind, data, source_text, documents)
             if page_images:
                 progress(f"{name} 原卷页图渲染完成，共 {len(page_images)} 页")
+            for note in page_notes:
+                progress(note, "warn")
         except Exception as error:  # noqa: BLE001 - 页面图失败只影响左栏，不耽误拆题
             surface_failure(service, batch_id, ledger, file=name, page_no=1,
                             step="渲染页图", error=error,
@@ -305,7 +308,7 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
         if scan_mode:
             health = page_render.pdf_text_health(data)
             route = scan_route(picked_layout, picked_recognize, health, gate_note)
-            append_notes(route, notes)
+            append_notes(route, notes + page_notes)
             if page_images:
                 layout = await layout_router.run_scan(name, data, page_images, picked_layout, health)
                 apply_layout(page_images, layout)
@@ -371,7 +374,7 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
         health = text_health.text_health(source_text)
         route = route_payload("image" if kind == "image" else "text", health,
                                False if kind == "image" else None)
-        append_notes(route, notes)
+        append_notes(route, notes + page_notes)
         items: list[dict[str, Any]] = []
         if documents:
             items.append({"question": documents[0], "pending_id": pending_id,

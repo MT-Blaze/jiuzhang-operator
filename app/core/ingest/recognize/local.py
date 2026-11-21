@@ -31,6 +31,10 @@ def build_document(region: dict[str, Any] | None, page_no: int, number: Any,
     if parsed["stem"]:
         document = _document(parsed["stem"], parsed["options"], parsed["answer"],
                              parsed["blanks"], parsed["solution"], label)
+        if parsed.get("answer_review"):
+            extensions = document.setdefault("extensions", {})
+            editor = extensions.setdefault("org.jiuzhang.editor", {})
+            editor["answer_pending"] = parsed["answer_review"]
         document["source"] = source
         document["images"] = images
         return document

@@ -30,6 +30,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -265,13 +266,66 @@ class BatchLifecycleCase(unittest.TestCase):
         self.assertFalse(item_path.exists())
         self.assertFalse(backup_file.exists())
 
-    def test_06_delete_unknown_or_invalid_batch_is_not_found(self) -> None:
+    def test_06_delete_batch_reports_files_it_cannot_remove(self) -> None:
+        """删不掉的残留件必须带文件名回来，不能只报一句「删除成功」。"""
+        batch_id = self._scan_batch()
+        page_name = self._attach_page(batch_id)
+        saved = self.service.save_draft([{"question": _doc()}], batch_id=batch_id)
+        self.assertEqual(len(saved["saved_ids"]), 1)
+
+        real_unlink = Path.unlink
+
+        def locked(self, *args, **kwargs):
+            if self.name == page_name:
+                raise OSError("文件被占用")
+            return real_unlink(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", locked):
+            result = self.service.delete_batch(batch_id)
+
+        self.assertEqual([entry["name"] for entry in result["files_failed"]],
+                         [page_name])
+        self.assertIn("文件被占用", result["files_failed"][0]["why"])
+        self.assertEqual(self._count("pending_questions", batch_id), 0,
+                         "数据先落定，文件删不掉不回滚")
+
+    def test_07_batch_settle_reports_cleanup_failures(self) -> None:
+        """未审归零收口时，原文件副本删不掉要挂到批次卡上点名。"""
+        backup = self.assets.store_source_backup("模拟2.pdf", b"%PDF-1.4 fake")
+        saved = self.service.save_draft(
+            [{"question": _doc()}], source_backup=backup)
+        batch_id = str(saved["batch_id"])
+        pending_id = str(saved["saved_ids"][0])
+
+        con = self.db.connect()
+        try:
+            con.execute("DELETE FROM pending_questions WHERE id = ?", (pending_id,))
+            con.commit()
+        finally:
+            con.close()
+
+        backup_name = Path(backup).name
+        real_unlink = Path.unlink
+
+        def locked(self, *args, **kwargs):
+            if self.name == backup_name:
+                raise OSError("副本被占用")
+            return real_unlink(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", locked):
+            card = self.service._settle_batch(batch_id)
+
+        self.assertEqual([entry["name"] for entry in card["cleanup_failed"]],
+                         [backup_name])
+        self.assertEqual(self._count("pending_questions", batch_id), 0)
+
+    def test_08_delete_unknown_or_invalid_batch_is_not_found(self) -> None:
         with self.assertRaises(self.service.PendingNotFound):
             self.service.delete_batch("B-999")
         with self.assertRaises(self.service.PendingNotFound):
             self.service.delete_batch("not-a-batch")
 
-    def test_07_delete_route_is_a_write(self) -> None:
+    def test_09_delete_route_is_a_write(self) -> None:
         """删除批次挂 DELETE，且必须过写令牌——删的是老师整批原卷。"""
         from app.api import pending as pending_api
         from app.core.security import require_write_token

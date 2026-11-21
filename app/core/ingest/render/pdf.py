@@ -139,6 +139,8 @@ def _pdf_pages_builtin(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
             scanned.append({"width": page_width, "height": page_height,
                             "lines": lines})
         kept_lines = page_furniture.filter_pages(scanned)
+        skip_reasons = {entry["page"]: entry["reason"]
+                        for entry in page_furniture.skipped_pages(scanned)}
 
         for index, info in enumerate(scanned):
             try:
@@ -154,11 +156,18 @@ def _pdf_pages_builtin(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
                                         int(bitmap.n_channels))
                     finally:
                         bitmap.close()
-                    # 页脚剥离不分页数，同一套规则（2026-11-20 主公裁决）。
-                    regions = _question_regions(
-                        kept_lines[index], info["width"], info["height"], width, height,
-                        ink_rows=ink, first_page=index == 0,
-                        words=lambda page_no=index + 1: page_words(page_no))
+                    reason = skip_reasons.get(index + 1)
+                    if reason:
+                        # 整页跳过只在流水里点名，页图照样保留给老师框选补录。
+                        warnings.append(
+                            f"第 {index + 1} 页按{reason}跳过自动切题（页图保留）")
+                        regions = []
+                    else:
+                        # 页脚剥离不分页数，同一套规则（2026-11-20 主公裁决）。
+                        regions = _question_regions(
+                            kept_lines[index], info["width"], info["height"], width, height,
+                            ink_rows=ink, first_page=index == 0,
+                            words=lambda page_no=index + 1: page_words(page_no))
                 finally:
                     page.close()
                 entries.append(_entry(write_generated_asset(png, "image/png"), index + 1,

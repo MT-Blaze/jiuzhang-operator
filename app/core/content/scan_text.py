@@ -19,7 +19,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.core.content import question_parser
+from app.core.content import answer_forms, question_parser
 
 __all__ = ["text_to_latex", "parse_scan_text"]
 
@@ -308,8 +308,8 @@ def _cut_section_tail(text: str) -> str:
     return text
 
 
-def _split_answer(text: str) -> tuple[str, str, str]:
-    """(答案, 解析, 剩余正文)；没有标记就原样返回正文。"""
+def _split_answer(text: str, label: str = "", raw: str = "") -> tuple[str, str, str, str]:
+    """(答案, 解析, 剩余正文, 待核原因)；没有标记就原样返回正文。"""
     solution = ""
     match = _SOLUTION.search(text)
     if match:
@@ -325,11 +325,18 @@ def _split_answer(text: str) -> tuple[str, str, str]:
         if inner:
             answer = answer or inner.group(1).strip(" ：:，,。;；\t")
             solution = (solution[:inner.start()] + solution[inner.end():]).strip()
-    return answer, solution, text
+    key, review, found = "", "", False
+    if not answer or re.search(r"\d\s*[-–—~～至]\s*\d", answer):
+        key, review, found = answer_forms.extract_key(text, raw or text, label)
+    if not answer and found:
+        answer = key
+    value, reason = answer_forms.answer_value(answer, solution, label)
+    return value, solution, text, (review or reason)
 
 
 def _empty() -> dict[str, Any]:
-    return {"stem": "", "options": [], "answer": "", "solution": "", "blanks": 0}
+    return {"stem": "", "options": [], "answer": "", "solution": "",
+            "blanks": 0, "answer_review": ""}
 
 
 def parse_scan_text(raw: Any, label: str = "") -> dict[str, Any]:
@@ -338,21 +345,22 @@ def parse_scan_text(raw: Any, label: str = "") -> dict[str, Any]:
     题号只属于来源关系，题干里不再重复；题块完全没字就返回空，由调用方
     决定要不要落占位提示。
     """
-    text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not text:
+    raw_text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw_text:
         return _empty()
-    text = _strip_number(text)
+    text = _strip_number(raw_text)
     text = _cut_section_tail(text).strip()
-    answer, solution, text = _split_answer(text)
+    answer, solution, text, review = _split_answer(text, label, raw_text)
     split = question_parser.split_options(text)
     if split["split"]:
         stem_raw = split["stem"]
         options_raw = split["options"]
         tail = split.get("tail") or ""
         if tail:
-            extra_answer, extra_solution, rest = _split_answer(tail)
+            extra_answer, extra_solution, rest, extra_review = _split_answer(tail, label)
             answer = answer or extra_answer
             solution = solution or extra_solution
+            review = review or extra_review
             if rest:
                 stem_raw = (stem_raw + "\n" + rest).strip()
     else:
@@ -375,4 +383,5 @@ def parse_scan_text(raw: Any, label: str = "") -> dict[str, Any]:
         "answer": text_to_latex(answer),
         "solution": text_to_latex(solution),
         "blanks": question_parser.count_blanks(stem_raw),
+        "answer_review": review,
     }

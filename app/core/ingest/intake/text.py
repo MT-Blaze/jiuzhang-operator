@@ -209,8 +209,9 @@ def _document(stem: str, options: list[dict[str, str]], answer_text: str,
     ]
     if clean_options:
         keys = _match_choice_keys(answer_text, clean_options)
-        multi = "（多选）" in stem or "(多选)" in stem
-        document["type"] = "multiple_choice" if (multi and len(keys) >= 2) else "single_choice"
+        # 速查表里 2 个以上字母就是多选：答案本身就是最硬的依据，不靠题干自报。
+        multi = len(keys) >= 2 or "（多选）" in stem or "(多选)" in stem
+        document["type"] = "multiple_choice" if multi else "single_choice"
         document["options"] = clean_options
         if keys:
             if document["type"] == "multiple_choice":

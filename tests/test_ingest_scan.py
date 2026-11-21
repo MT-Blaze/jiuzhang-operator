@@ -215,6 +215,37 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
                                            mock.ANY, mock.ANY)
         save.assert_not_called()
 
+    async def test_page_skip_notes_reach_the_batch_log(self) -> None:
+        """整页跳过要带页号与原因进批次流水，不能只在内存里判完就丢。"""
+        pages = _pages(2)
+        note = "第 2 页按答题卡页跳过自动切题（页图保留）"
+        with mock.patch.object(ingest.page_render, "build_pages",
+                               return_value=(pages, [1, 2], [note])), \
+                mock.patch.object(service, "set_batch_pages"), \
+                mock.patch.object(ingest, "auto_split_pages", return_value=[]), \
+                mock.patch.object(ingest, "save_route") as save_route:
+            await ingest.run_ingest_jobs("B-010", [{
+                "pending_id": "", "name": "答题卡卷.pdf", "data": b"%PDF",
+                "page_only": True,
+            }])
+        route_text = str([call.args[2] for call in save_route.call_args_list])
+        self.assertIn("答题卡页", route_text)
+        self.assertIn("第 2 页", route_text)
+
+    async def test_page_render_failure_keeps_job_alive(self) -> None:
+        """页图渲染抛错不许带崩整份作业：流水照样落账，提示老师重新拖入。"""
+        with mock.patch.object(ingest.page_render, "build_pages",
+                               side_effect=RuntimeError("渲染器炸了")), \
+                mock.patch.object(ingest.page_render, "pdf_text_health",
+                                  return_value={}), \
+                mock.patch.object(ingest, "save_route") as save_route:
+            await ingest.run_ingest_jobs("B-011", [{
+                "pending_id": "", "name": "坏页.pdf", "data": b"%PDF",
+                "page_only": True,
+            }])
+        route_text = str([call.args[2] for call in save_route.call_args_list])
+        self.assertIn("原卷页图没渲染出来", route_text)
+
     async def test_renderer_missing_still_saves_nothing(self) -> None:
         with mock.patch.object(ingest.page_render, "build_pages",
                                return_value=([], [], [])), \
