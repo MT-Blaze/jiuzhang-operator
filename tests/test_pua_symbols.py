@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
-"""MathType 私有区符号映射清理层（#PUA-MAP-01 / #PUA-I1-23）契约。
+"""数学符号私有区映射清理层（#PUA-MAP-01 / #PUA-I1-23 / #PUA-KINGSOFT）契约。
 
 钉住五件事：
-1. 42 条码位逐条对上 600dpi 目检结论（I3 报告 25 条＋I1 报告新增 17 条；
-   含 F024=∃、F028=(、F02D=−、F0B3=≥、F044=Δ、F0D7=⋅、F051=∵、F05C=∴、
-   F0B4=×、F0E5=∑），F072 明示保留；F0D9 帽子重音与 F0EC–F0EF 括号拆件
-   已识别但故意不进表，必须原样保留；
-2. 族门控：Kingsoft/PMExtra/未知字体即便码位相同也一个字不许换；
+1. 80 条码位逐条对上 600dpi 目检结论（I3 报告 25 条＋I1 报告 17 条＋
+   Kingsoft/PMExtra 报告 38 条），F072 明示保留；F0D9 帽子重音、
+   F0EC–F0EF 括号拆件、PMExtra 镜像括号六码已识别但故意不进表，原样保留；
+2. 族门控：五个已解码族认各自关键字，未知字体即便码位相同也一个字不许换；
 3. F072 的两种字符顺序都保持原字符（重音在文本流里整行之后才出现）；
 4. 非私有区文本逐字不变，重复映射幂等；
 5. 假「字符+字体名」序列以及 ``read_char`` 入口的集成行为。
@@ -74,27 +73,91 @@ EXPECTED_I1 = {
 # 已识别但故意不进表：帽子重音交几何层、大括号拆件交结构合成层。
 I1_HOLD_CODES = (0xF0D9, 0xF0EC, 0xF0ED, 0xF0EE, 0xF0EF)
 
+# Kingsoft/PMExtra 报告（pua-kingsoft-recon/report.toml）38 条的逐条复写。
+EXPECTED_KINGSOFT = {
+    ("KingsoftExtra", 0xF04C): "\u22EF",  # ⋯
+    ("KingsoftExtra", 0xF056): "\u25B3",  # △
+    ("KingsoftSign", 0xF024): "\u2203",  # ∃
+    ("KingsoftSign", 0xF028): "\u0028",  # (
+    ("KingsoftSign", 0xF029): "\u0029",  # )
+    ("KingsoftSign", 0xF02B): "\u002B",  # +
+    ("KingsoftSign", 0xF02D): "\u2212",  # −
+    ("KingsoftSign", 0xF03C): "\u003C",  # <
+    ("KingsoftSign", 0xF03D): "\u003D",  # =
+    ("KingsoftSign", 0xF03E): "\u003E",  # >
+    ("KingsoftSign", 0xF05B): "\u005B",  # [
+    ("KingsoftSign", 0xF05C): "\u2234",  # ∴
+    ("KingsoftSign", 0xF05D): "\u005D",  # ]
+    ("KingsoftSign", 0xF05E): "\u22A5",  # ⊥
+    ("KingsoftSign", 0xF061): "\u03B1",  # α
+    ("KingsoftSign", 0xF062): "\u03B2",  # β
+    ("KingsoftSign", 0xF06C): "\u03BB",  # λ
+    ("KingsoftSign", 0xF071): "\u03B8",  # θ
+    ("KingsoftSign", 0xF07B): "\u007B",  # {
+    ("KingsoftSign", 0xF07D): "\u007D",  # }
+    ("KingsoftSign", 0xF07E): "\u223C",  # ∼
+    ("KingsoftSign", 0xF0A2): "\u2032",  # ′
+    ("KingsoftSign", 0xF0A3): "\u2264",  # ≤
+    ("KingsoftSign", 0xF0A5): "\u221E",  # ∞
+    ("KingsoftSign", 0xF0AD): "\u2191",  # ↑
+    ("KingsoftSign", 0xF0AF): "\u2193",  # ↓
+    ("KingsoftSign", 0xF0B0): "\u00B0",  # °
+    ("KingsoftSign", 0xF0B3): "\u2265",  # ≥
+    ("KingsoftSign", 0xF0B4): "\u00D7",  # ×
+    ("KingsoftSign", 0xF0B9): "\u2260",  # ≠
+    ("KingsoftSign", 0xF0C7): "\u2229",  # ∩
+    ("KingsoftSign", 0xF0CC): "\u2282",  # ⊂
+    ("KingsoftSign", 0xF0CE): "\u2208",  # ∈
+    ("KingsoftSign", 0xF0D0): "\u2220",  # ∠
+    ("KingsoftSign", 0xF0D7): "\u22C5",  # ⋅
+    ("KingsoftSign", 0xF0DE): "\u21D2",  # ⇒
+    ("PMExtra", 0xF0B1): "\u2211",       # ∑
+    ("PMExtra", 0xF0F4): "\u007C",       # |
+}
+
+# PMExtra 同码左右互镜（矩阵 a<0）与结构件：族门控命中也不许换字。
+PM_HOLD_CODES = (0xF0CB, 0xF0E0, 0xF0E1, 0xF0E2, 0xF0E4,
+                 0xF0E8, 0xF0E9, 0xF0EA, 0xF0EE, 0xF026, 0xF0DC,
+                 0xF027, 0xF029, 0xF097, 0xF099)
+KINGSOFT_HOLD_CODES = (0xF0E6, 0xF0E7, 0xF0E8, 0xF0E9, 0xF0EA, 0xF0EB,
+                       0xF0EC, 0xF0ED, 0xF0EE, 0xF0EF,
+                       0xF0F6, 0xF0F7, 0xF0F8, 0xF0F9, 0xF0FA, 0xF0FB)
+
 # 实际素材里的子集化前缀；族门控只认字体基名里的关键字。
 FONT_PREFIX = "TZCMBP+"
 MT_EXTRA_PREFIX = "MUFUVC+"
+_FAMILY_PREFIX = {
+    "SymbolMT": FONT_PREFIX,
+    "MT-Extra": MT_EXTRA_PREFIX,
+    "KingsoftExtra": "GUJVGC+",
+    "KingsoftSign": "HAGENF+",
+    "PMExtra": "EUXJEI+",
+}
+# 真未知族：含 Kingsoft 但不含 Extra/Sign 关键字，照样不认。
+UNKNOWN_FONTS = ("LNUHNF+SimSun", "ABCDEF+Kingsoft", "ABCDEF+MT",
+                 "ABCDEF+Unknown", None, "")
 
 
 def font_name(family: str) -> str:
-    return (FONT_PREFIX if family == "SymbolMT" else MT_EXTRA_PREFIX) + family
+    return _FAMILY_PREFIX[family] + family
 
 
 class MathTypeTableTest(unittest.TestCase):
     def test_table_is_exactly_recon_reports(self):
-        # 旧 25 条判据原样保留，再钉 I1 新增 17 条；表不许长出报告外的条目。
+        # 旧 25＋I1 17 条判据原样保留，再钉 Kingsoft/PMExtra 38 条；
+        # 表不许长出报告外的条目。
         for key, want in EXPECTED.items():
             self.assertEqual(pua_symbols.MATH_TYPE_SYMBOLS[key], want)
         self.assertEqual(pua_symbols.MATH_TYPE_SYMBOLS,
-                         {**EXPECTED, **EXPECTED_I1})
-        self.assertEqual(len(pua_symbols.MATH_TYPE_SYMBOLS), 42)
+                         {**EXPECTED, **EXPECTED_I1, **EXPECTED_KINGSOFT})
+        self.assertEqual(len(pua_symbols.MATH_TYPE_SYMBOLS), 80)
         self.assertEqual(
             sum(1 for value in EXPECTED.values() if value is not None), 24)
         self.assertEqual(
             sum(1 for value in EXPECTED_I1.values() if value is not None), 17)
+        self.assertEqual(
+            sum(1 for value in EXPECTED_KINGSOFT.values() if value is not None),
+            38)
 
     def test_each_code_maps_per_family(self):
         for (family, code), want in EXPECTED.items():
@@ -125,14 +188,22 @@ class MathTypeTableTest(unittest.TestCase):
         self.assertEqual(pua_symbols.font_family("MUFUVC+MT-Extra"), "MT-Extra")
         self.assertEqual(pua_symbols.font_family("tzcmbp+symbolmt"), "SymbolMT")
         self.assertEqual(pua_symbols.font_family("mufuvc+mt-extra"), "MT-Extra")
-        for name in ("LNUHNF+SimSun", "ABCDEF+KingsoftExtra", "ABCDEF+PMExtra",
-                     "ABCDEF+MT", None, ""):
+        self.assertEqual(pua_symbols.font_family("GUJVGC+KingsoftExtra"),
+                         "KingsoftExtra")
+        self.assertEqual(pua_symbols.font_family("HAGENF+KingsoftSign"),
+                         "KingsoftSign")
+        self.assertEqual(pua_symbols.font_family("EUXJEI+PMExtra"), "PMExtra")
+        self.assertEqual(pua_symbols.font_family("gujvgc+kingsoftextra"),
+                         "KingsoftExtra")
+        self.assertEqual(pua_symbols.font_family("hagenf+kingsoftsign"),
+                         "KingsoftSign")
+        self.assertEqual(pua_symbols.font_family("weokiz+pmextra"), "PMExtra")
+        for name in UNKNOWN_FONTS:
             with self.subTest(font=name):
                 self.assertEqual(pua_symbols.font_family(name), "")
 
     def test_other_families_keep_pua(self):
-        for name in ("ABCDEF+KingsoftExtra", "ABCDEF+PMExtra",
-                     "ABCDEF+KingsoftSign", "ABCDEF+Unknown", None, ""):
+        for name in UNKNOWN_FONTS:
             for code in (0xF024, 0xF044, 0xF072, 0xF04C):
                 with self.subTest(font=name, code=hex(code)):
                     self.assertEqual(pua_symbols.map_char(chr(code), name), chr(code))
@@ -226,8 +297,7 @@ class I1SymbolsTest(unittest.TestCase):
                     pua_symbols.map_char(chr(code), font_name(family)), want)
 
     def test_i1_other_families_keep_pua(self):
-        for name in ("ABCDEF+KingsoftExtra", "ABCDEF+PMExtra",
-                     "ABCDEF+KingsoftSign", "ABCDEF+Unknown", None, ""):
+        for name in UNKNOWN_FONTS:
             for (_family, code) in EXPECTED_I1:
                 with self.subTest(font=name, code=hex(code)):
                     self.assertEqual(pua_symbols.map_char(chr(code), name),
@@ -267,6 +337,83 @@ class I1SymbolsTest(unittest.TestCase):
         once, first = pua_symbols.map_text(text, lambda i: fonts.get(i))
         twice, second = pua_symbols.map_text(once, lambda i: fonts.get(i))
         self.assertEqual(once, "\u2235\u2211\u2260\u222A")
+        self.assertEqual(first, 4)
+        self.assertEqual((twice, second), (once, 0))
+
+
+class KingsoftPmTest(unittest.TestCase):
+    """#PUA-KINGSOFT 新增 38 条的正反例；判据独立于旧 42 条。"""
+
+    def test_each_code_maps_per_family(self):
+        for (family, code), want in EXPECTED_KINGSOFT.items():
+            with self.subTest(family=family, code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), font_name(family)), want)
+
+    def test_unknown_families_keep_pua(self):
+        for name in UNKNOWN_FONTS:
+            for (_family, code) in EXPECTED_KINGSOFT:
+                with self.subTest(font=name, code=hex(code)):
+                    self.assertEqual(pua_symbols.map_char(chr(code), name),
+                                     chr(code))
+
+    def test_cross_family_isolation(self):
+        # 各族只认自己的码位：KingsoftSign 不认 SymbolMT 的 Δ，
+        # SymbolMT 不认 KingsoftSign 的 ∩，PMExtra 不认 KingsoftExtra 的 △。
+        cases = (
+            (0xF044, "HAGENF+KingsoftSign"),
+            (0xF0C7, "TZCMBP+SymbolMT"),
+            (0xF056, "EUXJEI+PMExtra"),
+            (0xF0B1, "HAGENF+KingsoftSign"),
+            (0xF05C, "MUFUVC+MT-Extra"),
+        )
+        for code, name in cases:
+            with self.subTest(code=hex(code), font=name):
+                self.assertEqual(pua_symbols.map_char(chr(code), name), chr(code))
+
+    def test_hold_codes_stay_raw(self):
+        # 镜像括号、括号拆件、分数线、帽子与向量箭头：族命中也不许换字。
+        for code in PM_HOLD_CODES:
+            with self.subTest(code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), "EUXJEI+PMExtra"), chr(code))
+        for code in KINGSOFT_HOLD_CODES:
+            with self.subTest(code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), "HAGENF+KingsoftSign"),
+                    chr(code))
+        # KingsoftExtra 的箭头仍交几何层，查表层不消费。
+        for code in (0xF072, 0xF075):
+            with self.subTest(code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), "GUJVGC+KingsoftExtra"),
+                    chr(code))
+        text = "".join(chr(code) for code in PM_HOLD_CODES)
+        self.assertEqual(
+            pua_symbols.map_text(text, lambda _i: "EUXJEI+PMExtra"), (text, 0))
+
+    def test_unknown_code_stays_raw(self):
+        for family, code in (("KingsoftSign", 0xF000), ("KingsoftSign", 0xF0FF),
+                             ("KingsoftExtra", 0xF099), ("PMExtra", 0xF044)):
+            with self.subTest(family=family, code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), font_name(family)), chr(code))
+
+    def test_map_text_mixed_families(self):
+        text = "\uf03dx\uf0b1y\uf0e4\uf056"
+        fonts = {0: "HAGENF+KingsoftSign", 2: "EUXJEI+PMExtra",
+                 4: "EUXJEI+PMExtra", 5: "GUJVGC+KingsoftExtra"}
+        mapped, count = pua_symbols.map_text(text, lambda i: fonts.get(i))
+        self.assertEqual(mapped, "=x\u2211y\uf0e4\u25B3")
+        self.assertEqual(count, 3)
+
+    def test_idempotent(self):
+        text = "\uf0ce\uf0b4\uf0de\uf0f4"
+        fonts = {0: "HAGENF+KingsoftSign", 1: "HAGENF+KingsoftSign",
+                 2: "HAGENF+KingsoftSign", 3: "EUXJEI+PMExtra"}
+        once, first = pua_symbols.map_text(text, lambda i: fonts.get(i))
+        twice, second = pua_symbols.map_text(once, lambda i: fonts.get(i))
+        self.assertEqual(once, "\u2208\u00D7\u21D2|")
         self.assertEqual(first, 4)
         self.assertEqual((twice, second), (once, 0))
 

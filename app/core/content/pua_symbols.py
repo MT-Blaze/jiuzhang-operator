@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
-"""MathType 符号字体私有区 → Unicode 同义字符（文字直取清洗层）。
+"""数学符号字体私有区 → Unicode 同义字符（文字直取清洗层）。
 
-MathType 生成的卷子会把 SymbolMT / MT-Extra 里的符号写成 U+F0xx 私有区字符，
-文字直取出来后正文就是乱码。码位身份按 600dpi 渲染目检确定（证据见
-``.system_generated/private-use-recon/report.toml`` 与
-``.system_generated/pua-i1-recon/report.toml``）：两族嵌入字体被剥掉了
+MathType / WPS-Kingsoft / PMExtra 生成的卷子会把符号字体里的符号写成
+U+F0xx 私有区字符，文字直取出来后正文就是乱码。码位身份按 600dpi 渲染
+目检确定（证据见 ``.system_generated/private-use-recon/report.toml``、
+``.system_generated/pua-i1-recon/report.toml`` 与
+``.system_generated/pua-kingsoft-recon/report.toml``）：嵌入子集被剥掉了
 post/cmap/name 表，没有 glyph 名，也**不能**套通用 Adobe Symbol 表。
 
-查表钥匙是 (字体族, 码位) 两样：字体基名含 ``SymbolMT`` / ``MT-Extra`` 才查，
-其余家族（WPS-Kingsoft、PMExtra 等）与普通私有区字符一律原样保留。
+查表钥匙是 (字体族, 码位) 两样：字体基名含 SymbolMT / MT-Extra /
+KingsoftExtra / KingsoftSign / PMExtra 才查，其余家族与普通私有区字符
+一律原样保留。PMExtra 另有六码括号/花括号同码左右互镜（文本矩阵 a<0），
+查表层分不清朝向，已识别但不进表，交结构合成层。
 向量箭头（F072）是重音字形，查表定不了基字符，交给 ``bind_vector_arrows``
 按坐标绑定（MT-Extra 与 KingsoftExtra 两族都认）。
 整块可下架：删掉本文件、把 ``read_char`` 换回 ``textpage.get_text_range`` 即复原。
@@ -27,6 +30,8 @@ __all__ = ["MATH_TYPE_SYMBOLS", "ArrowRun", "bind_vector_arrows", "font_family",
 SYMBOL_MT = "SymbolMT"
 MT_EXTRA = "MT-Extra"
 KINGSOFT_EXTRA = "KingsoftExtra"
+KINGSOFT_SIGN = "KingsoftSign"
+PM_EXTRA = "PMExtra"
 _FONT_NAME_BYTES = 256
 
 # (字体族, 码位) → Unicode。None = 已识别但故意不换：F072 是字母上方的向量
@@ -77,16 +82,63 @@ MATH_TYPE_SYMBOLS: dict[tuple[str, int], str | None] = {
     (MT_EXTRA, 0xF051): "\u2235",   # ∵
     (MT_EXTRA, 0xF055): "\u222A",   # ∪
     (MT_EXTRA, 0xF072): None,       # 向量箭头重音：由几何绑定层处理，见上
+    # WPS-Kingsoft 与 PMExtra 两族（#PUA-KINGSOFT）：600dpi 目检＋矩阵镜像
+    # 审计定身份。PMExtra 括号/花括号六码同码左右互镜、分数线/重音/箭杆
+    # 与 KingsoftSign 括号拆件十六码已识别但不进表，交结构合成层。
+    (KINGSOFT_EXTRA, 0xF04C): "\u22EF",  # ⋯
+    (KINGSOFT_EXTRA, 0xF056): "\u25B3",  # △（几何三角形，△AEB）
+    (KINGSOFT_SIGN, 0xF024): "\u2203",  # ∃
+    (KINGSOFT_SIGN, 0xF028): "\u0028",  # (
+    (KINGSOFT_SIGN, 0xF029): "\u0029",  # )
+    (KINGSOFT_SIGN, 0xF02B): "\u002B",  # +
+    (KINGSOFT_SIGN, 0xF02D): "\u2212",  # −
+    (KINGSOFT_SIGN, 0xF03C): "\u003C",  # <
+    (KINGSOFT_SIGN, 0xF03D): "\u003D",  # =
+    (KINGSOFT_SIGN, 0xF03E): "\u003E",  # >
+    (KINGSOFT_SIGN, 0xF05B): "\u005B",  # [
+    (KINGSOFT_SIGN, 0xF05C): "\u2234",  # ∴
+    (KINGSOFT_SIGN, 0xF05D): "\u005D",  # ]
+    (KINGSOFT_SIGN, 0xF05E): "\u22A5",  # ⊥
+    (KINGSOFT_SIGN, 0xF061): "\u03B1",  # α
+    (KINGSOFT_SIGN, 0xF062): "\u03B2",  # β
+    (KINGSOFT_SIGN, 0xF06C): "\u03BB",  # λ
+    (KINGSOFT_SIGN, 0xF071): "\u03B8",  # θ
+    (KINGSOFT_SIGN, 0xF07B): "\u007B",  # {
+    (KINGSOFT_SIGN, 0xF07D): "\u007D",  # }
+    (KINGSOFT_SIGN, 0xF07E): "\u223C",  # ∼（B∼f(A,θ) 对应关系）
+    (KINGSOFT_SIGN, 0xF0A2): "\u2032",  # ′
+    (KINGSOFT_SIGN, 0xF0A3): "\u2264",  # ≤
+    (KINGSOFT_SIGN, 0xF0A5): "\u221E",  # ∞
+    (KINGSOFT_SIGN, 0xF0AD): "\u2191",  # ↑（单调性表）
+    (KINGSOFT_SIGN, 0xF0AF): "\u2193",  # ↓（单调性表）
+    (KINGSOFT_SIGN, 0xF0B0): "\u00B0",  # °
+    (KINGSOFT_SIGN, 0xF0B3): "\u2265",  # ≥
+    (KINGSOFT_SIGN, 0xF0B4): "\u00D7",  # ×
+    (KINGSOFT_SIGN, 0xF0B9): "\u2260",  # ≠
+    (KINGSOFT_SIGN, 0xF0C7): "\u2229",  # ∩
+    (KINGSOFT_SIGN, 0xF0CC): "\u2282",  # ⊂
+    (KINGSOFT_SIGN, 0xF0CE): "\u2208",  # ∈
+    (KINGSOFT_SIGN, 0xF0D0): "\u2220",  # ∠
+    (KINGSOFT_SIGN, 0xF0D7): "\u22C5",  # ⋅
+    (KINGSOFT_SIGN, 0xF0DE): "\u21D2",  # ⇒
+    (PM_EXTRA, 0xF0B1): "\u2211",       # ∑
+    (PM_EXTRA, 0xF0F4): "\u007C",       # |（绝对值/集合分隔竖杆）
 }
 
 
 def font_family(font_name: str | None) -> str:
-    """PDF 字体基名 → MathType 家族；不认识的一律交空串。"""
+    """PDF 字体基名 → 符号家族；不认识的一律交空串。"""
     name = (font_name or "").lower()
     if "symbolmt" in name:
         return SYMBOL_MT
     if "mt-extra" in name:
         return MT_EXTRA
+    if "kingsoftextra" in name:
+        return KINGSOFT_EXTRA
+    if "kingsoftsign" in name:
+        return KINGSOFT_SIGN
+    if "pmextra" in name:
+        return PM_EXTRA
     return ""
 
 
