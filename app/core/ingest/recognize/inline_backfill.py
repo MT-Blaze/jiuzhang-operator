@@ -2,8 +2,8 @@
 
 刀 B 把行内公式位图枚举进裁图清单，但识别出的 LaTeX 没有文字锚点，只能落
 「公式待核」。这里用图的页内坐标找中心所落文字行，在该行字符 x 序里取左右
-邻字之间的插入缝，把 ``$latex$`` 原位插进题干对应行；置信闸（行文本非空、
-缝唯一、图不压字、间隙与图宽相容、归一前后缝位一致、题干行唯一命中）任一
+邻字之间的插入缝，把 ``$latex$`` 原位插进题干或选项 content 的对应行；置信闸（行文本非空、
+缝唯一、图不压字、间隙与图宽相容、归一前后缝位一致、跨题干＋选项恰好一行命中）任一
 不满足即保留旧「公式待核」行为，显性不静默。
 
 可整块下架：``ENABLE_INLINE_BACKFILL`` 置 False 即回旧行为；删除本文件并
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.content import scan_text
+from app.core.content import question_parser, scan_text
 from app.core.ingest.recognize.inline_formula_images import ADJACENT_GAP_PT, CROP_DPI
 
 # 一处开关：False 即整体回退「只落公式待核」旧行为。
@@ -105,7 +105,30 @@ def backfill_stem(stem: str, fills: list[dict[str, Any]]) -> tuple[str, int]:
     题干行与原始行按同一归一函数对齐（首行题号已被解析剥掉，两种形态都认）；
     命中 0 条或多条都不插，绝不猜位置。
     """
+    new_stem, _options, filled = backfill_question(stem, [], fills)
+    return new_stem, filled
+
+
+def _keep_edges(matched: str, replacement: str) -> str:
+    lead = matched[:len(matched) - len(matched.lstrip())]
+    trail = matched[len(matched.rstrip()):]
+    return lead + replacement + trail
+
+
+def backfill_question(stem: str, options: list[dict[str, Any]],
+                      fills: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]], int]:
+    """题干＋选项＋按行分组的缝位 → (新题干, 新选项, 回填处数)。
+
+    命中数跨题干行与全部选项 content 行合计，恰好 1 行才插，防串选项。
+    选项行另认剥标号形态：标号在归一前从原始行剥掉（标号可能与强数学串
+    归一进同一个 $...$，归一后再剥就找不回了），缝位同步平移后重走 fill_line
+    同一套置信闸；跨标号尾空白的缝平移到内容头（图不压标号字，必属内容），
+    整段落在标号里的缝放弃该形态。
+    """
     stem_lines = str(stem or "").split("\n")
+    new_options = [dict(option) for option in options or []]
+    option_lines = [str(option.get("content") or "").split("\n")
+                    for option in new_options]
     filled = 0
     for group in fills:
         line_text = str(group.get("line_text") or "")
@@ -116,20 +139,50 @@ def backfill_stem(stem: str, fills: list[dict[str, Any]]) -> tuple[str, int]:
         if new_line is None:
             continue
         old_line = scan_text._line_to_latex(line_text)
-        targets = {old_line.strip(), scan_text._strip_number(old_line).strip()}
-        hits = [index for index, line in enumerate(stem_lines)
-                if line.strip() in targets]
+        stem_targets = {old_line.strip(), scan_text._strip_number(old_line).strip()}
+        hits = [("stem", index, -1) for index, line in enumerate(stem_lines)
+                if line.strip() in stem_targets]
+        option_targets = {old_line.strip()}
+        bare_line = None
+        label = question_parser._OPTION_LINE.match(line_text)
+        if label is not None and label.group(3).strip():
+            offset = label.start(3)
+            bare_text = line_text[offset:]
+            shifted: list[tuple[int, int, str]] | None = []
+            for start, end, latex in inserts:
+                if end < offset:
+                    shifted = None
+                    break
+                shifted.append((max(0, start - offset), max(0, end - offset), latex))
+            if shifted is not None:
+                bare_line = fill_line(bare_text, shifted)
+                if bare_line is not None:
+                    option_targets.add(scan_text._line_to_latex(bare_text).strip())
+        for opt_index, lines in enumerate(option_lines):
+            for line_index, line in enumerate(lines):
+                if line.strip() in option_targets:
+                    hits.append(("option", opt_index, line_index))
         if len(hits) != 1:
             continue
-        index = hits[0]
-        matched = stem_lines[index]
-        lead = matched[:len(matched) - len(matched.lstrip())]
-        trail = matched[len(matched.rstrip()):]
-        if matched.strip() != old_line.strip():
-            new_line = scan_text._strip_number(new_line)
-        stem_lines[index] = lead + new_line + trail
+        kind, first, second = hits[0]
+        if kind == "stem":
+            matched = stem_lines[first]
+            replacement = new_line
+            if matched.strip() != old_line.strip():
+                replacement = scan_text._strip_number(new_line)
+            stem_lines[first] = _keep_edges(matched, replacement)
+        else:
+            matched = option_lines[first][second]
+            if matched.strip() == old_line.strip():
+                replacement = new_line
+            elif bare_line is not None:
+                replacement = bare_line
+            else:
+                continue
+            option_lines[first][second] = _keep_edges(matched, replacement)
+            new_options[first]["content"] = "\n".join(option_lines[first])
         filled += len(inserts)
-    return "\n".join(stem_lines), filled
+    return "\n".join(stem_lines), new_options, filled
 
 
 def anchor_spans(item: dict[str, Any], page_images: list[dict[str, Any]],
@@ -201,9 +254,10 @@ def anchor_spans(item: dict[str, Any], page_images: list[dict[str, Any]],
             document.close()
 
 
-def apply(stem: str, pairs: list[tuple[dict[str, Any], str]],
+def apply(stem: str, options: list[dict[str, Any]],
+          pairs: list[tuple[dict[str, Any], str]],
           item: dict[str, Any], page_images: list[dict[str, Any]],
-          pdf_bytes: bytes) -> tuple[str, int]:
+          pdf_bytes: bytes) -> tuple[str, list[dict[str, Any]], int]:
     """(span, latex) 清单 → 锚点判定＋按行分组＋一次回填；失败处数不计。"""
     anchors = anchor_spans(item, page_images, pdf_bytes,
                            [span for span, _latex in pairs])
@@ -216,4 +270,4 @@ def apply(stem: str, pairs: list[tuple[dict[str, Any], str]],
             (anchor["start"], anchor["end"], latex))
     fills = [{"line_text": text, "inserts": inserts}
              for text, inserts in groups.items()]
-    return backfill_stem(stem, fills)
+    return backfill_question(stem, options, fills)

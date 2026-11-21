@@ -377,6 +377,7 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
             continue
         document = dict(item.get("question") or {})
         stem = str(document.get("stem") or "")
+        options = list(document.get("options") or [])
         changed = False
         last_detail = ""
         png = recognize_shared.item_image_bytes(item)
@@ -401,12 +402,14 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
                 changed = True
         backfilled = 0
         if inline_pairs:
-            stem, backfilled = inline_backfill.apply(
-                stem, inline_pairs, item, page_images, pdf_bytes)
+            stem, options, backfilled = inline_backfill.apply(
+                stem, options, inline_pairs, item, page_images, pdf_bytes)
             changed = changed or backfilled > 0
         inline_residual = inline_total > 0 and backfilled < inline_total
         if changed:
             document["stem"] = stem
+            if options:
+                document["options"] = options
             editor = dict(_editor_ext(item))
             if inline_residual:
                 editor["formula_pending"] = True

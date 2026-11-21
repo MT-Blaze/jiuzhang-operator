@@ -4,7 +4,8 @@
 覆盖：缝位插入（CJK 缝/空缝/数学串邻接）／多 span 同行 x 序／压字闸／
 缝唯一闸／间隙相容闸／归一跨缝回退／题干行唯一命中／无锚点回退待核／
 识别失败与空 latex 回退／开关回退旧行为／_pdf_text_lines 同源字符框／
-anchor_spans 坐标往返／ledger_stats 回填摘要。
+anchor_spans 坐标往返／ledger_stats 回填摘要／选项行回填（#BACKFILL-OPTIONS：
+跨 stem＋options 唯一命中、串选项拒、标号变体、开关回退）。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_inline_backfill``
 """
 
@@ -156,6 +157,108 @@ class BackfillStemTest(unittest.TestCase):
         self.assertEqual(new, "若 $a=$ $1$ 且 $b=$ $2$ ，求")
 
 
+class BackfillQuestionTest(unittest.TestCase):
+    """选项行回填（#BACKFILL-OPTIONS）：命中计数跨 stem＋全部 options。"""
+
+    def test_option_line_hit(self) -> None:
+        options = [{"key": "A", "content": "夹角为 ，则"},
+                   {"key": "B", "content": "直角"}]
+        stem, opts, n = ib.backfill_question(
+            "求夹角大小", options,
+            [{"line_text": "A. 夹角为 ，则", "inserts": [(6, 7, "x")]}])
+        self.assertEqual(n, 1)
+        self.assertEqual(stem, "求夹角大小")
+        self.assertEqual(opts[0]["content"], "夹角为 $x$ ，则")
+        self.assertEqual(opts[1]["content"], "直角")
+        self.assertEqual(options[0]["content"], "夹角为 ，则")
+
+    def test_option_hit_matches_parse_scan_text(self) -> None:
+        parsed = scan_text.parse_scan_text("1. 求夹角\nA. 夹角为 ，则\nB. 直角")
+        stem, opts, n = ib.backfill_question(
+            parsed["stem"], parsed["options"],
+            [{"line_text": "A. 夹角为 ，则", "inserts": [(6, 7, "x")]}])
+        self.assertEqual(n, 1)
+        self.assertEqual(stem, parsed["stem"])
+        self.assertEqual(opts[0]["content"], "夹角为 $x$ ，则")
+
+    def test_cross_stem_option_multi_hit_rejected(self) -> None:
+        stem, opts, n = ib.backfill_question(
+            "夹角为 ，则", [{"key": "A", "content": "夹角为 ，则"}],
+            [{"line_text": "夹角为 ，则", "inserts": [(3, 4, "x")]}])
+        self.assertEqual(n, 0)
+        self.assertEqual(stem, "夹角为 ，则")
+        self.assertEqual(opts[0]["content"], "夹角为 ，则")
+
+    def test_cross_option_rejected(self) -> None:
+        options = [{"key": "A", "content": "夹角为 ，则"},
+                   {"key": "B", "content": "夹角为 ，则"}]
+        _stem, opts, n = ib.backfill_question(
+            "求夹角", options,
+            [{"line_text": "A. 夹角为 ，则", "inserts": [(6, 7, "x")]}])
+        self.assertEqual(n, 0)
+        self.assertEqual([o["content"] for o in opts],
+                         ["夹角为 ，则", "夹角为 ，则"])
+
+    def test_option_prefix_variants(self) -> None:
+        for label in ["Ａ．", "（B）", "C、", "D)"]:
+            line = label + "夹角为 ，则"
+            gap = len(label) + 3
+            _stem, opts, n = ib.backfill_question(
+                "求夹角", [{"key": "A", "content": "夹角为 ，则"}],
+                [{"line_text": line, "inserts": [(gap, gap + 1, "x")]}])
+            self.assertEqual(n, 1, label)
+            self.assertEqual(opts[0]["content"], "夹角为 $x$ ，则", label)
+
+    def test_multiline_option_continuation_hit(self) -> None:
+        _stem, opts, n = ib.backfill_question(
+            "别的题干", [{"key": "A", "content": "第一行\n夹角为 ，则"}],
+            [{"line_text": "夹角为 ，则", "inserts": [(3, 4, "x")]}])
+        self.assertEqual(n, 1)
+        self.assertEqual(opts[0]["content"], "第一行\n夹角为 $x$ ，则")
+
+    def test_insert_inside_label_rejected(self) -> None:
+        _stem, opts, n = ib.backfill_question(
+            "求夹角", [{"key": "A", "content": "夹角为 ，则"}],
+            [{"line_text": "A. 夹角为 ，则", "inserts": [(1, 1, "x")]}])
+        self.assertEqual(n, 0)
+        self.assertEqual(opts[0]["content"], "夹角为 ，则")
+
+    def test_option_leading_number_not_stripped(self) -> None:
+        _stem, opts, n = ib.backfill_question(
+            "求值", [{"key": "A", "content": "1.5"}],
+            [{"line_text": "A. 1.5", "inserts": [(5, 5, "x")]}])
+        self.assertEqual(n, 1)
+        self.assertEqual(opts[0]["content"], "1.$x$5")
+
+    def test_label_merged_into_math_run(self) -> None:
+        # 标号与强数学串归一进同一个 $...$：剥标号必须在归一前做。
+        parsed = scan_text.parse_scan_text("求值\nA. x= ，则\nB. 直角")
+        _stem, opts, n = ib.backfill_question(
+            parsed["stem"], parsed["options"],
+            [{"line_text": "A. x= ，则", "inserts": [(5, 6, "1")]}])
+        self.assertEqual(n, 1)
+        self.assertEqual(opts[0]["content"], "$x=$ $1$ ，则")
+
+    def test_boundary_gap_maps_to_content_head(self) -> None:
+        # 首个公式紧贴标号尾空白：缝跨解析边界，平移到内容头。
+        parsed = scan_text.parse_scan_text("题\nA． 的图象关于点 对称\nB． 直角")
+        _stem, opts, n = ib.backfill_question(
+            parsed["stem"], parsed["options"],
+            [{"line_text": "A． 的图象关于点 对称",
+              "inserts": [(2, 3, "Y"), (9, 10, "X")]}])
+        self.assertEqual(n, 2)
+        self.assertEqual(opts[0]["content"], "$Y$的图象关于点 $X$ 对称")
+
+    def test_label_gap_poisons_group(self) -> None:
+        parsed = scan_text.parse_scan_text("题\nA． 的图象关于点 对称\nB． 直角")
+        _stem, opts, n = ib.backfill_question(
+            parsed["stem"], parsed["options"],
+            [{"line_text": "A． 的图象关于点 对称",
+              "inserts": [(1, 1, "Z"), (9, 10, "X")]}])
+        self.assertEqual(n, 0)
+        self.assertEqual(opts[0]["content"], "的图象关于点 对称")
+
+
 class FakeTextpage:
     def __init__(self, chars):
         self.chars = chars
@@ -248,9 +351,12 @@ class AnchorSpansTest(unittest.TestCase):
 
 
 class RunComboTest(unittest.TestCase):
-    def _run(self, spans, outcomes, anchors, enable=True):
+    def _run(self, spans, outcomes, anchors, enable=True, options=None,
+             stem="夹角为 ，则"):
         item = {"id": "p1", "page_no": 1,
-                "question": {"stem": "夹角为 ，则", "extensions": {}}}
+                "question": {"stem": stem, "extensions": {}}}
+        if options is not None:
+            item["question"]["options"] = options
         saved = []
 
         def save_back(_item, document, _batch, _origin):
@@ -330,6 +436,50 @@ class RunComboTest(unittest.TestCase):
         self.assertEqual(result["backfilled"], 0)
         self.assertEqual(result["pending_marks"], 1)
         self.assertEqual(saved[0]["stem"], "夹角为 ，则")
+
+    def test_option_backfill_success(self) -> None:
+        options = [{"key": "A", "content": "夹角为 ，则"},
+                   {"key": "B", "content": "直角"}]
+        result, saved, _route = self._run(
+            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
+            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}],
+            options=options, stem="求夹角")
+        self.assertEqual(result["backfilled"], 1)
+        self.assertEqual(result["filled"], 1)
+        self.assertEqual(saved[0]["stem"], "求夹角")
+        self.assertEqual(saved[0]["options"][0]["content"],
+                         "夹角为 $30^\\circ$ ，则")
+        self.assertEqual(saved[0]["options"][1]["content"], "直角")
+        self.assertNotIn("formula_pending",
+                         saved[0]["extensions"].get(formula.EDITOR_NS, {}))
+
+    def test_option_partial_backfill_keeps_pending(self) -> None:
+        options = [{"key": "A", "content": "夹角为 ，则"},
+                   {"key": "B", "content": "直角"}]
+        result, saved, route_dict = self._run(
+            [self._span(), self._span(30.0)],
+            [{"ok": True, "latex": "a"}, {"ok": True, "latex": "b"}],
+            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}, None],
+            options=options, stem="求夹角")
+        self.assertEqual(result["backfilled"], 1)
+        self.assertEqual(result["inline_pending"], 1)
+        self.assertEqual(saved[0]["options"][0]["content"], "夹角为 $a$ ，则")
+        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
+        self.assertIn("识别·行内回填",
+                      [entry["step"] for entry in route_dict.get("failures", [])])
+
+    def test_switch_off_options_untouched(self) -> None:
+        options = [{"key": "A", "content": "夹角为 ，则"},
+                   {"key": "B", "content": "直角"}]
+        result, saved, _route = self._run(
+            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
+            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}],
+            enable=False, options=options, stem="求夹角")
+        self.assertEqual(result["backfilled"], 0)
+        self.assertEqual(result["pending_marks"], 1)
+        self.assertEqual(saved[0]["stem"], "求夹角")
+        self.assertEqual(saved[0]["options"], options)
+        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
 
 
 class LedgerStatsTest(unittest.TestCase):
