@@ -3,7 +3,8 @@
 
 MathType 生成的卷子会把 SymbolMT / MT-Extra 里的符号写成 U+F0xx 私有区字符，
 文字直取出来后正文就是乱码。码位身份按 600dpi 渲染目检确定（证据见
-``.system_generated/private-use-recon/report.toml``）：两族嵌入字体被剥掉了
+``.system_generated/private-use-recon/report.toml`` 与
+``.system_generated/pua-i1-recon/report.toml``）：两族嵌入字体被剥掉了
 post/cmap/name 表，没有 glyph 名，也**不能**套通用 Adobe Symbol 表。
 
 查表钥匙是 (字体族, 码位) 两样：字体基名含 ``SymbolMT`` / ``MT-Extra`` 才查，
@@ -31,20 +32,28 @@ _FONT_NAME_BYTES = 256
 # (字体族, 码位) → Unicode。None = 已识别但故意不换：F072 是字母上方的向量
 # 箭头重音，实测文本流把重音排在整行之后、与基字符隔着换行，查表层定不了
 # 基字符，由 bind_vector_arrows 几何绑定层处理；绑不上的仍原样保留。
+# I1 卷另有两类已识别但故意不进表（见 pua-i1-recon 报告）：F0D9 是帽子重音
+# （b̂/â/ŷ），同属几何层欠账；F0EC–F0EF 是大括号拆件，逐字换会拆碎括号。
 MATH_TYPE_SYMBOLS: dict[tuple[str, int], str | None] = {
+    (SYMBOL_MT, 0xF022): "\u2200",  # ∀
     (SYMBOL_MT, 0xF024): "\u2203",  # ∃
     (SYMBOL_MT, 0xF028): "\u0028",  # (
     (SYMBOL_MT, 0xF029): "\u0029",  # )
+    (SYMBOL_MT, 0xF02A): "\u2217",  # ∗（N* 星号）
     (SYMBOL_MT, 0xF02B): "\u002B",  # +
     (SYMBOL_MT, 0xF02D): "\u2212",  # −
     (SYMBOL_MT, 0xF03C): "\u003C",  # <
     (SYMBOL_MT, 0xF03D): "\u003D",  # =
     (SYMBOL_MT, 0xF03E): "\u003E",  # >
     (SYMBOL_MT, 0xF044): "\u0394",  # Δ
+    (SYMBOL_MT, 0xF05C): "\u2234",  # ∴
     (SYMBOL_MT, 0xF05E): "\u22A5",  # ⊥
     (SYMBOL_MT, 0xF061): "\u03B1",  # α
     (SYMBOL_MT, 0xF062): "\u03B2",  # β
+    (SYMBOL_MT, 0xF063): "\u03C7",  # χ
     (SYMBOL_MT, 0xF070): "\u03C0",  # π
+    (SYMBOL_MT, 0xF071): "\u03B8",  # θ
+    (SYMBOL_MT, 0xF077): "\u03C9",  # ω
     (SYMBOL_MT, 0xF07B): "\u007B",  # {
     (SYMBOL_MT, 0xF07D): "\u007D",  # }
     (SYMBOL_MT, 0xF0A2): "\u2032",  # ′
@@ -52,10 +61,21 @@ MATH_TYPE_SYMBOLS: dict[tuple[str, int], str | None] = {
     (SYMBOL_MT, 0xF0A5): "\u221E",  # ∞
     (SYMBOL_MT, 0xF0B0): "\u00B0",  # °
     (SYMBOL_MT, 0xF0B3): "\u2265",  # ≥
+    (SYMBOL_MT, 0xF0B4): "\u00D7",  # ×
+    (SYMBOL_MT, 0xF0B9): "\u2260",  # ≠
+    (SYMBOL_MT, 0xF0BB): "\u2248",  # ≈
+    (SYMBOL_MT, 0xF0CC): "\u2282",  # ⊂
+    (SYMBOL_MT, 0xF0CD): "\u2286",  # ⊆
     (SYMBOL_MT, 0xF0CE): "\u2208",  # ∈
+    (SYMBOL_MT, 0xF0CF): "\u2209",  # ∉
     (SYMBOL_MT, 0xF0D0): "\u2220",  # ∠
     (SYMBOL_MT, 0xF0D7): "\u22C5",  # ⋅
+    (SYMBOL_MT, 0xF0D8): "\u00AC",  # ¬
+    (SYMBOL_MT, 0xF0E5): "\u2211",  # ∑
+    (MT_EXTRA, 0xF049): "\u2229",   # ∩
     (MT_EXTRA, 0xF04C): "\u22EF",   # ⋯
+    (MT_EXTRA, 0xF051): "\u2235",   # ∵
+    (MT_EXTRA, 0xF055): "\u222A",   # ∪
     (MT_EXTRA, 0xF072): None,       # 向量箭头重音：由几何绑定层处理，见上
 }
 

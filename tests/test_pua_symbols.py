@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""MathType 私有区符号映射清理层（#PUA-MAP-01）契约。
+"""MathType 私有区符号映射清理层（#PUA-MAP-01 / #PUA-I1-23）契约。
 
 钉住五件事：
-1. 25 条码位逐条对上 600dpi 目检结论（含 F024=∃、F028=(、F02D=−、
-   F0B3=≥、F044=Δ、F0D7=⋅），F072 明示保留；
+1. 42 条码位逐条对上 600dpi 目检结论（I3 报告 25 条＋I1 报告新增 17 条；
+   含 F024=∃、F028=(、F02D=−、F0B3=≥、F044=Δ、F0D7=⋅、F051=∵、F05C=∴、
+   F0B4=×、F0E5=∑），F072 明示保留；F0D9 帽子重音与 F0EC–F0EF 括号拆件
+   已识别但故意不进表，必须原样保留；
 2. 族门控：Kingsoft/PMExtra/未知字体即便码位相同也一个字不许换；
 3. F072 的两种字符顺序都保持原字符（重音在文本流里整行之后才出现）；
 4. 非私有区文本逐字不变，重复映射幂等；
@@ -48,6 +50,30 @@ EXPECTED = {
     ("MT-Extra", 0xF072): None,      # 向量箭头重音：保留原字符
 }
 
+# I1 报告（pua-i1-recon/report.toml）新增 17 条的逐条复写。
+EXPECTED_I1 = {
+    ("SymbolMT", 0xF022): "\u2200",  # ∀
+    ("SymbolMT", 0xF02A): "\u2217",  # ∗
+    ("SymbolMT", 0xF05C): "\u2234",  # ∴
+    ("SymbolMT", 0xF063): "\u03C7",  # χ
+    ("SymbolMT", 0xF071): "\u03B8",  # θ
+    ("SymbolMT", 0xF077): "\u03C9",  # ω
+    ("SymbolMT", 0xF0B4): "\u00D7",  # ×
+    ("SymbolMT", 0xF0B9): "\u2260",  # ≠
+    ("SymbolMT", 0xF0BB): "\u2248",  # ≈
+    ("SymbolMT", 0xF0CC): "\u2282",  # ⊂
+    ("SymbolMT", 0xF0CD): "\u2286",  # ⊆
+    ("SymbolMT", 0xF0CF): "\u2209",  # ∉
+    ("SymbolMT", 0xF0D8): "\u00AC",  # ¬
+    ("SymbolMT", 0xF0E5): "\u2211",  # ∑
+    ("MT-Extra", 0xF049): "\u2229",  # ∩
+    ("MT-Extra", 0xF051): "\u2235",  # ∵
+    ("MT-Extra", 0xF055): "\u222A",  # ∪
+}
+
+# 已识别但故意不进表：帽子重音交几何层、大括号拆件交结构合成层。
+I1_HOLD_CODES = (0xF0D9, 0xF0EC, 0xF0ED, 0xF0EE, 0xF0EF)
+
 # 实际素材里的子集化前缀；族门控只认字体基名里的关键字。
 FONT_PREFIX = "TZCMBP+"
 MT_EXTRA_PREFIX = "MUFUVC+"
@@ -58,10 +84,17 @@ def font_name(family: str) -> str:
 
 
 class MathTypeTableTest(unittest.TestCase):
-    def test_table_is_exactly_report_25(self):
-        self.assertEqual(pua_symbols.MATH_TYPE_SYMBOLS, EXPECTED)
-        self.assertEqual(len(pua_symbols.MATH_TYPE_SYMBOLS), 25)
-        self.assertEqual(sum(1 for value in EXPECTED.values() if value is not None), 24)
+    def test_table_is_exactly_recon_reports(self):
+        # 旧 25 条判据原样保留，再钉 I1 新增 17 条；表不许长出报告外的条目。
+        for key, want in EXPECTED.items():
+            self.assertEqual(pua_symbols.MATH_TYPE_SYMBOLS[key], want)
+        self.assertEqual(pua_symbols.MATH_TYPE_SYMBOLS,
+                         {**EXPECTED, **EXPECTED_I1})
+        self.assertEqual(len(pua_symbols.MATH_TYPE_SYMBOLS), 42)
+        self.assertEqual(
+            sum(1 for value in EXPECTED.values() if value is not None), 24)
+        self.assertEqual(
+            sum(1 for value in EXPECTED_I1.values() if value is not None), 17)
 
     def test_each_code_maps_per_family(self):
         for (family, code), want in EXPECTED.items():
@@ -181,6 +214,61 @@ class ReadCharTest(unittest.TestCase):
         with mock.patch.object(pua_symbols, "_font_name") as lookup:
             self.assertEqual(pua_symbols.read_char(page, 0), "a")
             lookup.assert_not_called()
+
+
+class I1SymbolsTest(unittest.TestCase):
+    """#PUA-I1-23 新增 17 条的正反例；判据独立于旧 25 条。"""
+
+    def test_i1_each_code_maps_per_family(self):
+        for (family, code), want in EXPECTED_I1.items():
+            with self.subTest(family=family, code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), font_name(family)), want)
+
+    def test_i1_other_families_keep_pua(self):
+        for name in ("ABCDEF+KingsoftExtra", "ABCDEF+PMExtra",
+                     "ABCDEF+KingsoftSign", "ABCDEF+Unknown", None, ""):
+            for (_family, code) in EXPECTED_I1:
+                with self.subTest(font=name, code=hex(code)):
+                    self.assertEqual(pua_symbols.map_char(chr(code), name),
+                                     chr(code))
+
+    def test_i1_hold_codes_stay_raw(self):
+        # 帽子重音与括号拆件：即便族门控命中也不许换字。
+        for code in I1_HOLD_CODES:
+            with self.subTest(code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), "TZCMBP+SymbolMT"),
+                    chr(code))
+        text = "".join(chr(code) for code in I1_HOLD_CODES)
+        self.assertEqual(
+            pua_symbols.map_text(text, lambda _i: "TZCMBP+SymbolMT"),
+            (text, 0))
+
+    def test_i1_unknown_code_stays_raw(self):
+        for code in (0xF000, 0xF0FF, 0xF099):
+            with self.subTest(code=hex(code)):
+                self.assertEqual(
+                    pua_symbols.map_char(chr(code), "TZCMBP+SymbolMT"),
+                    chr(code))
+
+    def test_i1_map_text_mixed_families(self):
+        text = "\uf051x\uf0b4y\uf0d9\uf0ec"
+        fonts = {0: "MUFUVC+MT-Extra", 2: "TZCMBP+SymbolMT",
+                 4: "TZCMBP+SymbolMT", 5: "TZCMBP+SymbolMT"}
+        mapped, count = pua_symbols.map_text(text, lambda i: fonts.get(i))
+        self.assertEqual(mapped, "\u2235x\u00D7y\uf0d9\uf0ec")
+        self.assertEqual(count, 2)
+
+    def test_i1_idempotent(self):
+        text = "\uf051\uf0e5\uf0b9\uf055"
+        fonts = {0: "MUFUVC+MT-Extra", 1: "TZCMBP+SymbolMT",
+                 2: "TZCMBP+SymbolMT", 3: "MUFUVC+MT-Extra"}
+        once, first = pua_symbols.map_text(text, lambda i: fonts.get(i))
+        twice, second = pua_symbols.map_text(once, lambda i: fonts.get(i))
+        self.assertEqual(once, "\u2235\u2211\u2260\u222A")
+        self.assertEqual(first, 4)
+        self.assertEqual((twice, second), (once, 0))
 
 
 if __name__ == "__main__":
