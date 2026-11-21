@@ -447,10 +447,10 @@ class WiringTest(unittest.TestCase):
             outcome = vlm_local.recognize_image(
                 b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
         self.assertTrue(outcome["ok"])
-        question = outcome["question"]
-        self.assertEqual(question["stem"], r"长 $3\,\mathrm{m}$")
-        self.assertEqual(question["solution"], r"面积 $6\,\mathrm{m^{2}}$")
-        self.assertEqual(question["answer"], "3cm")
+        document = shared.document_from_ai(outcome["question"], {})
+        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$")
+        self.assertEqual(document["solution"], r"面积 $6\,\mathrm{m^{2}}$")
+        self.assertEqual(document["answer"]["final"], "3cm")
 
     def test_60_escaped_dollar_pair_is_normalized_once(self) -> None:
         parsed = scan_text.parse_scan_text("已知 $3cm$ 的长方形")
@@ -470,11 +470,9 @@ class WiringTest(unittest.TestCase):
                 b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
         question = outcome["question"]
         self.assertIn("3m", question["stem"])
-        pending = question["extensions"]["org.jiuzhang.editor"]["unit_pending"]
-        self.assertEqual(pending[0]["kind"], "unit_conflict")
         document = shared.document_from_ai(question, {})
-        self.assertEqual(
-            document["extensions"]["org.jiuzhang.editor"]["unit_pending"], pending)
+        pending = document["extensions"]["org.jiuzhang.editor"]["unit_pending"]
+        self.assertEqual(pending[0]["kind"], "unit_conflict")
 
 
 if __name__ == "__main__":

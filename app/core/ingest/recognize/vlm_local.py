@@ -19,7 +19,7 @@ import urllib.request
 from typing import Any, Callable
 
 from app.core import wire
-from app.core.content import unit_norm, vlm_notation
+from app.core.content import vlm_notation
 from app.core.ingest.recognize import shared as recognize_shared
 
 logger = logging.getLogger(__name__)
@@ -195,14 +195,6 @@ def recognize_image(png: bytes, endpoint: dict[str, str], *,
     if question is None or not str(question.get("stem") or "").strip():
         return {"ok": False, "detail": "本地 VLM 返回的不是可解析的题目 JSON"}
     question = vlm_notation.normalize_question(question)
-    unit_pending: list[dict[str, Any]] = []
-    question = unit_norm.normalize_question(question, unit_pending)
-    if unit_pending:
-        extensions = question.setdefault("extensions", {})
-        if isinstance(extensions, dict):
-            editor = extensions.setdefault("org.jiuzhang.editor", {})
-            if isinstance(editor, dict):
-                editor["unit_pending"] = unit_pending
     return {"ok": True, "question": question,
             "detail": "本地 VLM 已识别"}
 

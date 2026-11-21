@@ -6,7 +6,7 @@
    整题 $$ 包裹＋裂题号 / 填空转义下划线；
 2. 7 题夹具（3/6/10/11/13/14/15）→ 7 文档，stem 非空、题号头号正确、选项/blanks 按形状；
 3. 20 夹具 → 20/20 出文档；
-4. 对照 13 题与修前快照逐字段一致（字典改写口径已含在快照里）；
+4. 对照 13 题与修前快照（快照再套一遍统一单位归一）逐字段一致；
 5. 幂等：归一文本两遍稳定＋解析文档稳定；
 6. 图片行剥掉不静默丢（warnings 如实登记）；
 7. $$ unwrap 把裂题号「1 3.」修成「13.」，且只在 $$ 语境修——正常文本数字不碰；
@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 
 from app.core import toml_io
-from app.core.content import question_parser
+from app.core.content import question_parser, unit_norm
 from app.core.ingest.intake import shapes
 from app.core.ingest.service import build_documents
 
@@ -220,7 +220,10 @@ class ControlNoRegressionTest(unittest.TestCase):
                 docs, warnings = build_documents(md(no))
                 snap = baseline[no]
                 self.assertEqual(len(docs), snap["doc_count"])
-                self.assertEqual(docs, snap["documents"])
+                # 快照是加单位归一路径之前的历史口径：套一遍同一归一再比，形状仍须零变。
+                expected = [unit_norm.normalize_question(dict(doc))
+                            for doc in snap["documents"]]
+                self.assertEqual(docs, expected)
                 self.assertEqual(warnings, snap["warnings"])
 
     def test_normalize_noop_on_every_control(self) -> None:

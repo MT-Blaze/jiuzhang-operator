@@ -316,3 +316,82 @@ docx 4 份中可解 2 份，同样因 OMML 丢失未选；`.doc` 0 份。
 2. 过程词仍限 ±8 字，超长间隔句（如“经过…（20 字）…3 m”）不收，宁缺勿误。
 3. MinerU 仍未接（无单一最终题目 dict 入口）。
 4. `unit_norm.py` 452 行已进预警区，后续扩规则需先拆文件。
+
+---
+
+# 补充 · UNIT-NORM-04（识别路径接线）
+
+- 基线：`79dc52b`；`tools/onnx_probe.py`（他人未跟踪）未 stage／未改。
+- 结论：单位归一并到公共组装点 `intake.text._document`，六条识别路全部覆盖、
+  只归一一次；8＋1 模块 270 例全绿；真题 10 题 0 失败。
+
+## 一、路径入口表
+
+| 路径 | 最终题目 dict 入口 | 是否接线 | 测试 | 真云/真服务 |
+| --- | --- | --- | --- | --- |
+| 文字直取 / tex / md / docx | `intake.text._document` | 是（公共点） | `CommonAssemblyTest` 3 例 | — |
+| 本地 VLM | `vlm_local.recognize_image` → `shared.document_from_ai` → `_document` | 是 | `VlmLocalPathTest` 2 例 | fake `_chat` |
+| MinerU 云端 | `mineru.run` → `build_documents` → `_document` | 是 | `MineruPathTest.01` | fake `extract_in_batches`，真云未跑 |
+| MinerU 本地 | `mineru_local.run` → `build_documents` → `_document` | 是 | `MineruPathTest.02` | fake `parse_image`，真服务未跑 |
+| 云端 OCR | `ai.run` → `document_from_ai` → `_document` | 是 | `CloudPathTest.01` | fake `recognize`，真云未跑 |
+| 云端 VLM／审核 ai 步 | `reidentify._whole_question` → `document_from_ai` → `_document` | 是（同一入口） | `CloudPathTest.02` | 真云未跑 |
+| 整题重认 MinerU/本地 VLM | `reidentify` → 上述入口 | 是 | 复用上述 | 真服务未跑 |
+| 公式片段重认 | `formula.replace_fragment` | 不适用：只换公式 LaTeX，不出新题 dict | — | — |
+| 占位壳 / 自动切图占位 | `_placeholder` / `_image_shell` | 不需要：无单位正文 | — | — |
+| 审核改稿后入库存量 | `bank.write._intake_document` | 未接：非识别路径，本卡范围外 | — | — |
+
+`MinerU` 既有的 40 页串行分批未动；`document_from_ai` 原先的 pending 透传已删，
+归一只在 `_document` 做一次，不重复。
+
+## 二、改动文件（行号为改后）
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/core/ingest/intake/text.py:13,236` | 引入 `unit_norm`；`_document` 出口统一归一，pending 落 `extensions["org.jiuzhang.editor"]["unit_pending"]` |
+| `app/core/ingest/recognize/local.py` | 删本地单点归一（`_document` 已统一） |
+| `app/core/ingest/recognize/vlm_local.py:196` | 删识别后单点归一，只留记号规范 |
+| `app/core/ingest/recognize/shared.py` | 删 `document_from_ai` 的 pending 透传（归一后移） |
+| `tests/test_build_documents_shapes.py:29,224` | 对照快照先套同一归一再逐字段比；`分` 现按 CJK 单位补 NBSP 属预期口径 |
+| `tests/test_unit_norm.py:442,464` | 本地 VLM 断言改到最终 document |
+| `tests/test_unit_norm_paths.py`（新增，192 行） | 公共点、local、VLM、MinerU 云/本地、云 OCR/VLM 共 11 例 |
+
+验收点：`3cm → $3\,\mathrm{cm}$`；answer 原样（`"3cm"`、`"C"`）；
+`已知 m>0，长 3m` 落 `unit_conflict`；已有 `$x=3$` 不重包；二次归一逐字不变。
+
+## 三、测试
+
+指定 8 模块＋新增接线模块：**270 例 OK（skipped=5）**，11.643s。
+
+| 模块 | 例数 | 结果 |
+| --- | --- | --- |
+| `test_unit_norm` | 61 | OK |
+| `test_clean_latex` | 19 | OK |
+| `test_scan_text` | 18 | OK |
+| `test_vlm_notation` | 41 | OK |
+| `test_question_parser` | 49 | OK |
+| `test_build_documents_shapes` | 23 | OK |
+| `test_pending_api` | 35 | OK（skip 5） |
+| `test_file_size_contract` | 13 | OK |
+| `test_unit_norm_paths`（新增） | 11 | OK |
+
+## 四、真题回归与门禁
+
+- `.system_generated/unit-norm-real-04/run_real_bank_combined.py` 只读复跑：
+  10 题／24 片段，失败 0，`dollar_number` 二次改动 0，最终链路改动 0，pending 0。
+  该脚本把 `经过 420s` 的期望由「保留」改为「归一」（历史口径升级，不改原件）。
+- `bash scripts/check-quick-gate.sh`：**PASS（6 项全过）**，ERROR 0。
+- 行数：`intake/text.py` 377、`local.py` 66、`vlm_local.py` 304、`shared.py` 130、
+  `test_build_documents_shapes.py` 256、`test_unit_norm.py` 479、
+  `test_unit_norm_paths.py` 192；冻结 `latex_style_dict.py` **506 零改**。
+- 禁改区：`data/`、`test_papers/`、`engines/`、插件仓、`LICENSE`、AGENTS 铁律、
+  `question_contract.py` 零触碰；`tools/onnx_probe.py` 未动。
+
+## 五、未决项
+
+1. 真云 MinerU／云端 OCR/VLM 未跑（无 token，卡内禁出网）；只以 fake 传输层验证
+   到 `save_back` 前的最终 document。
+2. 本地 MinerU／本地 VLM 真实模型未跑；同理由 fake 验证组装口径。
+3. `_document` 归一后，文本类题里的「分」等 CJK 单位会补 NBSP（Q12/Q16 对照
+   快照即此差异），属预期新口径；若要与旧存量逐字一致需另行拍板。
+4. 审核改稿后的库存量入口 `bank.write._intake_document` 未接，本卡未授权范围；
+   如存量也要求归一需单开卡。

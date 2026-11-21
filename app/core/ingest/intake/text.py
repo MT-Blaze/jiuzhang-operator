@@ -10,7 +10,7 @@ import zipfile
 from typing import Any
 
 from app.core.ingest.intake import docx_classify, exam_zh
-from app.core.content import dollar_number, question_parser
+from app.core.content import dollar_number, question_parser, unit_norm
 
 __all__ = [
     "DEFAULT_DIFFICULTY",
@@ -232,6 +232,13 @@ def _document(stem: str, options: list[dict[str, str]], answer_text: str,
         document["solution"] = question_parser.normalize_latex(solution)
     if question_no:
         document["source"] = {"question_no": question_no}
+    # 全部识别/文字直取路径都从这里出最终题目 dict：单位归一只做这一遍。
+    unit_pending: list[dict[str, Any]] = []
+    document = unit_norm.normalize_question(document, unit_pending)
+    if unit_pending:
+        extensions = document.setdefault("extensions", {})
+        editor = extensions.setdefault("org.jiuzhang.editor", {})
+        editor["unit_pending"] = unit_pending
     return document
 
 
