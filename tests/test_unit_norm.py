@@ -77,10 +77,15 @@ class SymbolUnitTest(unittest.TestCase):
         self.assertEqual(norm("30°"), r"$30^\circ$")
 
     def test_08_percent_quantile_is_protected(self) -> None:
-        self.assertEqual(norm("80%分位数"), "80%分位数")
+        for source in ("80%分位数", "80% 分位数", "第 80% 分位数",
+                       "50%百分位", "50%分位点"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
 
-    def test_09_percent_before_cjk_prose_is_left_alone(self) -> None:
-        self.assertEqual(norm("50%的同学"), "50%的同学")
+    def test_09_percent_before_cjk_prose_is_wrapped(self) -> None:
+        self.assertEqual(norm("50%的同学"), r"$50\,\%$的同学")
+        self.assertEqual(norm("85%的通过率"), r"$85\,\%$的通过率")
+        self.assertEqual(norm("50% 的同学"), r"$50\,\%$ 的同学")
 
     def test_10_composite_units(self) -> None:
         self.assertEqual(norm("3 m/s"), r"$3\,\mathrm{m/s}$")
@@ -129,11 +134,16 @@ class RangeTest(unittest.TestCase):
         self.assertEqual(norm("3至5cm"), r"$3$ 至 $5\,\mathrm{cm}$")
         self.assertEqual(norm("3cm至5cm"), r"$3$ 至 $5\,\mathrm{cm}$")
 
-    def test_18_cn_connector_cjk_unit(self) -> None:
-        self.assertEqual(norm("3至5厘米"),
+    def test_18_cn_connector_cjk_unit_does_not_copy_left_unit(self) -> None:
+        self.assertEqual(norm("3至5厘米"), "3 至 5" + NB + "厘米")
+        self.assertEqual(norm("3到5厘米"), "3 到 5" + NB + "厘米")
+        self.assertEqual(norm("3～5厘米"), "3 ～ 5" + NB + "厘米")
+        self.assertEqual(norm("3厘米至5厘米"),
                          "3" + NB + "厘米 至 5" + NB + "厘米")
-        self.assertEqual(norm("3到5厘米"),
-                         "3" + NB + "厘米 到 5" + NB + "厘米")
+        self.assertEqual(norm("3厘米～5厘米"),
+                         "3" + NB + "厘米 ～ 5" + NB + "厘米")
+        self.assertEqual(norm("2020～2025年"), "2020～2025" + NB + "年")
+        self.assertEqual(norm("2020至2025年"), "2020 至 2025" + NB + "年")
 
     def test_19_tolerance(self) -> None:
         self.assertEqual(norm("3.0±0.1cm"), r"$3.0\pm0.1\,\mathrm{cm}$")
@@ -202,9 +212,13 @@ class LetterContextTest(unittest.TestCase):
     def test_30_function_role_needs_evidence(self) -> None:
         self.assertEqual(norm("g(x) 且质量 5 g"), "g(x) 且质量 $5\\,\\mathrm{g}$")
 
-    def test_31_point_role_needs_evidence(self) -> None:
-        self.assertEqual(norm("点 A，速度为 3 A"),
-                         "点 A，速度为 $3\\,\\mathrm{A}$")
+    def test_31_point_role_does_not_make_ampere_a_speed_unit(self) -> None:
+        pending: list[dict] = []
+        source = "点 A，速度为 3 A"
+        self.assertEqual(norm(source, pending), source)
+        self.assertEqual(pending[0]["kind"], "unit_dim_mismatch")
+        self.assertEqual(pending[0]["letter"], "A")
+        self.assertEqual(pending[0]["evidence"], "速度")
 
     def test_32_same_letter_ratio_is_not_a_unit(self) -> None:
         symbols = unit_norm.build_symbols("已知 m>0")
@@ -224,6 +238,48 @@ class LetterContextTest(unittest.TestCase):
     def test_35_single_letter_range_uses_range_evidence(self) -> None:
         self.assertEqual(norm("长 3~5m"), r"长 $3\sim5\,\mathrm{m}$")
         self.assertEqual(norm("已知 m>0，3~5m"), "已知 m>0，3~5m")
+
+    def test_54_dimension_table_accepts_matching_quantifier(self) -> None:
+        cases = {
+            "质量为 3 g": r"质量为 $3\,\mathrm{g}$",
+            "时间为 3 s": r"时间为 $3\,\mathrm{s}$",
+            "长为 3 m": r"长为 $3\,\mathrm{m}$",
+            "体积 3 L": r"体积 $3\,\mathrm{L}$",
+            "重力 5N": r"重力 $5\,\mathrm{N}$",
+            "功率 5W": r"功率 $5\,\mathrm{W}$",
+            "电压 5V": r"电压 $5\,\mathrm{V}$",
+            "电流 5A": r"电流 $5\,\mathrm{A}$",
+            "做功 5J": r"做功 $5\,\mathrm{J}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_55_dimension_mismatch_stays_and_pends(self) -> None:
+        cases = {
+            "质量为 3 m": ("m", "长度", "质量"),
+            "速度为 3 A": ("A", "电流", "速度"),
+            "长为 3 g": ("g", "质量", "长"),
+        }
+        for source, (letter, unit_dim, evidence) in cases.items():
+            with self.subTest(source=source):
+                pending: list[dict] = []
+                self.assertEqual(norm(source, pending), source)
+                self.assertEqual(len(pending), 1)
+                self.assertEqual(pending[0]["kind"], "unit_dim_mismatch")
+                self.assertEqual(pending[0]["letter"], letter)
+                self.assertEqual(pending[0]["unit_dim"], [unit_dim])
+                self.assertEqual(pending[0]["evidence"], evidence)
+
+    def test_56_negative_sign_enters_formula(self) -> None:
+        self.assertEqual(norm("-5°C"), r"$-5\,^{\circ}\mathrm{C}$")
+        self.assertEqual(norm("\u22125°C"), "$\u22125\\,^{\\circ}\\mathrm{C}$")
+        self.assertEqual(norm("+3cm"), r"$+3\,\mathrm{cm}$")
+        self.assertEqual(norm("-5厘米"), "-5" + NB + "厘米")
+
+    def test_57_binary_minus_is_not_swallowed(self) -> None:
+        self.assertEqual(norm("x-3cm"), r"x-$3\,\mathrm{cm}$")
+        self.assertEqual(norm("3-5cm"), r"$3\sim5\,\mathrm{cm}$")
 
 
 class ProtectionTest(unittest.TestCase):
@@ -333,7 +389,9 @@ class IdempotenceTest(unittest.TestCase):
         sources = ("3cm", "3 cm", "85%", "25°C", "25℃", "30°", "3~5cm",
                    "3至5cm", "3.0±0.1cm", "3cm×5cm", "3 厘米", "150分",
                    "2025年", "长 3m", "g(x) 且质量 5 g", "3 m/s",
-                   "$3cm$", r"$25^\circ C$", "3千克", "3至5厘米")
+                   "$3cm$", r"$25^\circ C$", "3千克", "3至5厘米",
+                   "50%的同学", "2020～2025年", "3厘米～5厘米",
+                   "-5°C", "x-3cm", "质量为 3 m")
         for source in sources:
             with self.subTest(source=source):
                 once = norm(source)

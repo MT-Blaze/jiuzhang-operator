@@ -1,11 +1,8 @@
-"""数值＋单位归一（#UNIT-NORM-01）：纯函数、确定性、可整块下架。
+"""数值＋单位归一：纯函数、确定性、可整块下架。
 
-多字符/符号单位整段收进公式（``$3\\,\\mathrm{cm}$``、``$85\\,\\%$``、
-``$25\\,^{\\circ}\\mathrm{C}$``），中文单位留文本且与数值之间一个不断行空格；
-范围、公差、尺寸按定死口径收拢；单字母单位（m／s／g／h…）逐次看题内角色与
-±8 字局部证据，题内已声明为变量/统计量一律不动，冲突只记 pending。已有公式
-不重包，``\\text{...}``、URL、代码、题号、``80%分位数`` 不动；``ENABLE_UNIT_NORM``
-一处开关，关掉即旧行为。
+多字符/符号单位整段进公式，中文单位留文本并连一个不断行空格；范围/公差/尺寸按
+定死口径；单字母只看题内角色与局部量词的维度交集，冲突或维度不符只记 pending。
+已有公式、``\\text``、URL、代码、题号、日期与百分位统计名词不动；一个开关关掉即旧行为。
 """
 
 from __future__ import annotations
@@ -15,29 +12,17 @@ import unicodedata
 from collections import namedtuple
 from typing import Any
 
+from app.core.content.unit_lexicon import (
+    CJK_ORDER, PCT_STAT_NOUNS, SINGLE_LETTERS, SYMBOL_LATEX, SYMBOL_ORDER,
+    dimension_evidence, latex_unit, letter_dimension, math_expr)
+
 __all__ = ["ENABLE_UNIT_NORM", "build_symbols", "normalize_text", "normalize_question"]
 
 ENABLE_UNIT_NORM = True
 NBSP = "\u00a0"
 _SPACES = " \t" + NBSP + "\u3000"
-
-# 符号/多字符单位：长词优先；latex 是进 \mathrm{} 的正文（上标用 ^{n}）。
-_SYMBOL_LATEX = {
-    "kg/m\u00b3": "kg/m^{3}", "m/s\u00b2": "m/s^{2}", "km/h": "km/h", "m/s": "m/s",
-    "m\u00b3": "m^{3}", "m\u00b2": "m^{2}", "cm\u00b3": "cm^{3}", "cm\u00b2": "cm^{2}",
-    "mm\u00b3": "mm^{3}", "mm\u00b2": "mm^{2}", "MPa": "MPa", "kPa": "kPa",
-    "kHz": "kHz", "MHz": "MHz", "km": "km", "cm": "cm", "mm": "mm", "dm": "dm",
-    "kg": "kg", "mg": "mg", "mL": "mL", "mol": "mol", "min": "min", "Pa": "Pa", "Hz": "Hz",
-}
-_SYMBOL_ORDER = sorted(_SYMBOL_LATEX, key=len, reverse=True)
-# 单字母单位必须过上下文闸门；中文单位长词优先（分钟 ≠ 分 + 钟）。
-_SINGLE_LETTERS = frozenset("m s g h t L N J W V A K".split())
-_CJK_UNITS = ("厘米", "千米", "毫米", "分米", "千克", "毫克", "分钟", "小时", "米", "克",
-              "吨", "秒", "分", "人", "年", "月", "日", "天", "题", "页", "元")
-_CJK_ORDER = sorted(_CJK_UNITS, key=len, reverse=True)
-_EVIDENCE = ("每秒", "每小时", "距离", "质量", "重量", "速度", "时间", "温度", "面积",
-             "体积", "容积", "长", "高", "宽", "深", "厚", "重", "共", "每")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_SIGNS = "+-\u2212"
 _CONNECTORS = "-–~～"
 _CN_CONNECTORS = "至到"
 
@@ -80,6 +65,14 @@ def _skip(text: str, index: int) -> int:
 def _number_end(text: str, index: int) -> int:
     match = _NUMBER.match(text, index)
     return match.end() if match else index
+
+
+def _unary_sign(text: str, pos: int) -> bool:
+    """数字前的 +/− 是否负号/正号；前接数字、字母或右括号时按二元运算符留外面。"""
+    if pos <= 0:
+        return True
+    prev = text[pos - 1]
+    return not (prev.isascii() and (prev.isalnum() or prev in ")]}"))
 
 
 def _dollar_end(text: str, index: int) -> int:
@@ -137,25 +130,16 @@ _TEXT_OPEN = re.compile(r"\\text\s*\{")
 _DATE_SPAN = re.compile(r"\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日")
 
 
-def _latex_unit(token: str) -> str:
-    text = token.replace("^", "").replace("{", "").replace("}", "")
-    if text.endswith("2") and text[:-1] in {"m", "cm", "mm", "m/s"}:
-        return text[:-1] + "^{2}"
-    if text.endswith("3") and text[:-1] in {"m", "cm", "mm", "kg/m"}:
-        return text[:-1] + "^{3}"
-    return text
-
-
 def _math_chunk(chunk: str) -> str:
     chunk = _CELSIUS.sub(lambda m: "%s\\,^{\\circ}\\mathrm{C}" % m.group(1), chunk)
     chunk = _TEMP.sub(lambda m: "%s\\,^{\\circ}\\mathrm{%s}" % (m.group(1), m.group(2)), chunk)
     chunk = _ANGLE.sub(lambda m: "%s^\\circ" % m.group(1), chunk)
     chunk = _MATH_SCRIPT_UNIT.sub(
         lambda m: "%s\\,\\mathrm{%s^{%s}}" % (m.group(1), m.group(2), _SCRIPT_N[m.group(3)]), chunk)
-    composite = lambda m: "%s\\,\\mathrm{%s}" % (m.group(1), _latex_unit(m.group(2)))  # noqa: E731
+    composite = lambda m: "%s\\,\\mathrm{%s}" % (m.group(1), latex_unit(m.group(2)))  # noqa: E731
     chunk = _MATH_UNIT.sub(composite, chunk)
     chunk = _MATH_SIMPLE_UNIT.sub(composite, chunk)
-    strict = lambda m: (m.group(0) if m.group(2) not in _SYMBOL_LATEX.values()  # noqa: E731
+    strict = lambda m: (m.group(0) if m.group(2) not in SYMBOL_LATEX.values()  # noqa: E731
                         else "%s\\,\\mathrm{%s}" % (m.group(1), m.group(2)))
     chunk = _MATH_STRICT_UNIT.sub(strict, chunk)
     return _PERCENT.sub(
@@ -194,13 +178,18 @@ def _unit_at(text: str, pos: int) -> _Unit | None:
         if text.startswith(token, pos):
             return _Unit("temp", token, latex, pos + width)
     if text.startswith("%", pos):
+        cursor = pos + 1
+        while cursor < len(text) and text[cursor] in _SPACES:
+            cursor += 1
+        if any(text.startswith(noun, cursor) for noun in PCT_STAT_NOUNS):
+            return None
         nxt = text[pos + 1:pos + 2]
-        if nxt and (_is_cjk(nxt) or (nxt.isascii() and nxt.isalnum())):
+        if nxt and nxt.isascii() and nxt.isalnum():
             return None
         return _Unit("pct", "%", "", pos + 1)
     if text[pos] == "°":
         return _Unit("deg", "°", "", pos + 1)
-    for token in _SYMBOL_ORDER:
+    for token in SYMBOL_ORDER:
         end = pos + len(token)
         if not text.startswith(token, pos):
             continue
@@ -208,12 +197,12 @@ def _unit_at(text: str, pos: int) -> _Unit | None:
             continue
         if token == "min" and end < len(text) and text[end] == "(":
             continue
-        return _Unit("sym", token, _SYMBOL_LATEX[token], end)
-    for token in _CJK_ORDER:
+        return _Unit("sym", token, SYMBOL_LATEX[token], end)
+    for token in CJK_ORDER:
         if text.startswith(token, pos):
             return _Unit("cjk", token, "", pos + len(token))
     letter = text[pos]
-    if letter not in _SINGLE_LETTERS:
+    if letter not in SINGLE_LETTERS:
         return None
     token, latex, end = letter, letter, pos + 1
     if end < len(text) and text[end] in "²³":
@@ -227,60 +216,59 @@ def _unit_at(text: str, pos: int) -> _Unit | None:
     return _Unit("letter", token, latex, end)
 
 
-def _evidence(text: str, start: int, end: int) -> str:
-    window = text[max(0, start - 8):end + 8]
-    return next((keyword for keyword in _EVIDENCE if keyword in window), "")
-
-
 def _accepts(unit: _Unit, text: str, start: int, end: int,
              symbols: dict[str, frozenset[str]],
              pending: list[dict[str, Any]] | None) -> bool:
-    """多字符单位直接收；单字母要看角色与局部证据。"""
+    """多字符单位直接收；单字母要看角色与局部量词的维度交集。"""
     if unit.kind != "letter":
         return True
     letter = unit.token[0]
     roles = symbols.get(letter, frozenset())
-    found = _evidence(text, start, end) or ("²" if "²" in unit.token else "")
+    found = dimension_evidence(text, start, end)
     if roles & {"scalar", "statistic"}:
         if found and pending is not None:
             pending.append({"kind": "unit_conflict", "letter": letter, "token": text[start:end],
-                            "roles": sorted(roles), "evidence": found})
+                            "roles": sorted(roles), "evidence": found[0]})
         return False
-    return bool(found)
-
-
-def _math_expr(unit: _Unit) -> str:
-    """公式里跟在右侧数字后面的单位写法（自己带前置细空/角度符）。"""
-    if unit.kind == "temp":
-        return "\\,^{\\circ}\\mathrm{" + unit.latex + "}"
-    return {"pct": "\\,\\%", "deg": "^\\circ"}.get(
-        unit.kind, "\\,\\mathrm{" + (unit.latex or unit.token) + "}")
+    if not found:
+        return False
+    if letter_dimension(unit.token) & found[1]:
+        return True
+    if pending is not None:
+        pending.append({"kind": "unit_dim_mismatch", "letter": letter,
+                        "token": text[start:end], "unit_dim": sorted(letter_dimension(unit.token)),
+                        "evidence": found[0], "evidence_dim": sorted(found[1])})
+    return False
 
 
 def _single(number: str, unit: _Unit) -> str:
     if unit.kind == "cjk":
         return number + NBSP + unit.token
-    return "$" + number + _math_expr(unit) + "$"
+    return "$" + number + math_expr(unit) + "$"
 
 
-def _range(left: str, right: str, unit: _Unit, connector: str) -> str:
+def _range(left: str, right: str, unit: _Unit, connector: str,
+           left_has_unit: bool) -> str:
     if unit.kind == "cjk":
-        return left + NBSP + unit.token + " " + connector + " " + right + NBSP + unit.token
+        if left_has_unit:
+            return left + NBSP + unit.token + " " + connector + " " + right + NBSP + unit.token
+        gap = " " if connector in _CN_CONNECTORS or unit.token != "年" else ""
+        return left + gap + connector + gap + right + NBSP + unit.token
     if connector in _CN_CONNECTORS:
-        return "$" + left + "$ " + connector + " $" + right + _math_expr(unit) + "$"
-    return "$" + left + "\\sim" + right + _math_expr(unit) + "$"
+        return "$" + left + "$ " + connector + " $" + right + math_expr(unit) + "$"
+    return "$" + left + "\\sim" + right + math_expr(unit) + "$"
 
 
 def _tolerance(left: str, right: str, unit: _Unit) -> str:
     if unit.kind == "cjk":
         return left + "±" + right + NBSP + unit.token
-    return "$" + left + "\\pm" + right + _math_expr(unit) + "$"
+    return "$" + left + "\\pm" + right + math_expr(unit) + "$"
 
 
 def _dimension(left: str, right: str, unit1: _Unit, unit2: _Unit) -> str:
     if unit1.kind == "cjk" or unit2.kind == "cjk":
         return left + NBSP + unit1.token + "×" + right + NBSP + unit2.token
-    return "$" + left + _math_expr(unit1) + "\\times" + right + _math_expr(unit2) + "$"
+    return "$" + left + math_expr(unit1) + "\\times" + right + math_expr(unit2) + "$"
 
 
 def _connector(text: str, pos: int) -> tuple[str, int] | None:
@@ -306,8 +294,14 @@ def _hit(second: tuple[str, _Unit] | None, text: str, index: int,
 
 def _try_quantity(text: str, index: int, symbols: dict[str, frozenset[str]],
                   pending: list[dict[str, Any]] | None) -> tuple[str, int] | None:
-    first_end = _number_end(text, index)
-    first = text[index:first_end]
+    start = index
+    sign = ""
+    if text[index] in _SIGNS:
+        sign, start = text[index], index + 1
+    first_end = _number_end(text, start)
+    if first_end <= start:
+        return None
+    first = sign + text[start:first_end]
     pos = _skip(text, first_end)
     if pos < len(text) and text[pos] == "±":
         second = _second(text, pos + 1)
@@ -318,7 +312,7 @@ def _try_quantity(text: str, index: int, symbols: dict[str, frozenset[str]],
     if connector:
         second = _second(text, connector[1])
         if _hit(second, text, index, symbols, pending):
-            return _range(first, second[0], second[1], connector[0]), second[1].end
+            return _range(first, second[0], second[1], connector[0], False), second[1].end
         return None
     unit = _unit_at(text, pos)
     if unit is None or not _accepts(unit, text, index, unit.end, symbols, pending):
@@ -333,7 +327,7 @@ def _try_quantity(text: str, index: int, symbols: dict[str, frozenset[str]],
         second = _second(text, connector[1])
         if (second and second[1].kind == unit.kind and second[1].token == unit.token
                 and _hit(second, text, index, symbols, pending)):
-            return _range(first, second[0], unit, connector[0]), second[1].end
+            return _range(first, second[0], unit, connector[0], True), second[1].end
     return _single(first, unit), unit.end
 
 
@@ -353,7 +347,7 @@ def _di_span_end(text: str, index: int) -> int:
         if second_end > second:
             end = second_end
             cursor = _skip(text, second_end)
-    for token in _CJK_ORDER:
+    for token in CJK_ORDER:
         if text.startswith(token, cursor):
             return cursor + len(token)
     return end
@@ -401,6 +395,13 @@ def normalize_text(text: str, symbols: dict[str, frozenset[str]] | None = None,
             index = skip[1]
             continue
         char = text[index]
+        if (char in _SIGNS and index + 1 < len(text) and text[index + 1].isascii()
+                and text[index + 1].isdigit() and _unary_sign(text, index)):
+            found = _try_quantity(text, index, table, pending)
+            if found:
+                out.append(found[0])
+                index = found[1]
+                continue
         if char.isdigit() and char.isascii():
             previous = text[index - 1] if index else ""
             at_boundary = not (previous and previous.isascii() and (
