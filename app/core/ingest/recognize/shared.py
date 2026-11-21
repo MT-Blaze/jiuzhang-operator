@@ -86,6 +86,14 @@ def document_from_ai(question: dict[str, Any], base: dict[str, Any]) -> dict[str
         document["source"] = source
     if base.get("images"):
         document["images"] = list(base["images"])
+    source_extensions = question.get("extensions")
+    if isinstance(source_extensions, dict):
+        editor = source_extensions.get("org.jiuzhang.editor")
+        if isinstance(editor, dict) and isinstance(editor.get("unit_pending"), list):
+            extensions = document.setdefault("extensions", {})
+            target = extensions.setdefault("org.jiuzhang.editor", {})
+            if isinstance(target, dict):
+                target["unit_pending"] = list(editor["unit_pending"])
     return document
 
 

@@ -242,6 +242,17 @@ class DollarNumberCleanerTest(unittest.TestCase):
         once = clean_dirty_latex("已知有 $3$ 个，答 $x=3$")["text"]
         self.assertEqual(clean_dirty_latex(once)["text"], once)
 
+    def test_06_range_left_number_keeps_dollars(self) -> None:
+        """范围左端紧邻「至/到」时保留公式，孤立裸数字仍拆回正文。"""
+        for source in ("$3$ 至 $5\\,\\mathrm{cm}$", "$3$至$5\\,\\mathrm{cm}$",
+                       "$3$\u3000到 $5\\,\\mathrm{cm}$"):
+            with self.subTest(source=source):
+                self.assertEqual(unwrap_bare_number_dollars(source), (source, 0))
+        self.assertEqual(unwrap_bare_number_dollars("$3$，$5\\,\\mathrm{cm}$"),
+                         ("3，$5\\,\\mathrm{cm}$", 1))
+        self.assertEqual(unwrap_bare_number_dollars("至 $3$"), ("至 3", 1))
+        self.assertEqual(unwrap_bare_number_dollars("$3$"), ("3", 1))
+
 
 if __name__ == "__main__":
     unittest.main()

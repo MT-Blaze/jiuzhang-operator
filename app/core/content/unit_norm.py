@@ -224,7 +224,7 @@ def _accepts(unit: _Unit, text: str, start: int, end: int,
         return True
     letter = unit.token[0]
     roles = symbols.get(letter, frozenset())
-    found = dimension_evidence(text, start, end)
+    found = dimension_evidence(text, start, end, letter_dimension(unit.token))
     if roles & {"scalar", "statistic"}:
         if found and pending is not None:
             pending.append({"kind": "unit_conflict", "letter": letter, "token": text[start:end],
@@ -356,8 +356,10 @@ def _di_span_end(text: str, index: int) -> int:
 def _protected(text: str, index: int) -> tuple[str, int] | None:
     """``$...$``／代码／URL／``\\text{}``／日期整段原样跳过；公式段内部顺带规整。"""
     char = text[index]
-    if char == "\\" and text.startswith("\\$", index):
-        return "\\$", index + 2
+    if text.startswith("\\$", index):
+        end = text.find("\\$", index + 2)
+        return (("\\$" + _math_chunk(text[index + 2:end]) + "\\$", end + 2)
+                if end > index + 2 else ("\\$", index + 2))
     if char == "$":
         end = _dollar_end(text, index)
         if end > 0:

@@ -222,3 +222,97 @@ docx 4 份中可解 2 份，同样因 OMML 丢失未选；`.doc` 0 份。
 4. 下游 `dollar_number` 对 `$3$` 的拆分：本卡 10 题实测最终链路 0 改动，未改
    `dollar_number`；历史 `3至5cm → $3$ 至 $5\,\mathrm{cm}$` 的潜在冲突仍留在
    #UNIT-NORM-01 记录中，真实语料本次 0 命中范围题。
+
+---
+
+# 补充 · UNIT-NORM-03（集成欠账）
+
+- 基线：`3cd474f`；只动 `app/core/content/` 与 `app/core/ingest/recognize/`
+  及两份测试；`tools/onnx_probe.py`（他人未跟踪）未 stage／未改。
+- 结论：四处集成欠账全部落地，8 模块 259 例全绿，10 题 25 片段 0 失败。
+
+## 一、四处欠账（改前 → 改后）
+
+| # | 欠账 | 改前 | 改后 |
+| --- | --- | --- | --- |
+| 1 | 下游 `dollar_number` 拆范围左端 | `$3$ 至 $5\,\mathrm{cm}$` → `3` 至… | 保留 `$3$ 至 $5\,\mathrm{cm}$`；孤立 `$3$`、`至 $3$` 仍拆 |
+| 2 | `scan_text` 转义美元双包 | `\$3cm\$` → unit_norm → `\$$3\,\mathrm{cm}$\$` | → `\$3\,\mathrm{cm}\$`；真实 `$3cm$` → `$3\,\mathrm{cm}$` |
+| 3 | VLM 丢 `unit_conflict` | `recognize_image` 归一后 pending 静默丢弃 | 落 `extensions["org.jiuzhang.editor"]["unit_pending"]`，`document_from_ai` 原位带上 |
+| 4 | 过程词单字母保守 | `经过 420s`、`超过 1 h`、`购买10g` 不归一 | 归一为 `$420\,\mathrm{s}$`／`$1\,\mathrm{h}$`／`$10\,\mathrm{g}$`；明确量词优先 |
+
+过程词规则：`PROCESS_NOUNS = ("经过", "超过", "购买", "达到", "约为")`，
+只在 ±8 字窗口内**没有**明确量词（`长/质量/速度/电流…`）时，按单位字母自身维度收；
+`质量为 3 m`、`速度为 3 A`、`长为 3 g`、`经过路段长为 3 g` 仍不归一并记
+`unit_dim_mismatch`。
+
+## 二、改动文件（行号为改后）
+
+| 文件 | 要点 |
+| --- | --- |
+| `app/core/content/dollar_number.py:31` | 裸数字公式后紧跟「至/到」（含空白）保留 `$…$` |
+| `app/core/content/unit_norm.py:227` | `_accepts` 把单位自身维度传给证据函数 |
+| `app/core/content/unit_norm.py:359` | `\$…\$` 成对时只规整内部，不再叠内层 `$` |
+| `app/core/content/unit_lexicon.py:46,76` | 过程词表＋证据优先级（明确量词 → 过程词 → 无） |
+| `app/core/ingest/recognize/vlm_local.py:198` | 归一 pending 写回 `org.jiuzhang.editor.unit_pending` |
+| `app/core/ingest/recognize/shared.py:89` | `document_from_ai` 透传该 pending，不碰契约 |
+| `tests/test_clean_latex.py:245` | 范围左端保留／孤立数字照拆（3 正 3 反） |
+| `tests/test_unit_norm.py:284,297,455,464` | 过程词 6 例、明确量词 2 例、转义美元、VLM pending 接线 |
+
+契约 `question_contract.py` 未改；`extensions` 本就允许反向域名键
+（`org.jiuzhang.editor` 与 `local.py` 同款先例）。
+
+## 三、测试
+
+指定 8 模块：**259 例 OK（skipped=5）**，12.400s。
+
+| 模块 | 例数 | 结果 |
+| --- | --- | --- |
+| `test_unit_norm` | 61 | OK |
+| `test_clean_latex` | 19 | OK |
+| `test_scan_text` | 18 | OK |
+| `test_vlm_notation` | 41 | OK |
+| `test_question_parser` | 49 | OK |
+| `test_build_documents_shapes` | 23 | OK |
+| `test_pending_api` | 35 | OK（skip 5） |
+| `test_file_size_contract` | 13 | OK |
+
+## 四、10 题真题复跑（只读，两库合抽）
+
+脚本：`.system_generated/unit-norm-real-02/run_real_bank.py`；
+产物：同目录 `real_bank_table.md`／`real_bank_report.json`。
+
+| 来源 | 题号 | 新增/关键片段 | 归一后 | 判定 |
+| --- | --- | --- | --- | --- |
+| 黑龙江省实验2023-2024高一下期末 | 7 | `经过 420s 后看山顶的俯角为` | `经过 $420\,\mathrm{s}$ 后看山顶的俯角为` | 通过 |
+| 大庆铁人2021-2022高二下期末 | 12 | `…每天玩手机超过 1 h` | `…每天玩手机超过 $1\,\mathrm{h}$` | 通过 |
+| 哈师大附中2023-2024高一上10月月考 | 3 | `一位顾客到店里购买10g 黄金` | `…购买$10\,\mathrm{g}$ 黄金` | 通过 |
+| 哈师大附中2023-2024高一上10月月考 | 3 | `先将5g 的砝码放在` | 原样保留（窗口内无过程词，保守） | 通过 |
+| 黑龙江省实验2023-2024高一下期末 | 7 | `速度为 50m/s` | `$50\,\mathrm{m/s}$` | 通过 |
+| 黑龙江省实验2023-2024高一下期末 | 9 | `临界点为50%` | `$50\,\%$` | 通过 |
+| 黑龙江省实验2023-2024高一下期末 | 15 | `抽取 5 人` | `5<NBSP>人` | 通过 |
+| 哈九中2023-2024高二下期末 | 16 | `温度为−8℃` | `$−8\,^{\circ}\mathrm{C}$` | 通过 |
+| 大庆实验2021-2022高一下期末 | 10 | `边长为 24m` | `$24\,\mathrm{m}$` | 通过 |
+| 大庆铁人2021-2022高一下期末 | 18 | `排名靠前 10%` | `$10\,\%$` | 通过 |
+| 吉林长春2025-2026高三三模 | 7 | `A. 20% B. 30% …` | 四个选项均包公式 | 通过 |
+| 哈六中2023-2024高一下期末 | 7 | `5cm，12cm，高为 17cm` | 三段全归一 | 通过 |
+
+合计 **10 题 / 25 片段**：失败 0、`dollar_number` 二次改动 0、最终链路改动 0、
+`pending` 0（与 UNIT-NORM-02 持平，无回归）。
+
+## 五、门禁与行数
+
+- `bash scripts/check-quick-gate.sh`：**PASS（6 项全过）**，ERROR 0。
+- 行数：`unit_norm.py` 452（门禁口径；`wc -l` 451）——落在 451–550 预警区，
+  只在 451–550 排队拆、不拦；本卡为守最小改动未再压缩，超出 450 目标 1–2 行。
+  `unit_lexicon.py` 90、`dollar_number.py` 36、`vlm_local.py` 312、`shared.py` 138、
+  `test_unit_norm.py` 481、`test_clean_latex.py` 258。
+- 冻结 `latex_style_dict.py` **506 零改**；`data/`、`test_papers/`、`engines/`、
+  插件仓、`LICENSE`、AGENTS 铁律、`question_contract.py` 零触碰。
+
+## 六、未决项
+
+1. `先将5g 的砝码放在` 保持不归一：窗口内无过程词，单字母 `g` 无语境证据；
+   是否把“砝码/黄金/物体”等补进量词表仍需按误收风险拍板。
+2. 过程词仍限 ±8 字，超长间隔句（如“经过…（20 字）…3 m”）不收，宁缺勿误。
+3. MinerU 仍未接（无单一最终题目 dict 入口）。
+4. `unit_norm.py` 452 行已进预警区，后续扩规则需先拆文件。

@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.core.content import unit_norm  # noqa: E402
-from app.core.ingest.recognize import local, vlm_local  # noqa: E402
+from app.core.content import scan_text, unit_norm  # noqa: E402
+from app.core.ingest.recognize import local, shared, vlm_local  # noqa: E402
 
 NB = "\u00a0"
 
@@ -281,6 +281,32 @@ class LetterContextTest(unittest.TestCase):
         self.assertEqual(norm("x-3cm"), r"x-$3\,\mathrm{cm}$")
         self.assertEqual(norm("3-5cm"), r"$3\sim5\,\mathrm{cm}$")
 
+    def test_58_process_word_uses_unit_dimension(self) -> None:
+        cases = {
+            "经过 420s 后": r"经过 $420\,\mathrm{s}$ 后",
+            "超过 1 h": r"超过 $1\,\mathrm{h}$",
+            "购买10g 黄金": r"购买$10\,\mathrm{g}$ 黄金",
+            "经过 3 m": r"经过 $3\,\mathrm{m}$",
+            "超过 3 A": r"超过 $3\,\mathrm{A}$",
+            "达到 5V": r"达到 $5\,\mathrm{V}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_59_explicit_dimension_beats_process_word(self) -> None:
+        cases = {
+            "经过路段长为 3 g": ("g", "长"),
+            "超过质量为 3 m": ("m", "质量"),
+        }
+        for source, (letter, evidence) in cases.items():
+            with self.subTest(source=source):
+                pending: list[dict] = []
+                self.assertEqual(norm(source, pending), source)
+                self.assertEqual(pending[0]["kind"], "unit_dim_mismatch")
+                self.assertEqual(pending[0]["letter"], letter)
+                self.assertEqual(pending[0]["evidence"], evidence)
+
 
 class ProtectionTest(unittest.TestCase):
     """F：公式/``\\text``/URL/代码/题号/日期/百分位保护。"""
@@ -425,6 +451,30 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(question["stem"], r"长 $3\,\mathrm{m}$")
         self.assertEqual(question["solution"], r"面积 $6\,\mathrm{m^{2}}$")
         self.assertEqual(question["answer"], "3cm")
+
+    def test_60_escaped_dollar_pair_is_normalized_once(self) -> None:
+        parsed = scan_text.parse_scan_text("已知 $3cm$ 的长方形")
+        self.assertEqual(parsed["stem"], r"已知 \$3cm\$ 的长方形")
+        normalized = unit_norm.normalize_question(parsed)
+        self.assertEqual(normalized["stem"], r"已知 \$3\,\mathrm{cm}\$ 的长方形")
+        self.assertNotIn(r"\$$", normalized["stem"])
+        self.assertEqual(unit_norm.normalize_text(r"\$x=3\$"), r"\$x=3\$")
+        self.assertEqual(unit_norm.normalize_text("$3cm$"), r"$3\,\mathrm{cm}$")
+
+    def test_61_vlm_path_surfaces_unit_pending(self) -> None:
+        payload = ('{"stem":"已知 m>0，长 3m","options":[],"answer":"",'
+                   '"solution":""}')
+        with mock.patch.object(vlm_local, "_chat",
+                               return_value={"ok": True, "text": payload}):
+            outcome = vlm_local.recognize_image(
+                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
+        question = outcome["question"]
+        self.assertIn("3m", question["stem"])
+        pending = question["extensions"]["org.jiuzhang.editor"]["unit_pending"]
+        self.assertEqual(pending[0]["kind"], "unit_conflict")
+        document = shared.document_from_ai(question, {})
+        self.assertEqual(
+            document["extensions"]["org.jiuzhang.editor"]["unit_pending"], pending)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 只认整体为纯数字的段（可选正负号含 U+2212、小数、``%``／``\\%``、度数 ``°``）；
 ``$$``、未闭合 ``$``、转义 ``\\$``、含字母/运算符/命令的段一律不动。
+紧邻中文连接词「至/到」（允许空格）的裸数字公式保留，避免范围左端被拆成正文。
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ def unwrap_bare_number_dollars(text: str) -> tuple[str, int]:
     def replace(match: re.Match[str]) -> str:
         nonlocal count
         if match.group(0).startswith("$$"):
+            return match.group(0)
+        if re.match(r"[ \t\u00a0\u3000]*[至到]", text[match.end():]):
             return match.group(0)
         count += 1
         return match.group(1)

@@ -42,6 +42,8 @@ DIM_NOUNS = (
 )
 # 速度不是单一维度单位，m 与 s 都可与其局部搭配；电流 A 不应被它收走。
 EXTRA_DIM_NOUNS = (("速度", frozenset({"长度", "时间"})),)
+# 通用过程词没有固定维度：明确量词缺席时，才按单位字母自身维度收。
+PROCESS_NOUNS = ("经过", "超过", "购买", "达到", "约为")
 
 
 def letter_dimension(token: str) -> frozenset[str]:
@@ -69,8 +71,10 @@ def math_expr(unit) -> str:
         unit.kind, "\\,\\mathrm{" + (unit.latex or unit.token) + "}")
 
 
-def dimension_evidence(text: str, start: int, end: int) -> tuple[str, frozenset[str]] | None:
-    """±8 字窗口内按优先级找量词，返回（量词, 维度集合）。"""
+def dimension_evidence(text: str, start: int, end: int,
+                       unit_dims: frozenset[str] | None = None
+                       ) -> tuple[str, frozenset[str]] | None:
+    """±8 字窗口内找证据：明确量词优先；否则过程词按单位自身维度收。"""
     window = text[max(0, start - 8):end + 8]
     for noun, dims in EXTRA_DIM_NOUNS:
         if noun in window:
@@ -79,4 +83,8 @@ def dimension_evidence(text: str, start: int, end: int) -> tuple[str, frozenset[
         for noun in nouns:
             if noun in window:
                 return noun, frozenset({dim})
+    if unit_dims:
+        for noun in PROCESS_NOUNS:
+            if noun in window:
+                return noun, unit_dims
     return None
