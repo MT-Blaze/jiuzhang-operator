@@ -21,9 +21,9 @@ from app.core.ai.platform import center as ai_center
 from app.core.ai.recognition import recognize as ai_recognize
 from app.core.content import scan_text
 from app.core.ingest.recognize import (
-    formula_p2t, formula_pp_l, formula_pp_m, formula_texify, inline_formula_images,
-    mineru_extract, mineru_local, mineru_service, shared as recognize_shared,
-    vlm_local, vlm_service,
+    formula_p2t, formula_pp_l, formula_pp_m, formula_texify, inline_backfill,
+    inline_formula_images, mineru_extract, mineru_local, mineru_service,
+    shared as recognize_shared, vlm_local, vlm_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -346,6 +346,8 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
     no_coord_indexes: list[int] = []
     pending_marks = 0
     attempted = 0
+    backfilled_total = 0
+    inline_pending_questions = 0
     seat_ready = bool(entry and entry.get("state") == "ready" and entry.get("enabled", True))
     seat_reason = ""
     if entry is None:
@@ -378,24 +380,50 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
         changed = False
         last_detail = ""
         png = recognize_shared.item_image_bytes(item)
+        inline_total = sum(1 for span in spans
+                           if str(span.get("origin") or "") == "inline_bitmap")
+        inline_pairs: list[tuple[dict[str, Any], str]] = []
         for span in spans:
             outcome = await dispatch(entry, crop_png(png, span["bbox"]), item)
             if not outcome.get("ok"):
                 last_detail = str(outcome.get("detail") or "")
                 continue
-            replaced = replace_fragment(stem, span, str(outcome.get("latex") or ""))
+            latex = str(outcome.get("latex") or "")
+            # 行内位图无文字锚点，replace_fragment 必落空：攒起来按坐标回填。
+            if (inline_backfill.ENABLE_INLINE_BACKFILL
+                    and str(span.get("origin") or "") == "inline_bitmap"
+                    and latex.strip()):
+                inline_pairs.append((span, latex))
+                continue
+            replaced = replace_fragment(stem, span, latex)
             if replaced is not None:
                 stem = replaced
                 changed = True
+        backfilled = 0
+        if inline_pairs:
+            stem, backfilled = inline_backfill.apply(
+                stem, inline_pairs, item, page_images, pdf_bytes)
+            changed = changed or backfilled > 0
+        inline_residual = inline_total > 0 and backfilled < inline_total
         if changed:
             document["stem"] = stem
             editor = dict(_editor_ext(item))
-            editor.pop("formula_pending", None)
+            if inline_residual:
+                editor["formula_pending"] = True
+            else:
+                editor.pop("formula_pending", None)
             extensions = dict(document.get("extensions") or {})
             extensions[EDITOR_NS] = editor
             document["extensions"] = extensions
             if recognize_shared.save_back(item, document, batch_id, "ingest.combo_formula"):
                 filled_indexes.append(index)
+                backfilled_total += backfilled
+                if inline_residual:
+                    inline_pending_questions += 1
+                    _surface(route, "识别·行内回填",
+                             "%d 处行内公式无锚点或未认出，保留公式待核。"
+                             % (inline_total - backfilled),
+                             "本题已原位回填 %d 处，其余保留待核旗。" % backfilled)
         else:
             if mark_pending(item, batch_id):
                 pending_marks += 1
@@ -409,6 +437,8 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
         "filled_indexes": filled_indexes,
         "no_coord_indexes": no_coord_indexes,
         "pending_marks": pending_marks,
+        "backfilled": backfilled_total,
+        "inline_pending": inline_pending_questions,
         "seat_ready": seat_ready,
         "seat_reason": seat_reason,
         "detail": "" if not pending_marks else ("%d 道题公式标待核" % pending_marks),

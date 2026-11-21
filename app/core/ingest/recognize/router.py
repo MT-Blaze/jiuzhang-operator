@@ -233,6 +233,10 @@ async def _combo_fill(batch_id: str, items: list[dict[str, Any]],
     if combo["attempted"]:
         notes.append("公式裁图 %d 道交「%s」，%d 道原位回填。" % (
             combo["attempted"], seat or "无", combo["filled"]))
+    if combo.get("backfilled"):
+        notes.append("%d 处行内公式已原位回填。" % combo["backfilled"])
+        route["backfill"] = {"filled": int(combo["backfilled"]),
+                             "pending": int(combo.get("inline_pending") or 0)}
     if combo["pending_marks"]:
         notes.append("%d 道题公式标待核（%s），正文保留文字直取、不整题降级。" % (
             combo["pending_marks"], combo["seat_reason"] or "公式转写未成功"))

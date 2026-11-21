@@ -186,7 +186,9 @@ def detect(page: Any, region: dict[str, Any], page_width: float, page_height: fl
         if _duplicate(bbox, existing_spans or []):
             continue
         span: dict[str, Any] = {"bbox": bbox, "text": "", "latex": "",
-                                "origin": "inline_bitmap"}
+                                "origin": "inline_bitmap",
+                                # bbox 在题块边缘会被截断，原位回填要真坐标。
+                                "page_box": [left, bottom, right, top]}
         if want_line_text:
             span["line_text"] = _line_text_at(center_y, lines)
         spans.append(span)

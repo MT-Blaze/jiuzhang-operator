@@ -160,6 +160,13 @@ def ledger_stats(ledger: dict[str, Any], name: str, route: dict[str, Any]) -> No
             ledger, "%s 识别完成：共 %s 题，坏题 %s 道" % (
                 name, stats.get("total"), stats.get("bad")),
             "warn" if stats.get("bad") else "ok")
+    backfill = route.get("backfill") or {}
+    if backfill.get("filled"):
+        ledger_progress(ledger, "%s %d 处行内公式已原位回填"
+                        % (name, backfill["filled"]), "ok")
+    if backfill.get("pending"):
+        ledger_progress(ledger, "%s %d 道题行内公式留待核（无锚点或未认出）"
+                        % (name, backfill["pending"]), "warn")
 
 
 def append_notes(route: dict[str, Any], notes: list[str]) -> dict[str, Any]:

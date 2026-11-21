@@ -76,17 +76,20 @@ def _pdf_page_regions(page: Any, pixel_width: int, pixel_height: int, *,
                              ink_rows=ink_rows, first_page=first_page, words=words)
 
 
-def _pdf_text_lines(page: Any) -> list[dict[str, Any]]:
+def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]:
     """按 PDFium 给出的换行符切行，并记下每行的点坐标包围盒。
 
     ``missing`` 记这一行有多少个读不出字的字形（常见于没有 ToUnicode 的
     数学字体）：这些字形的包围盒照样算进行宽，否则带公式的行会被裁窄。
+    ``want_boxes`` 时另记 ``char_boxes``：行内每个可读字（含箭头绑定 run）
+    的 (文本起, 文本止, 左, 右)，供行内公式回填找插入缝；默认不记。
     """
     textpage = page.get_textpage()
     try:
         total = int(textpage.count_chars())
         lines: list[dict[str, Any]] = []
         chars: list[str] = []
+        marks: list[tuple[int, int, float, float]] = []
         bounds = [math.inf, math.inf, -math.inf, -math.inf]
         missing = 0
         last_top: float | None = None
@@ -106,18 +109,26 @@ def _pdf_text_lines(page: Any) -> list[dict[str, Any]]:
                     or bottom > last_top + _LINE_JUMP_PT)
 
         def flush() -> None:
-            nonlocal chars, bounds, missing, last_top, last_bottom
-            text = "".join(chars).strip()
+            nonlocal chars, bounds, missing, last_top, last_bottom, marks
+            joined = "".join(chars)
+            text = joined.strip()
             if text and bounds[0] < bounds[2] and bounds[1] < bounds[3]:
-                lines.append({
-                    "text": text,
-                    "left": bounds[0],
-                    "bottom": bounds[1],
-                    "right": bounds[2],
-                    "top": bounds[3],
-                    "missing": missing,
-                })
+                line = {"text": text, "left": bounds[0], "bottom": bounds[1],
+                        "right": bounds[2], "top": bounds[3], "missing": missing}
+                if want_boxes:
+                    # marks 记的是 chars 元素下标；换算成 strip 后文本区间。
+                    offsets, width = [], 0
+                    for piece in chars:
+                        offsets.append(width)
+                        width += len(piece)
+                    lead = width - len(joined.lstrip())
+                    line["char_boxes"] = [
+                        (offsets[i] - lead, offsets[i] + n - lead, l, r)
+                        for i, n, l, r in marks
+                        if lead <= offsets[i] and offsets[i] + n <= lead + len(text)]
+                lines.append(line)
             chars = []
+            marks = []
             bounds = [math.inf, math.inf, -math.inf, -math.inf]
             missing = 0
             last_top = last_bottom = None
@@ -153,6 +164,8 @@ def _pdf_text_lines(page: Any) -> list[dict[str, Any]]:
                 continue
             if chars and jumped(bottom, top) and starts_page_number(index):
                 flush()
+            if want_boxes:
+                marks.append((len(chars), len(char), left, right))
             chars.append(char)
             bounds[0] = min(bounds[0], left)
             bounds[1] = min(bounds[1], bottom)
