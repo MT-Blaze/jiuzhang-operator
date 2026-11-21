@@ -12,6 +12,7 @@ import unicodedata
 from typing import Any
 
 from app.core.content import pua_symbols
+from app.core.ingest.render import twoup
 from app.core.ingest.render.furniture import (_PDF_BARE_PAGE,
                                                _bare_page_footer_lines)
 
@@ -184,6 +185,13 @@ def _question_regions(lines: list[dict[str, Any]], page_width: float, page_heigh
         return []
     if pixel_width <= 0 or pixel_height <= 0:
         return []
+    # 2-up 拼版：判出栏缝就左右分栏各自切块；开关一关即回下方全页宽老路。
+    if twoup.ENABLE_TWO_UP:
+        split = twoup.detect_two_up(lines, page_width)
+        if split is not None:
+            return twoup.column_regions(
+                lines, split, page_width, page_height, pixel_width, pixel_height,
+                ink_rows=ink_rows, first_page=first_page, words=words)
     footer_lines = [line for line in lines if _PDF_FOOTER.search(line["text"])]
     footer_lines.extend(_bare_page_footer_lines(lines, page_height))
     # 多条页脚时取最高那条的上沿：框底要停在所有页脚之上。
