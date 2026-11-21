@@ -1,0 +1,373 @@
+# -*- coding: utf-8 -*-
+"""数值＋单位归一（#UNIT-NORM-01）：纯函数 golden，逐条断言精确输出。
+
+覆盖任务卡 A–G：符号/多字符单位整段进公式、中文单位文本＋NBSP、范围/公差/
+尺寸三种连接、角度与温度、单字母单位的题内角色与局部证据（含冲突 pending）、
+保护边界（公式/``\\text``/URL/代码/题号/日期/百分位）、幂等、题目字段范围，
+以及文字直取与本地 VLM 两条接线。
+
+运行：``.venv/Scripts/python.exe -m unittest tests.test_unit_norm``
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.core.content import unit_norm  # noqa: E402
+from app.core.ingest.recognize import local, vlm_local  # noqa: E402
+
+NB = "\u00a0"
+
+
+def norm(text: str, pending=None) -> str:
+    return unit_norm.normalize_text(text, pending=pending)
+
+
+class SymbolUnitTest(unittest.TestCase):
+    """A：符号/多字符单位——原文有没有空格都算单位，整段进公式。"""
+
+    def test_01_multi_char_unit_without_space(self) -> None:
+        self.assertEqual(norm("3cm"), r"$3\,\mathrm{cm}$")
+        self.assertEqual(norm("3 cm"), r"$3\,\mathrm{cm}$")
+
+    def test_02_unit_table(self) -> None:
+        cases = {
+            "3mm": r"$3\,\mathrm{mm}$",
+            "3km": r"$3\,\mathrm{km}$",
+            "3dm": r"$3\,\mathrm{dm}$",
+            "5kg": r"$5\,\mathrm{kg}$",
+            "5mg": r"$5\,\mathrm{mg}$",
+            "3mol": r"$3\,\mathrm{mol}$",
+            "10min": r"$10\,\mathrm{min}$",
+            "2mL": r"$2\,\mathrm{mL}$",
+            "6Pa": r"$6\,\mathrm{Pa}$",
+            "6kPa": r"$6\,\mathrm{kPa}$",
+            "6MPa": r"$6\,\mathrm{MPa}$",
+            "50Hz": r"$50\,\mathrm{Hz}$",
+            "2kHz": r"$2\,\mathrm{kHz}$",
+            "4MHz": r"$4\,\mathrm{MHz}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_03_decimal_number_keeps_its_digits(self) -> None:
+        self.assertEqual(norm("2.5cm"), r"$2.5\,\mathrm{cm}$")
+
+    def test_04_percent_escaped_inside_formula(self) -> None:
+        self.assertEqual(norm("85%"), r"$85\,\%$")
+
+    def test_05_celsius_spellings_unify(self) -> None:
+        expected = r"$25\,^{\circ}\mathrm{C}$"
+        for source in ("25°C", "25℃", "25 °C"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_06_fahrenheit(self) -> None:
+        self.assertEqual(norm("25°F"), r"$25\,^{\circ}\mathrm{F}$")
+
+    def test_07_degree_angle_has_no_gap(self) -> None:
+        self.assertEqual(norm("30°"), r"$30^\circ$")
+
+    def test_08_percent_quantile_is_protected(self) -> None:
+        self.assertEqual(norm("80%分位数"), "80%分位数")
+
+    def test_09_percent_before_cjk_prose_is_left_alone(self) -> None:
+        self.assertEqual(norm("50%的同学"), "50%的同学")
+
+    def test_10_composite_units(self) -> None:
+        self.assertEqual(norm("3 m/s"), r"$3\,\mathrm{m/s}$")
+        self.assertEqual(norm("3m/s"), r"$3\,\mathrm{m/s}$")
+        self.assertEqual(norm("3kg/m³"), r"$3\,\mathrm{kg/m^{3}}$")
+        self.assertEqual(norm("3m³"), r"$3\,\mathrm{m^{3}}$")
+
+
+class ChineseUnitTest(unittest.TestCase):
+    """B：中文单位保持文本，数值与单位之间一个 NBSP，最长匹配。"""
+
+    def test_11_cjk_unit_joins_with_nbsp(self) -> None:
+        self.assertEqual(norm("3厘米"), "3" + NB + "厘米")
+        self.assertEqual(norm("3 厘米"), "3" + NB + "厘米")
+
+    def test_12_longest_match(self) -> None:
+        self.assertEqual(norm("150分"), "150" + NB + "分")
+        self.assertEqual(norm("150分钟"), "150" + NB + "分钟")
+        self.assertEqual(norm("2小时"), "2" + NB + "小时")
+
+    def test_13_year_joins_with_nbsp(self) -> None:
+        self.assertEqual(norm("2025年"), "2025" + NB + "年")
+
+    def test_14_unit_family(self) -> None:
+        for unit in ("米", "千米", "毫米", "分米", "千克", "克", "毫克", "吨",
+                     "秒", "人", "月", "日", "天", "题", "页", "元"):
+            with self.subTest(unit=unit):
+                self.assertEqual(norm("3" + unit), "3" + NB + unit)
+
+    def test_15_already_nbsp_is_stable(self) -> None:
+        once = norm("3 厘米")
+        self.assertEqual(norm(once), once)
+        self.assertEqual(once.count(NB), 1)
+
+
+class RangeTest(unittest.TestCase):
+    """C：范围/公差/尺寸——符号连接进公式，中文连接词绝不进公式。"""
+
+    def test_16_symbol_range(self) -> None:
+        expected = r"$3\sim5\,\mathrm{cm}$"
+        for source in ("3~5cm", "3～5cm", "3-5cm", "3–5cm", "3cm~5cm"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_17_cn_connector_symbol_unit_stays_outside_formula(self) -> None:
+        self.assertEqual(norm("3至5cm"), r"$3$ 至 $5\,\mathrm{cm}$")
+        self.assertEqual(norm("3cm至5cm"), r"$3$ 至 $5\,\mathrm{cm}$")
+
+    def test_18_cn_connector_cjk_unit(self) -> None:
+        self.assertEqual(norm("3至5厘米"),
+                         "3" + NB + "厘米 至 5" + NB + "厘米")
+        self.assertEqual(norm("3到5厘米"),
+                         "3" + NB + "厘米 到 5" + NB + "厘米")
+
+    def test_19_tolerance(self) -> None:
+        self.assertEqual(norm("3.0±0.1cm"), r"$3.0\pm0.1\,\mathrm{cm}$")
+        self.assertEqual(norm("3.0±0.1 厘米"), "3.0±0.1" + NB + "厘米")
+
+    def test_20_dimension(self) -> None:
+        self.assertEqual(norm("3cm×5cm"),
+                         r"$3\,\mathrm{cm}\times5\,\mathrm{cm}$")
+        self.assertEqual(norm("3厘米×5厘米"),
+                         "3" + NB + "厘米×5" + NB + "厘米")
+
+    def test_21_bare_range_without_unit_is_untouched(self) -> None:
+        for source in ("3～5", "3~5", "3-5"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_22_percent_range(self) -> None:
+        self.assertEqual(norm("3%~5%"), r"$3\sim5\,\%$")
+
+
+class AngleTemperatureTest(unittest.TestCase):
+    """D：角度不加空格；温度统一 ``^{\\circ}`` 写法；裸范围不硬包。"""
+
+    def test_23_degree_and_temperature_are_distinct(self) -> None:
+        self.assertEqual(norm("30°"), r"$30^\circ$")
+        self.assertEqual(norm("30°C"), r"$30\,^{\circ}\mathrm{C}$")
+
+    def test_24_bare_numbers_are_untouched(self) -> None:
+        for source in ("共有 12 个", "3.14", "（3）", "A", "12."):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+
+class LetterContextTest(unittest.TestCase):
+    """E：单字母单位逐次看题内角色与局部证据；冲突只记 pending。"""
+
+    def test_25_declared_scalar_is_a_variable(self) -> None:
+        self.assertEqual(norm("已知 m>0，3m"), "已知 m>0，3m")
+        self.assertEqual(norm("m∈R，3m"), "m∈R，3m")
+
+    def test_26_declared_scalar_with_evidence_stays_but_pends(self) -> None:
+        pending: list[dict] = []
+        source = "已知 m>0，长 3m"
+        self.assertEqual(norm(source, pending), source)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["kind"], "unit_conflict")
+        self.assertEqual(pending[0]["letter"], "m")
+        self.assertEqual(pending[0]["token"], "3m")
+        self.assertEqual(pending[0]["roles"], ["scalar"])
+
+    def test_27_evidence_without_declaration_wraps(self) -> None:
+        self.assertEqual(norm("长 3m"), r"长 $3\,\mathrm{m}$")
+        self.assertEqual(norm("速度为 3 m"), r"速度为 $3\,\mathrm{m}$")
+
+    def test_28_no_declaration_no_evidence_stays(self) -> None:
+        self.assertEqual(norm("3m"), "3m")
+        self.assertEqual(norm("5 A"), "5 A")
+
+    def test_29_statistic_declaration_is_a_variable(self) -> None:
+        pending: list[dict] = []
+        source = "方差记为 s²，2 s"
+        self.assertEqual(norm(source, pending), source)
+        self.assertEqual(pending, [])
+        self.assertEqual(norm("标准差 s，3 s"), "标准差 s，3 s")
+
+    def test_30_function_role_needs_evidence(self) -> None:
+        self.assertEqual(norm("g(x) 且质量 5 g"), "g(x) 且质量 $5\\,\\mathrm{g}$")
+
+    def test_31_point_role_needs_evidence(self) -> None:
+        self.assertEqual(norm("点 A，速度为 3 A"),
+                         "点 A，速度为 $3\\,\\mathrm{A}$")
+
+    def test_32_same_letter_ratio_is_not_a_unit(self) -> None:
+        symbols = unit_norm.build_symbols("已知 m>0")
+        self.assertEqual(unit_norm.normalize_text("3m/4m", symbols), "3m/4m")
+        self.assertEqual(norm("3m/4m"), "3m/4m")
+
+    def test_33_min_is_function_but_min_after_a_number_is_a_unit(self) -> None:
+        self.assertEqual(norm("min(a,b)"), "min(a,b)")
+        self.assertEqual(norm("3 min"), r"$3\,\mathrm{min}$")
+
+    def test_34_set_declaration_with_constant(self) -> None:
+        pending: list[dict] = []
+        source = "设 m 为常数，长 3m"
+        self.assertEqual(norm(source, pending), source)
+        self.assertEqual(len(pending), 1)
+
+    def test_35_single_letter_range_uses_range_evidence(self) -> None:
+        self.assertEqual(norm("长 3~5m"), r"长 $3\sim5\,\mathrm{m}$")
+        self.assertEqual(norm("已知 m>0，3~5m"), "已知 m>0，3~5m")
+
+
+class ProtectionTest(unittest.TestCase):
+    """F：公式/``\\text``/URL/代码/题号/日期/百分位保护。"""
+
+    def test_36_question_numbers_are_untouched(self) -> None:
+        for source in ("第3题", "第3～5题", "第 3 ～ 5 题", "第3页", "第3年"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_37_existing_formula_is_not_rewrapped(self) -> None:
+        for source in (r"$3\,\mathrm{cm}$", r"$85\,\%$",
+                       r"$3.0\pm0.1\,\mathrm{cm}$",
+                       r"$3\,\mathrm{cm}\times5\,\mathrm{cm}$",
+                       r"$25\,^{\circ}\mathrm{C}$", r"$30^\circ$", "$x=3$"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_38_formula_interior_units_are_tidied(self) -> None:
+        self.assertEqual(norm("$3cm$"), r"$3\,\mathrm{cm}$")
+        self.assertEqual(norm(r"$3\mathrm{cm}$"), r"$3\,\mathrm{cm}$")
+        self.assertEqual(norm(r"$25^\circ C$"), r"$25\,^{\circ}\mathrm{C}$")
+        self.assertEqual(norm("$85%$"), r"$85\,\%$")
+        self.assertEqual(norm(r"$20\%$"), r"$20\%$")
+
+    def test_39_text_macro_is_untouched(self) -> None:
+        source = r"$\text{3cm}$"
+        self.assertEqual(norm(source), source)
+
+    def test_40_url_and_inline_code_are_untouched(self) -> None:
+        self.assertEqual(norm("详见 https://example.com/3cm"),
+                         "详见 https://example.com/3cm")
+        self.assertEqual(norm("`3cm`"), "`3cm`")
+
+    def test_41_dates_are_untouched(self) -> None:
+        for source in ("2026-11-21", "2026年11月21日"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_42_option_label_and_question_no_are_kept(self) -> None:
+        self.assertEqual(norm("A. 3cm"), r"A. $3\,\mathrm{cm}$")
+        self.assertEqual(norm("12."), "12.")
+        self.assertEqual(norm("3.14"), "3.14")
+
+    def test_43_page_word_alone_joins(self) -> None:
+        self.assertEqual(norm("3页"), "3" + NB + "页")
+        self.assertEqual(norm("共3页"), "共3" + NB + "页")
+
+
+class QuestionTest(unittest.TestCase):
+    """题目字段范围：只动 stem/solution/options[].content，answer 不动。"""
+
+    def test_44_fields(self) -> None:
+        question = {
+            "stem": "长 3m，宽 2m",
+            "solution": "面积 6m²",
+            "options": [{"key": "A", "content": "3cm"},
+                        {"key": "B", "content": "3 cm"}],
+            "answer": "3cm",
+        }
+        out = unit_norm.normalize_question(question)
+        self.assertEqual(out["stem"], r"长 $3\,\mathrm{m}$，宽 $2\,\mathrm{m}$")
+        self.assertEqual(out["solution"], r"面积 $6\,\mathrm{m^{2}}$")
+        self.assertEqual(out["options"][0]["content"], r"$3\,\mathrm{cm}$")
+        self.assertEqual(out["options"][1]["content"], r"$3\,\mathrm{cm}$")
+        self.assertEqual(out["answer"], "3cm")
+
+    def test_45_input_is_not_mutated(self) -> None:
+        question = {"stem": "长 3m", "options": [{"key": "A", "content": "3cm"}]}
+        unit_norm.normalize_question(question)
+        self.assertEqual(question["stem"], "长 3m")
+        self.assertEqual(question["options"][0]["content"], "3cm")
+
+    def test_46_odd_fields_are_tolerated(self) -> None:
+        self.assertEqual(unit_norm.normalize_question({}), {})
+        self.assertIsNone(unit_norm.normalize_question(None))
+        out = unit_norm.normalize_question({"stem": "3cm", "options": "bad"})
+        self.assertEqual(out["options"], "bad")
+
+    def test_47_pending_is_reported_per_question(self) -> None:
+        pending: list[dict] = []
+        unit_norm.normalize_question(
+            {"stem": "已知 m>0，长 3m", "answer": "略"}, pending)
+        self.assertEqual(len(pending), 1)
+
+    def test_48_switch_off_is_verbatim(self) -> None:
+        with mock.patch.object(unit_norm, "ENABLE_UNIT_NORM", False):
+            self.assertEqual(unit_norm.normalize_text("3cm"), "3cm")
+            question = {"stem": "3cm"}
+            self.assertIs(unit_norm.normalize_question(question), question)
+
+    def test_49_symbols_roles(self) -> None:
+        symbols = unit_norm.build_symbols(
+            "已知 m>0，设 t 为常数，g(x)，点 A，线段 BC，方差记为 s²，标准差 σ")
+        self.assertIn("scalar", symbols["m"])
+        self.assertIn("scalar", symbols["t"])
+        self.assertIn("function", symbols["g"])
+        self.assertIn("point", symbols["A"])
+        self.assertIn("point", symbols["B"])
+        self.assertIn("statistic", symbols["s"])
+
+
+class IdempotenceTest(unittest.TestCase):
+    """G：同一输入跑两遍逐字相同。"""
+
+    def test_50_acceptance_outputs_are_idempotent(self) -> None:
+        sources = ("3cm", "3 cm", "85%", "25°C", "25℃", "30°", "3~5cm",
+                   "3至5cm", "3.0±0.1cm", "3cm×5cm", "3 厘米", "150分",
+                   "2025年", "长 3m", "g(x) 且质量 5 g", "3 m/s",
+                   "$3cm$", r"$25^\circ C$", "3千克", "3至5厘米")
+        for source in sources:
+            with self.subTest(source=source):
+                once = norm(source)
+                self.assertEqual(norm(once), once, source)
+
+
+class WiringTest(unittest.TestCase):
+    """两条已知路径的接线：文字直取与本地 VLM。"""
+
+    def test_51_text_direct_path_normalizes_units(self) -> None:
+        document = local.build_document(
+            {"text": "1. 长 3m"}, 1, "1", "asset-1", "测试卷")
+        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$")
+
+    def test_52_text_direct_path_surfaces_pending(self) -> None:
+        document = local.build_document(
+            {"text": "1. 已知 m>0，长 3m"}, 1, "1", "asset-1", "测试卷")
+        self.assertIn("3m", document["stem"])
+        pending = document["extensions"]["org.jiuzhang.editor"]["unit_pending"]
+        self.assertEqual(len(pending), 1)
+
+    def test_53_vlm_path_normalizes_after_notation(self) -> None:
+        payload = ('{"stem":"长 3m","options":[],"answer":"3cm",'
+                   '"solution":"面积 6m²"}')
+        with mock.patch.object(vlm_local, "_chat",
+                               return_value={"ok": True, "text": payload}):
+            outcome = vlm_local.recognize_image(
+                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
+        self.assertTrue(outcome["ok"])
+        question = outcome["question"]
+        self.assertEqual(question["stem"], r"长 $3\,\mathrm{m}$")
+        self.assertEqual(question["solution"], r"面积 $6\,\mathrm{m^{2}}$")
+        self.assertEqual(question["answer"], "3cm")
+
+
+if __name__ == "__main__":
+    unittest.main()

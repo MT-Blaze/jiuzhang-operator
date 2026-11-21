@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.content import scan_text
+from app.core.content import scan_text, unit_norm
 
 
 def build_document(region: dict[str, Any] | None, page_no: int, number: Any,
@@ -22,6 +22,8 @@ def build_document(region: dict[str, Any] | None, page_no: int, number: Any,
 
     label = str(number or "")
     parsed = scan_text.parse_scan_text((region or {}).get("text"), label)
+    unit_pending: list[dict[str, Any]] = []
+    parsed = unit_norm.normalize_question(parsed, unit_pending)
     source = {"question_no": label, "paper_title": title}
     images = [{
         "id": asset_id,
@@ -35,6 +37,10 @@ def build_document(region: dict[str, Any] | None, page_no: int, number: Any,
             extensions = document.setdefault("extensions", {})
             editor = extensions.setdefault("org.jiuzhang.editor", {})
             editor["answer_pending"] = parsed["answer_review"]
+        if unit_pending:
+            extensions = document.setdefault("extensions", {})
+            editor = extensions.setdefault("org.jiuzhang.editor", {})
+            editor["unit_pending"] = unit_pending
         document["source"] = source
         document["images"] = images
         return document
