@@ -4,7 +4,8 @@
 试卷不出本机。提示词钉题目契约：行内公式 $...$、独立公式 $$...$$，只转录
 看得见的内容、绝不编造。单题等待 900s（CPU 首题慢）；逐题进度 note；
 失败 ok=False 显性化，不级联、不偷换。``recognize_image`` 也供公式裁图
-通道（formula.py）复用同一张单图能力。
+通道（formula.py）复用同一张单图能力。服务器级失败（mtmd-500／连接被拒）
+走 ``recognize_image_recovering``：停旧起新后同题只重试一次，批内预算封顶。
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 VLM_LOCAL_WAIT_SECONDS = 900.0
 MAX_TOKENS = 4096
+ERROR_BODY_LIMIT = 2048
+RESTART_BUDGET_PER_RUN = 3
+RESTARTABLE_KINDS = frozenset({"mtmd", "conn"})
 
 QUESTION_PROMPT = r"""你是数学试卷录题助手。看题图，只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。
 字段：
@@ -45,6 +49,57 @@ FORMULA_PROMPT = r"""你是公式转写助手。看图中的数学公式，只�
 
 def _data_url(png: bytes) -> str:
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def is_mtmd_failure(status: int, body: str) -> bool:
+    """服务器级死实例判据：500 且响应体点名 mtmd 或图像/mmproj 相关。
+    真机非图片 data URL 实测是 400「Failed to load image or audio file」（见
+    .system_generated/vlm-sticky-fix/），故 400 一律不算；500 带 image 文案才算
+    mtmd-500，普通 500 仍不重起。"""
+    if status != 500:
+        return False
+    low = str(body or "").lower()
+    return any(marker in low for marker in ("mtmd", "image", "mmproj", "vision"))
+
+
+def _error_body(exc: urllib.error.HTTPError) -> str:
+    """HTTPError 响应体限长读取；读不到就当空串，绝不再抛。"""
+    try:
+        raw = exc.read() or b""
+    except Exception:  # noqa: BLE001 - 错误体读不出来不影响如实报状态码
+        return ""
+    if isinstance(raw, (bytes, bytearray)):
+        return bytes(raw)[:ERROR_BODY_LIMIT].decode("utf-8", errors="replace").strip()
+    return str(raw)[:ERROR_BODY_LIMIT].strip()
+
+
+def _url_error_kind(exc: urllib.error.URLError) -> str:
+    """连接类错误分类：被拒/重置＝可重起；超时＝可能只是慢，不重起。"""
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    if isinstance(reason, (ConnectionRefusedError, ConnectionResetError,
+                           ConnectionAbortedError)):
+        return "conn"
+    return "network"
+
+
+def is_restartable(outcome: dict[str, Any]) -> bool:
+    """只有 mtmd-500 与连接被拒算服务器级失败；普通 4xx/超时/坏 JSON 不重起。"""
+    return str(outcome.get("fail_kind") or "") in RESTARTABLE_KINDS
+
+
+def _restart_endpoint(seat: str) -> dict[str, Any]:
+    """停旧实例（点杀进程树＋端口复验）→ 同座懒起新实例（新端口＋新令牌）。"""
+    from app.core.ingest.recognize import vlm_service  # noqa: PLC0415 - 防循环依赖
+
+    stopped = vlm_service.invalidate(seat)
+    if not stopped.get("ok"):
+        return {"ok": False, "detail": "旧实例停不掉：%s" % (stopped.get("detail") or "")}
+    ready = vlm_service.ensure_ready(seat)
+    if not ready.get("ok"):
+        return {"ok": False, "detail": "重起失败：%s" % (ready.get("detail") or "")}
+    return ready
 
 
 def _touch() -> None:
@@ -83,9 +138,22 @@ def _chat(png: bytes, prompt: str, endpoint: dict[str, str], *,
         with urllib.request.urlopen(request, timeout=max(1.0, wait)) as response:
             body = wire.loads(response.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
-        return {"ok": False, "detail": "本地 VLM 推理失败：HTTP %d" % exc.code}
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        return {"ok": False, "detail": "本地 VLM 推理失败：%s" % str(exc)[:200]}
+        body = _error_body(exc)
+        detail = "本地 VLM 推理失败：HTTP %d" % exc.code
+        if body:
+            detail += "：" + body[:400]
+        return {"ok": False, "detail": detail,
+                "fail_kind": "mtmd" if is_mtmd_failure(exc.code, body) else "http"}
+    except urllib.error.URLError as exc:
+        return {"ok": False,
+                "detail": "本地 VLM 推理失败：%s" % str(exc.reason or exc)[:200],
+                "fail_kind": _url_error_kind(exc)}
+    except TimeoutError as exc:
+        return {"ok": False, "detail": "本地 VLM 推理失败：%s" % str(exc)[:200],
+                "fail_kind": "timeout"}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "detail": "本地 VLM 推理失败：%s" % str(exc)[:200],
+                "fail_kind": "network"}
     finally:
         _touch()
     choices = body.get("choices") if isinstance(body, dict) else None
@@ -128,6 +196,44 @@ def recognize_image(png: bytes, endpoint: dict[str, str], *,
     return {"ok": True, "question": question, "detail": "本地 VLM 已识别"}
 
 
+def recognize_image_recovering(png: bytes, endpoint: dict[str, str], *,
+                               kind: str = "question",
+                               budget: dict[str, int] | None = None,
+                               wait: float = VLM_LOCAL_WAIT_SECONDS) -> dict[str, Any]:
+    """单图识别＋服务器级失败恢复：mtmd-500/连接被拒 → 停旧起新 → 同题恰好重试一次。
+    budget=None（单块公式路径）只许一次；批内传 {"left": n} 共享预算，耗尽即显性失败。
+    超时、普通 HTTP 错、坏 JSON 一律不重起（宁可不重起也不风暴）。"""
+    outcome = recognize_image(png, endpoint, kind=kind, wait=wait)
+    if outcome.get("ok") or not is_restartable(outcome):
+        return outcome
+    seat = str(endpoint.get("seat") or "")
+    if not seat:
+        return {**outcome, "detail": "%s（座位未知，不自动重起）"
+                % str(outcome.get("detail") or "")}
+    if budget is None:
+        allowed = 1
+    else:
+        allowed = int(budget.get("left") or 0)
+        budget["left"] = max(0, allowed - 1)
+    if allowed <= 0:
+        return {**outcome, "budget_exhausted": True,
+                "detail": "%s（本批自动重起预算已用完）" % str(outcome.get("detail") or "")}
+    logger.warning("[WARN] 本地 VLM 命中服务器级失败（%s），停旧实例重起后重试一次",
+                   outcome.get("fail_kind"))
+    ready = _restart_endpoint(seat)
+    if not ready.get("ok"):
+        return {"ok": False, "fail_kind": "restart_failed",
+                "detail": "%s；自动重起失败：%s"
+                          % (outcome.get("detail") or "", ready.get("detail") or "")}
+    retry = recognize_image(png, ready, kind=kind, wait=wait)
+    retry["endpoint"] = ready
+    retry["restarted"] = True
+    if not retry.get("ok"):
+        retry["detail"] = "已重起新实例仍失败（只重试一次）：%s" % str(
+            retry.get("detail") or "")
+    return retry
+
+
 async def run(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
               endpoint: dict[str, str],
               route: dict[str, Any],
@@ -139,8 +245,16 @@ async def run(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
     filled_indexes: list[int] = []
     total = len(indexes)
     seat_label = str(endpoint.get("seat_label") or "本地 VLM")
+    budget = {"left": RESTART_BUDGET_PER_RUN}
+    exhausted = False
     for position, index in enumerate(indexes, start=1):
         item = items[index]
+        if exhausted:
+            route["note"] = ("第 %d/%d 题未送%s：本批自动重起预算已用完，显性失败。"
+                             % (position, total, seat_label))
+            logger.warning(route["note"])
+            _progress(on_progress, route)
+            continue
         note = "正在将第 %d/%d 题交%s推理（首载 GGUF 较慢，单题最长等 15 分钟）..." % (
             position, total, seat_label)
         logger.info(note)
@@ -150,8 +264,14 @@ async def run(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
         if not data:
             continue
         outcome = await asyncio.to_thread(
-            recognize_image, data, endpoint, kind="question",
-            wait=VLM_LOCAL_WAIT_SECONDS)
+            recognize_image_recovering, data, endpoint, kind="question",
+            budget=budget, wait=VLM_LOCAL_WAIT_SECONDS)
+        if isinstance(outcome.get("endpoint"), dict):
+            endpoint = outcome["endpoint"]
+        if (outcome.get("budget_exhausted")
+                or outcome.get("fail_kind") == "restart_failed"
+                or (is_restartable(outcome) and budget["left"] <= 0)):
+            exhausted = True
         if not outcome.get("ok"):
             route["note"] = "第 %d/%d 题本地 VLM 没成功（%s），继续下一题。" % (
                 position, total, str(outcome.get("detail") or "")[:120])

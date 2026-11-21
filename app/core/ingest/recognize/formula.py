@@ -245,7 +245,7 @@ async def dispatch(entry: dict[str, Any], png: bytes,
         if not ready.get("ok"):
             return {"ok": False, "detail": str(ready.get("detail") or "本地 VLM 不可用")}
         outcome = await asyncio.to_thread(
-            vlm_local.recognize_image, png, ready, kind="formula")
+            vlm_local.recognize_image_recovering, png, ready, kind="formula")
         if not outcome.get("ok"):
             return {"ok": False, "detail": str(outcome.get("detail") or "本地 VLM 没认出公式")}
         return {"ok": True, "latex": str(outcome.get("latex") or ""),

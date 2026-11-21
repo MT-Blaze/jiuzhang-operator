@@ -8,7 +8,8 @@
 诚实失败引导去点安装。发动机＝mineru-llama-cpp 自带的原生 llama-server
 （三座共享；Vulkan/CUDA 后端 -ngl 999；显存不够或纯 CPU 包 -ngl 0 慢兜底，卡§5）。
 服务起不来/推理失败＝作业失败清单显性（router 口径），不静默回 auto。
-stop 杀整棵进程树＋端口复验，挂 lifespan shutdown 收口。
+stop 杀整棵进程树＋端口复验，挂 lifespan shutdown 收口。``invalidate`` 供
+识别层在命中 mtmd-500／连接被拒时点掉「健康但每次都错」的死实例再同座重起。
 """
 
 from __future__ import annotations
@@ -150,6 +151,26 @@ def active_seat() -> str:
         if _PROC is None or _PROC.poll() is not None:
             return ""
         return _SEAT
+
+
+def invalidate(seat: str = "") -> dict[str, Any]:
+    """判定实例已死（/health 仍 200 但 mtmd-500／连接被拒）时停旧实例，交给调用方
+    同座重起。持锁复用 _kill_locked（杀整棵进程树＋端口复验）；座不符拒杀防误伤。"""
+    with _LOCK:
+        if _PROC is None or _PROC.poll() is not None:
+            return {"ok": True, "stopped": False, "seat": "", "port": 0,
+                    "detail": "当前没有在跑的本地 VLM 实例"}
+        if seat and _SEAT and _SEAT != seat:
+            return {"ok": False, "stopped": False, "seat": _SEAT, "port": _PORT,
+                    "detail": "在跑的是「%s」座，不是「%s」座，拒绝误杀"
+                              % (_SEAT, seat)}
+        running_seat, port = _SEAT, _PORT
+        logger.warning("[WARN] 本地 VLM 实例（%s 端口 %d）判定为死实例，停旧重起",
+                       running_seat or "未知座", port)
+        _kill_locked()
+    return {"ok": True, "stopped": True, "seat": running_seat, "port": port,
+            "port_closed": not port or not _port_open(port),
+            "detail": "已停旧实例（%s 端口 %d），可同座重起" % (running_seat, port)}
 
 
 def ensure_ready(seat: str = "qwen") -> dict[str, Any]:
