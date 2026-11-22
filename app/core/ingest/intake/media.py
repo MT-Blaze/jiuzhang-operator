@@ -94,12 +94,19 @@ async def _items_from_file(name: str, data: bytes,
             label = f"（待识别：{name}，整页扫描件，原卷图暂不支持，请提供 PDF 或图片）"
             return [_placeholder(label)], warnings, kind, "", False
         text = extracted.text
+        filled = 0
         if "[公式图:" in text and extracted.graphics:
-            text, fill_notes, _stats = await docx_formula.fill_formula_images(
+            text, fill_notes, stats = await docx_formula.fill_formula_images(
                 text, extracted.graphics, extracted.media_by_index,
                 formula_entry, formula_reason)
             warnings.extend(fill_notes)
+            filled = int(stats.get("ok") or 0)
         documents, split_notes = build_documents(text)
+        if filled:
+            for document in documents:
+                extensions = document.setdefault("extensions", {})
+                editor = extensions.setdefault(docx_formula.EDITOR_NS, {})
+                editor["formula_pending"] = True
         return documents, warnings + split_notes, kind, text, False
     if kind == "pdf":
         # 这里只负责分拣：页图、题块坐标与自动切图都在后台解析完成后做。

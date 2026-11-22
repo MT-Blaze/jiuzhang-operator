@@ -351,11 +351,15 @@ def word_formula_seat() -> tuple[dict[str, Any] | None, str]:
         return None, "读不到 Word 公式图默认座：%s" % str(error)[:160]
     if not seat:
         return None, "catalog [auto] 段没有给 formula_seat"
-    if seat == "mineru_local":
-        return None, "本地 MinerU 已停用，Word 公式图不选它"
+    if seat in ("mineru", "mineru_local"):
+        # 在 entry_state/体检之前拦下：旧 prefs 若还指着 MinerU 也不碰它。
+        return None, "该座不适合 Word 单图公式，请改选云 AI OCR/本地 VLM"
     entry = entry_state(seat, probe_hardware=False)
     if entry is None:
         return None, "公式图识别座「%s」不在模型目录" % seat
+    steps = [str(step) for step in entry.get("plan_recognize") or []]
+    if not steps or steps[0] not in ("ai", "vlm_local"):
+        return None, "该座不适合 Word 单图公式，请改选云 AI OCR/本地 VLM"
     if not entry.get("enabled", True):
         return None, "公式图识别座「%s」已停用" % (entry.get("name") or seat)
     if entry.get("state") != "ready":

@@ -473,9 +473,10 @@ class WordFormulaSeatTest(unittest.TestCase):
         cases = [
             (None, "不在模型目录"),
             ({"id": "cloud_vision", "name": "云端视觉", "state": "ready",
-              "enabled": False}, "已停用"),
+              "enabled": False, "plan_recognize": ["ai"]}, "已停用"),
             ({"id": "cloud_vision", "name": "云端视觉", "state": "degraded",
-              "enabled": True, "detail": "未安装"}, "未就绪（未安装）"),
+              "enabled": True, "plan_recognize": ["ai"],
+              "detail": "未安装"}, "未就绪（未安装）"),
         ]
         for entry, expected in cases:
             with mock.patch.object(registry, "auto_seats",
@@ -488,7 +489,8 @@ class WordFormulaSeatTest(unittest.TestCase):
             probe.assert_called_once_with("cloud_vision", probe_hardware=False)
 
     def test_ready_seat_is_returned_without_reason(self) -> None:
-        entry = {"id": "cloud_vision", "name": "云端视觉", "state": "ready", "enabled": True}
+        entry = {"id": "cloud_vision", "name": "云端视觉", "state": "ready",
+                 "enabled": True, "plan_recognize": ["ai"]}
         with mock.patch.object(registry, "auto_seats",
                                return_value={"auto_formula_seat": "cloud_vision"}), \
                 mock.patch.object(registry, "entry_state", return_value=entry):
@@ -496,16 +498,31 @@ class WordFormulaSeatTest(unittest.TestCase):
         self.assertEqual(seat, entry)
         self.assertEqual(reason, "")
 
-    def test_local_mineru_is_refused_before_any_health_check(self) -> None:
-        with mock.patch.object(registry, "auto_seats",
-                               return_value={"auto_formula_seat": "mineru_local"}), \
-                mock.patch.object(registry, "entry_state") as probe, \
-                mock.patch.object(registry.mineru_setup, "health",
-                                  side_effect=AssertionError("不许碰本地 MinerU")):
-            seat, reason = registry.word_formula_seat()
-        self.assertIsNone(seat)
-        self.assertIn("本地 MinerU 已停用", reason)
-        probe.assert_not_called()
+    def test_word_formula_only_accepts_ai_or_local_vlm_plan(self) -> None:
+        for entry in (
+            {"id": "mineru", "name": "MinerU·云端", "state": "ready",
+             "enabled": True, "plan_recognize": ["mineru"]},
+            {"id": "combo_x", "name": "组合座", "state": "ready",
+             "enabled": True, "plan_recognize": ["combo", "ai"]},
+        ):
+            with mock.patch.object(registry, "auto_seats",
+                                   return_value={"auto_formula_seat": entry["id"]}), \
+                    mock.patch.object(registry, "entry_state", return_value=entry):
+                seat, reason = registry.word_formula_seat()
+            self.assertIsNone(seat)
+            self.assertIn("该座不适合 Word 单图公式", reason)
+
+    def test_mineru_seats_are_refused_before_any_health_check(self) -> None:
+        for seat_id in ("mineru", "mineru_local"):
+            with mock.patch.object(registry, "auto_seats",
+                                   return_value={"auto_formula_seat": seat_id}), \
+                    mock.patch.object(registry, "entry_state") as probe, \
+                    mock.patch.object(registry.mineru_setup, "health",
+                                      side_effect=AssertionError("不许碰 MinerU")):
+                seat, reason = registry.word_formula_seat()
+            self.assertIsNone(seat)
+            self.assertIn("该座不适合 Word 单图公式，请改选云 AI OCR/本地 VLM", reason)
+            probe.assert_not_called()
 
     def test_entry_state_only_judges_target_without_full_status(self) -> None:
         with _runtime(vlm_weights=True), \

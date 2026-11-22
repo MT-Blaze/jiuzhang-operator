@@ -8,14 +8,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 from typing import Any
 
 from app.core.ingest.intake.text import MAX_IMAGE_BYTES
 
-__all__ = ["fill_formula_images", "to_png"]
+__all__ = ["EDITOR_NS", "fill_formula_images", "to_png"]
 
+EDITOR_NS = "org.jiuzhang.editor"
+AI_CONCURRENCY = 3
 _MD_HEADING = re.compile(r"(?m)^\s*#{1,6}")
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK = re.compile(r"\[[^\]]+\]\([^)\s]+\)")
@@ -106,11 +109,12 @@ async def fill_formula_images(
     entry: dict[str, Any] | None,
     entry_reason: str = "",
 ) -> tuple[str, list[str], dict[str, int]]:
-    """逐张顺序回填公式图；返回 (新正文, 警告, {ok, fail})。
+    """按 graphic.index 顺序回填公式图；返回 (新正文, 警告, {ok, fail})。
 
     ``entry`` 为空表示本批没有就绪公式座：一张都不送，全部保留占位并给
-    一条带原因的总警告。浮动图、OLE、超限、转换失败、识别失败都只动
-    自己那一处占位。
+    一条带原因的总警告。云端 AI 座最多 3 并发取结果，再按 graphic.index
+    顺序替换；本地 VLM 仍串行单活。浮动图、OLE、超限、转换失败、识别失败
+    都只动自己那一处占位。
     """
     warnings: list[str] = []
     placeholders = [graphic for graphic in graphics
@@ -126,49 +130,84 @@ async def fill_formula_images(
     from app.core.ingest.recognize import formula as formula_recognize
 
     seat_name = str(entry.get("name") or entry.get("id") or "选中座")
-    ok = 0
-    fail = 0
-    failures: list[str] = []
-    for graphic in graphics:
-        placeholder = "[公式图:%d]" % graphic.index
-        if placeholder not in text:
-            continue
+    steps = [str(step) for step in entry.get("plan_recognize") or []]
+    concurrent_ai = bool(steps and steps[0] == "ai")
+    work: dict[int, dict[str, Any]] = {}
+    immediate: dict[int, tuple[str, str]] = {}
+    vector_count = 0
+
+    for graphic in sorted(placeholders, key=lambda item: item.index):
         if not graphic.inline:
-            fail += 1
-            failures.append("第 %d 处浮动图片" % graphic.index)
-            warnings.append("第 %d 处是浮动图片，没有送识别，已保留占位。" % graphic.index)
+            immediate[graphic.index] = (
+                "第 %d 处是浮动图片，没有送识别，已保留占位。" % graphic.index,
+                "第 %d 处浮动图片" % graphic.index)
             continue
         if not graphic.has_image:
-            # OLE 无预览的警告已由 docx_classify 给出；这里只计失败，不重复说两遍。
-            fail += 1
-            failures.append("第 %d 处不是图片" % graphic.index)
+            immediate[graphic.index] = ("", "第 %d 处不是图片" % graphic.index)
             continue
         data = media_by_index.get(graphic.index) or b""
         if not data:
-            fail += 1
-            failures.append("第 %d 处图片字节缺失" % graphic.index)
-            warnings.append("第 %d 处图片字节缺失，已保留占位。" % graphic.index)
+            immediate[graphic.index] = (
+                "第 %d 处图片字节缺失，已保留占位。" % graphic.index,
+                "第 %d 处图片字节缺失" % graphic.index)
             continue
         if len(data) > MAX_IMAGE_BYTES:
-            fail += 1
-            failures.append("第 %d 处超过 8 MiB" % graphic.index)
-            warnings.append("第 %d 处图片超过 8 MiB，没送识别，已保留占位。" % graphic.index)
+            immediate[graphic.index] = (
+                "第 %d 处图片超过 8 MiB，没送识别，已保留占位。" % graphic.index,
+                "第 %d 处超过 8 MiB" % graphic.index)
             continue
         png, reason = to_png(data)
         if png is None:
             label = _image_kind(data)
-            fail += 1
-            failures.append("第 %d 处%s转换失败" % (graphic.index, label))
-            warnings.append("第 %d 处 %s 转 PNG 失败：%s；已保留占位。" % (
-                graphic.index, label, reason))
+            immediate[graphic.index] = (
+                "第 %d 处 %s 转 PNG 失败：%s；已保留占位。" % (
+                    graphic.index, label, reason),
+                "第 %d 处%s转换失败" % (graphic.index, label))
             continue
         if len(png) > MAX_IMAGE_BYTES:
-            fail += 1
-            failures.append("第 %d 处转出的 PNG 超过 8 MiB" % graphic.index)
-            warnings.append("第 %d 处转出的 PNG 超过 8 MiB，没送识别，已保留占位。"
-                            % graphic.index)
+            immediate[graphic.index] = (
+                "第 %d 处转出的 PNG 超过 8 MiB，没送识别，已保留占位。" % graphic.index,
+                "第 %d 处转出的 PNG 超过 8 MiB" % graphic.index)
             continue
-        outcome = await formula_recognize.dispatch(entry, png, {})
+        if _image_kind(data) in ("WMF", "EMF"):
+            vector_count += 1
+        work[graphic.index] = {"graphic": graphic, "png": png}
+
+    outcomes: dict[int, dict[str, Any]] = {}
+    if concurrent_ai:
+        gate = asyncio.Semaphore(AI_CONCURRENCY)
+
+        async def one(index: int) -> tuple[int, dict[str, Any]]:
+            async with gate:
+                try:
+                    return index, await formula_recognize.dispatch(
+                        entry, work[index]["png"], {})
+                except Exception as exc:  # noqa: BLE001 - 单张失败不拖垮整批
+                    return index, {"ok": False,
+                                   "detail": "云端 AI OCR 公式识别失败：%s" % str(exc)[:200]}
+
+        for index, outcome in await asyncio.gather(
+                *(one(index) for index in sorted(work))):
+            outcomes[index] = outcome
+    else:
+        for index in sorted(work):
+            outcomes[index] = await formula_recognize.dispatch(
+                entry, work[index]["png"], {})
+
+    ok = 0
+    fail = 0
+    failures: list[str] = []
+    for graphic in sorted(placeholders, key=lambda item: item.index):
+        placeholder = "[公式图:%d]" % graphic.index
+        if graphic.index in immediate:
+            warning, failure = immediate[graphic.index]
+            fail += 1
+            failures.append(failure)
+            if warning:
+                warnings.append(warning)
+            continue
+        outcome = outcomes.get(graphic.index) or {
+            "ok": False, "detail": "识别通道没有返回结果"}
         if outcome.get("ok"):
             latex, reason = _formula_fragment(outcome.get("latex"))
         else:
@@ -192,4 +231,10 @@ async def fill_formula_images(
     if failures:
         summary += "（%s）" % "；".join(failures[:3])
     warnings.append(summary + "。")
+    if vector_count:
+        warnings.append(
+            "Word 公式图：%d 张 WMF/EMF 按 600dpi 渲染；矢量字形粘连风险仍在，结果待抽检。"
+            % vector_count)
+    if ok:
+        warnings.append("Word 公式图已回填 %d 张，均待抽检。" % ok)
     return text, warnings, {"ok": ok, "fail": fail}

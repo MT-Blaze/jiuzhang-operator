@@ -225,6 +225,82 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("千问" in note and "成功 2 张" in note for note in notes))
         self.assertEqual(dispatch.await_count, 2)
 
+    async def test_ai_seat_caps_at_three_and_replaces_by_index(self) -> None:
+        import asyncio
+
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        media = {index: real_png(index + 1, 2) for index in range(1, 6)}
+        by_png = {payload: index for index, payload in media.items()}
+        active = {"now": 0, "max": 0}
+
+        async def dispatch(_entry, png, _item):
+            index = by_png[png]
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+            try:
+                await asyncio.sleep(0.03 if index % 2 else 0.01)
+                if index == 2:
+                    return {"ok": False, "detail": "本张失败"}
+                return {"ok": True, "latex": "f_%d" % index}
+            finally:
+                active["now"] -= 1
+
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "A[公式图:1]B[公式图:2]C[公式图:3]D[公式图:4]E[公式图:5]。",
+                [graphic(index) for index in range(1, 6)], media,
+                {"id": "cloud_vision", "name": "云 AI OCR",
+                 "plan_recognize": ["ai"]})
+        self.assertEqual(active["max"], 3, "云 AI 座最多 3 并发")
+        self.assertEqual(text, "A$f_1$B[公式图:2]C$f_3$D$f_4$E$f_5$。",
+                         "先并发取结果，再按 graphic.index 顺序替换，失败不串位")
+        self.assertEqual(stats, {"ok": 4, "fail": 1})
+        self.assertTrue(any("第 2 处公式识别失败：本张失败" in note for note in notes))
+
+    async def test_local_vlm_seat_stays_serial(self) -> None:
+        import asyncio
+
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        active = {"now": 0, "max": 0}
+
+        async def dispatch(_entry, _png, _item):
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+            try:
+                await asyncio.sleep(0.01)
+                return {"ok": True, "latex": "x"}
+            finally:
+                active["now"] -= 1
+
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, _notes, stats = await self._fill(
+                "A[公式图:1]B[公式图:2]C[公式图:3]。",
+                [graphic(index) for index in range(1, 4)],
+                {index: real_png() for index in range(1, 4)},
+                {"id": "vlm_qwen", "name": "千问", "plan_recognize": ["vlm_local"]})
+        self.assertEqual(active["max"], 1, "本地 VLM 仍串行单活座")
+        self.assertEqual(text, "A$x$B$x$C$x$。")
+        self.assertEqual(stats, {"ok": 3, "fail": 0})
+
+    async def test_vector_image_keeps_clarity_warning(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(return_value={"ok": True, "latex": "x"})
+        with mock.patch.object(docx_formula, "to_png",
+                               return_value=(real_png(), "")), \
+                mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。", [graphic(1, media="word/media/image1.wmf")],
+                {1: b"\xd7\xcd\xc6\x9a" + b"\x00" * 32},
+                {"id": "cloud_vision", "name": "云 AI OCR",
+                 "plan_recognize": ["ai"]})
+        self.assertEqual(text, "求 $x$。")
+        self.assertEqual(stats, {"ok": 1, "fail": 0})
+        self.assertTrue(any("600dpi" in note and "粘连" in note for note in notes))
+        self.assertTrue(any("已回填 1 张，均待抽检" in note for note in notes))
+
     async def test_markdown_page_is_rejected_not_stuffed_into_stem(self) -> None:
         from app.core.ingest.recognize import formula as formula_recognize
 
@@ -383,6 +459,11 @@ class IntakePipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[公式图:", text)
         self.assertTrue(documents)
         self.assertTrue(any("成功 1 张，失败 0 张" in note for note in warnings))
+        self.assertTrue(any("已回填 1 张，均待抽检" in note for note in warnings))
+        for document in documents:
+            editor = (document.get("extensions") or {}).get(docx_formula.EDITOR_NS) or {}
+            self.assertTrue(editor.get("formula_pending"),
+                            "自动回填成功的 Word 公式统一挂待抽检标记")
 
     async def test_c_class_never_calls_formula_ocr(self) -> None:
         body = ('<w:p><w:r><w:t>1</w:t></w:r>%s</w:p>' % drawing("rId7"))

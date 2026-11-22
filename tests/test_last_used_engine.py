@@ -76,6 +76,22 @@ class ConfigPageDefaultsTest(unittest.TestCase):
         self.assertIn("renderAutoSeats()", render)
         self.assertNotIn("renderDefaults", render)
 
+    def test_word_formula_dropdown_lists_only_ai_or_local_vlm(self) -> None:
+        helper = region(CONFIG_JS, "function wordFormulaSeat(", "function readyIds(")
+        self.assertIn('String(plan[0] || "")', helper)
+        self.assertIn('head === "ai"', helper)
+        self.assertIn('head === "vlm_local"', helper)
+        ready = region(CONFIG_JS, "function readyIds(", "function nameOf(")
+        self.assertIn("!(wordFormula && !wordFormulaSeat(entry.id))", ready)
+        seats = region(CONFIG_JS, "function renderAutoSeats(", "var installer")
+        self.assertIn('var word = spec[0] === "auto_formula_seat";', seats)
+        self.assertIn('readyIds(spec[2], spec[0] === "auto_image_seat", word)', seats)
+        self.assertIn("var unsuited = word", seats)
+        self.assertIn("if (!unsuited && current", seats,
+                      "旧 MinerU 值不得作为选项追加，但仍按原值保留在 prefs")
+        self.assertNotIn("ids.splice", seats)
+        self.assertIn("该座不适合 Word 单图公式", seats)
+
 
 class LastUsedWriteBackTest(unittest.TestCase):
     """记上次：显式 change 回写 default_*；加载期不回写（卡 §2.1）。"""
