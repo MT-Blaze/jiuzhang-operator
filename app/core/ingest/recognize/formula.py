@@ -23,7 +23,7 @@ from app.core.content import scan_text
 from app.core.ingest.recognize import (
     formula_p2t, formula_pp_l, formula_pp_m, formula_texify, inline_backfill,
     inline_formula_images, mineru_extract, mineru_local, mineru_service,
-    shared as recognize_shared, vlm_local, vlm_service,
+    missing_math_images, shared as recognize_shared, vlm_local, vlm_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -205,7 +205,9 @@ def discover_spans(item: dict[str, Any], page_images: list[dict[str, Any]] | Non
     if page_images and pdf_bytes:
         spans = _textlayer_spans(item, page_images, pdf_bytes)
         inline = inline_formula_images.discover(item, page_images, pdf_bytes, spans)
-        return inline_formula_images.merge_spans(spans, inline)
+        spans = inline_formula_images.merge_spans(spans, inline)
+        missing = missing_math_images.discover(item, page_images, pdf_bytes, spans)
+        return inline_formula_images.merge_spans(spans, missing)
     return []
 
 
@@ -382,17 +384,24 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
         last_detail = ""
         png = recognize_shared.item_image_bytes(item)
         inline_total = sum(1 for span in spans
-                           if str(span.get("origin") or "") == "inline_bitmap")
+                           if str(span.get("origin") or "")
+                           in ("inline_bitmap", "missing_math"))
         inline_pairs: list[tuple[dict[str, Any], str]] = []
+        fraction_pairs: list[tuple[dict[str, Any], str]] = []
         for span in spans:
             outcome = await dispatch(entry, crop_png(png, span["bbox"]), item)
             if not outcome.get("ok"):
                 last_detail = str(outcome.get("detail") or "")
                 continue
             latex = str(outcome.get("latex") or "")
-            # 行内位图无文字锚点，replace_fragment 必落空：攒起来按坐标回填。
+            origin = str(span.get("origin") or "")
+            # 分数簇跨两行，行内缝位插不进：攒起来整簇替换。
+            if origin == "missing_math" and span.get("fraction_lines") and latex.strip():
+                fraction_pairs.append((span, latex))
+                continue
+            # 行内位图/单行缺字无文字锚点，replace_fragment 必落空：按坐标回填。
             if (inline_backfill.ENABLE_INLINE_BACKFILL
-                    and str(span.get("origin") or "") == "inline_bitmap"
+                    and origin in ("inline_bitmap", "missing_math")
                     and latex.strip()):
                 inline_pairs.append((span, latex))
                 continue
@@ -405,6 +414,22 @@ async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[in
             stem, options, backfilled = inline_backfill.apply(
                 stem, options, inline_pairs, item, page_images, pdf_bytes)
             changed = changed or backfilled > 0
+        fraction_failed = False
+        for span, latex in fraction_pairs:
+            replaced = missing_math_images.replace_fraction(stem, span, latex)
+            if replaced is None:
+                fraction_failed = True
+                continue
+            stem = replaced
+            changed = True
+            backfilled += 1
+        if fraction_failed:
+            # 整簇位置认不准就别插：交整题重认兜底，绝不猜分数线位置。
+            no_coord_indexes.append(index)
+            _surface(route, "识别·缺字公式",
+                     "分数簇原位回填位置不唯一，改走整题重认兜底。",
+                     "缺字分数簇定位失败，正文保留文字直取，改走整题重认。")
+            continue
         inline_residual = inline_total > 0 and backfilled < inline_total
         if changed:
             document["stem"] = stem

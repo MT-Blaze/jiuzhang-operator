@@ -82,7 +82,9 @@ def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]
     ``missing`` 记这一行有多少个读不出字的字形（常见于没有 ToUnicode 的
     数学字体）：这些字形的包围盒照样算进行宽，否则带公式的行会被裁窄。
     ``want_boxes`` 时另记 ``char_boxes``：行内每个可读字（含箭头绑定 run）
-    的 (文本起, 文本止, 左, 右)，供行内公式回填找插入缝；默认不记。
+    的 (文本起, 文本止, 左, 右)，供行内公式回填找插入缝；同时记
+    ``missing_boxes``（每个无映射字形的页面点包围盒），纯缺字行也会以
+    ``text=""`` 保留，供缺字公式图检测按行取坐标。默认不记。
     """
     textpage = page.get_textpage()
     try:
@@ -90,6 +92,7 @@ def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]
         lines: list[dict[str, Any]] = []
         chars: list[str] = []
         marks: list[tuple[int, int, float, float]] = []
+        missing_boxes: list[tuple[float, float, float, float]] = []
         bounds = [math.inf, math.inf, -math.inf, -math.inf]
         missing = 0
         last_top: float | None = None
@@ -109,7 +112,7 @@ def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]
                     or bottom > last_top + _LINE_JUMP_PT)
 
         def flush() -> None:
-            nonlocal chars, bounds, missing, last_top, last_bottom, marks
+            nonlocal chars, bounds, missing, last_top, last_bottom, marks, missing_boxes
             joined = "".join(chars)
             text = joined.strip()
             if text and bounds[0] < bounds[2] and bounds[1] < bounds[3]:
@@ -126,9 +129,18 @@ def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]
                         (offsets[i] - lead, offsets[i] + n - lead, l, r)
                         for i, n, l, r in marks
                         if lead <= offsets[i] and offsets[i] + n <= lead + len(text)]
+                    line["missing_boxes"] = list(missing_boxes)
                 lines.append(line)
+            elif want_boxes and missing_boxes and bounds[0] < bounds[2] and bounds[1] < bounds[3]:
+                # 纯缺字行（分数分母常独立成行）：没有可读字也要留坐标，
+                # 否则上下堆叠的分数簇会缺一半。默认模式仍不产出空行。
+                lines.append({"text": "", "left": bounds[0], "bottom": bounds[1],
+                              "right": bounds[2], "top": bounds[3],
+                              "missing": missing, "char_boxes": [],
+                              "missing_boxes": list(missing_boxes)})
             chars = []
             marks = []
+            missing_boxes = []
             bounds = [math.inf, math.inf, -math.inf, -math.inf]
             missing = 0
             last_top = last_bottom = None
@@ -150,6 +162,7 @@ def _pdf_text_lines(page: Any, want_boxes: bool = False) -> list[dict[str, Any]]
             if not char:
                 # 有框无字的字形：字体里没有 Unicode 映射（数学字母多半如此）。
                 missing += 1
+                missing_boxes.append((left, bottom, right, top))
                 bounds[0] = min(bounds[0], left)
                 bounds[1] = min(bounds[1], bottom)
                 bounds[2] = max(bounds[2], right)

@@ -18,6 +18,7 @@ from pathlib import Path as _path
 _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 from app.core.ingest import route as ingest_route
+from app.core.ingest.intake import boundaries, text as intake_text
 from app.core.ingest.recognize import local as recognize_local
 from app.core.ingest.render import pdf as page_pdf
 from tests.catalog_fixture import CatalogIsolated
@@ -85,6 +86,42 @@ class RouteGateTest(CatalogIsolated):
         self.assertTrue(route["math_loss"])
         self.assertEqual(route["missing_lines"], 12)
         self.assertIn("切图识别", route["note"])
+
+
+class BoundaryTest(unittest.TestCase):
+    PAPER = (
+        "一、选择题\n"
+        "1. 求 $x$ 的值\nA. 1\nB. 2\n"
+        "数学试题第 1 页（共 4 页）\n"
+        "2. 命题的否定是\nA. 甲\nB. 乙\n"
+        "二、多选题\n"
+        "3. 下列正确的是\n（1）子问甲\n（2）子问乙\n"
+        "数学试题第 2 页（共 4 页）\n"
+        "三、填空题\n"
+        "4. 若 $a=1$，则 $b=$____\n"
+    )
+
+    def test_strip_furniture_removes_navigation_lines(self) -> None:
+        stripped = boundaries.strip_furniture(self.PAPER)
+        self.assertNotIn("数学试题第 1 页", stripped)
+        self.assertNotIn("二、多选题", stripped)
+        self.assertIn("1. 求 $x$ 的值", stripped)
+
+    def test_subquestion_label_does_not_split(self) -> None:
+        documents, _warnings = intake_text.build_documents(self.PAPER)
+        numbers = [doc["source"]["question_no"] for doc in documents]
+        self.assertEqual(numbers, ["1", "2", "3", "4"])
+        third = documents[2]["stem"]
+        self.assertIn("（1）子问甲", third)
+        self.assertIn("（2）子问乙", third)
+
+    def test_footer_and_section_never_enter_stem(self) -> None:
+        documents, _warnings = intake_text.build_documents(self.PAPER)
+        for document in documents:
+            text = document["stem"] + "\n" + "\n".join(
+                str(option.get("content") or "") for option in document.get("options") or [])
+            for marker in ("第 1 页", "第 2 页", "一、选择题", "二、多选题", "三、填空题"):
+                self.assertNotIn(marker, text, document["source"]["question_no"])
 
 
 class PlaceholderShellTest(unittest.TestCase):

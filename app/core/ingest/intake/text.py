@@ -9,7 +9,7 @@ import re
 import zipfile
 from typing import Any
 
-from app.core.ingest.intake import docx_classify, exam_zh
+from app.core.ingest.intake import boundaries, docx_classify, exam_zh
 from app.core.content import dollar_number, question_parser, unit_norm
 
 __all__ = [
@@ -51,10 +51,8 @@ _DATA_URL_RE = re.compile(r"^data:([\w./+-]+);base64,([A-Za-z0-9+/=]+)$")
 
 _ANSWER_HEAD_RE = re.compile(r"^\s*答案\s*[:：]\s*([^\n]*)")
 
-# 普通文本的题号头：「1.」「1、」「（1）」「第 1 题」。
-_HEAD_NUM_RE = re.compile(
-    r"^\s*(?:第\s*([0-9]{1,3})\s*题|[\(（]?\s*([0-9]{1,3})\s*[\)）\.．、:：])"
-)
+# 主问题题号：边界规则单源在 boundaries；此处别名保留给既有调用方。
+_HEAD_NUM_RE = boundaries.HEAD_NUM_RE
 _FILLIN_RE = re.compile(r"\\fillin(?![A-Za-z])")
 
 # 无题号兜底段的发问词：求、证、算、判这类才像是在问一道题。
@@ -265,27 +263,45 @@ def _document_from_exam_zh(block: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _split_numbered(text: str) -> list[tuple[str, str]]:
-    """按题号切段；题号不成串就退回按空行切段。返回 [(段落, 题号)]。"""
+    """按题号切段；题号不成串就退回按空行切段。返回 [(段落, 题号)]。
+
+    主问题题号成串时优先用它，``（1）``/``(1)`` 小问标号不再截断 15 题
+    以后的主问题；整卷只有小问标号时才退回旧的统一切法。
+    """
     lines = text.split("\n")
+    for pattern in (boundaries.HEAD_NUM_RE, boundaries.SUB_HEAD_NUM_RE):
+        run = _longest_number_run(_heads_of(lines, pattern))
+        if len(run) < 2:
+            continue
+        kept = boundaries.strip_furniture("\n".join(lines)).split("\n")
+        if kept != lines:
+            lines = kept
+            run = _longest_number_run(_heads_of(lines, pattern))
+        return _segments_from(lines, run)
+    return [(part.strip(), "") for part in _split_paragraphs(text)]
+
+
+def _heads_of(lines: list[str], pattern: re.Pattern[str]) -> list[tuple[int, int]]:
     heads: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
-        match = _HEAD_NUM_RE.match(line)
+        match = pattern.match(line)
         if not match:
             continue
         number = match.group(1) or match.group(2)
         if number:
             heads.append((index, int(number)))
-    if len(heads) >= 2:
-        run = _longest_number_run(heads)
-        if len(run) >= 2:
-            segments: list[tuple[str, str]] = []
-            for order, (line_index, number) in enumerate(run):
-                stop = run[order + 1][0] if order + 1 < len(run) else len(lines)
-                segment = "\n".join(lines[line_index:stop]).strip()
-                if segment:
-                    segments.append((segment, str(number)))
-            return segments
-    return [(part.strip(), "") for part in _split_paragraphs(text)]
+    return heads
+
+
+def _segments_from(lines: list[str],
+                   run: list[tuple[int, int]]) -> list[tuple[str, str]]:
+    segments: list[tuple[str, str]] = []
+    for order, (line_index, number) in enumerate(run):
+        stop = run[order + 1][0] if order + 1 < len(run) else len(lines)
+        segment = "\n".join(lines[line_index:stop]).strip()
+        if segment:
+            segments.append((segment, str(number)))
+    return segments
 
 
 def _longest_number_run(heads: list[tuple[int, int]]) -> list[tuple[int, int]]:

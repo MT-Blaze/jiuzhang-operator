@@ -242,7 +242,7 @@ def anchor_spans(item: dict[str, Any], page_images: list[dict[str, Any]],
                     if gap is not None:
                         anchor = {"line_text": line["text"],
                                   "start": gap[0], "end": gap[1]}
-                    break
+                        break
             anchors.append(anchor)
         return anchors
     except Exception:  # noqa: BLE001 - 坐标探不到只影响这一题，保留待核
