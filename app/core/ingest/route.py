@@ -28,10 +28,17 @@ def route_payload(kind: str, health: dict[str, Any],
                   text_layer: bool | None = None) -> dict[str, Any]:
     """解析体检 → 批次上的路由标记（版面/识别引擎由 ``scan_route`` 补）。"""
     garbled = bool(health.get("garbled"))
+    math_loss = bool(health.get("math_loss"))
     has_layer = bool(health.get("has_text_layer")) if text_layer is None else bool(text_layer)
     note = ""
     if kind == "scan_image":
-        note = "纯扫描件：文本层读不出字，已退回切图模式，可逐框确认或点【AI识题】。"
+        if math_loss:
+            note = ("文本层缺数学字形 %d 个（%d 行）：原文直取已停用，改走切图识别；"
+                    "不会拿残缺题干当成品。" % (
+                        int(health.get("missing_chars") or 0),
+                        int(health.get("missing_lines") or 0)))
+        else:
+            note = "纯扫描件：文本层读不出字，已退回切图模式，可逐框确认或点【AI识题】。"
     elif garbled:
         note = ("文本层有 %d 个字形读不出（疑似乱码/公式字体缺映射）："
                 "不会自动调用 AI，需要时点【AI识题】。" % int(health.get("missing_chars") or 0))
@@ -39,8 +46,10 @@ def route_payload(kind: str, health: dict[str, Any],
         "channel": kind,
         "text_layer": has_layer,
         "garbled": garbled,
+        "math_loss": math_loss,
         "text_chars": int(health.get("text_chars") or 0),
         "missing_chars": int(health.get("missing_chars") or 0),
+        "missing_lines": int(health.get("missing_lines") or 0),
         "note": note,
     }
 
@@ -235,12 +244,16 @@ def auto_split_shell(page_no: int, number: Any, asset_id: str, title: str,
 def auto_split_pages(name: str, data: bytes, batch_id: str,
                      page_images: list[dict[str, Any]],
                      layout: dict[str, Any] | None = None,
-                     ledger: dict[str, Any] | None = None) -> list[str]:
+                     ledger: dict[str, Any] | None = None,
+                     text_direct: bool = True) -> list[str]:
     """把页图上的题块全部裁成待审题；失败只记警告，绝不拖垮页图与手动框选。
 
     题块坐标是页面图像素，``page_render.crop_pdf_regions`` 换回 PDF 点后
     按 300 dpi 直接从原 PDF 裁图。19 块一次落池，顺序就是卷面顺序。
     裁前先过题号链门禁（回跳/密度），OCR 卷再判跨页续段并纵拼（T8）。
+
+    ``text_direct=False`` 用于数学缺字卷：题块照样落池，但正文不取文本层，
+    先交占位壳再由切图识别填；宁可显性待识别，也不落残缺题干。
     """
     import base64
 
@@ -275,7 +288,7 @@ def auto_split_pages(name: str, data: bytes, batch_id: str,
             asset_id = "img_auto_%d_%d" % key
             items.append({
                 "question": auto_split_shell(page_no, crop.get("no"), asset_id,
-                                             title, region),
+                                             title, region if text_direct else None),
                 "assets": [{"id": asset_id,
                             "data_url": "data:image/png;base64,"
                                         + base64.b64encode(crop["png"]).decode("ascii")}]
@@ -324,8 +337,12 @@ def scan_route(layout_engine: str = layout_router.LAYOUT_AUTO,
     picked_layout = layout_router.normalize_engine(layout_engine)
     picked_recognize = recognize_router.normalize_engine(recognize_engine)
     text_layer = bool(health.get("has_text_layer"))
-    route = route_payload("text" if text_layer else "scan_image", health,
-                          text_layer=text_layer)
+    math_loss = bool(health.get("math_loss"))
+    # 数学缺字闸：文本层读得出普通字，但数学字形大面积丢失时，原文直取
+    # 只会产出残缺题干。此时按无文本层处理，交给已有切图识别路径。
+    direct_text = text_layer and not math_loss
+    route = route_payload("text" if direct_text else "scan_image", health,
+                          text_layer=direct_text)
     route["layout_engine"] = picked_layout
     route["recognize_engine"] = picked_recognize
     route["phase"] = "parsing"
@@ -337,6 +354,14 @@ def scan_route(layout_engine: str = layout_router.LAYOUT_AUTO,
                        "识别：自动按卷型分流——纯图卷走默认整题座；文字卷文字直取＋公式裁图送默认公式座，失败显性不偷换。"))
     if not text_layer:
         route["note"] += " 本卷没有文本层，本地切题可能留下占位题。"
+    if math_loss:
+        total = int(health.get("text_chars") or 0) + int(health.get("missing_chars") or 0)
+        ratio = int(health.get("missing_chars") or 0) / total if total else 0.0
+        route["note"] += (" 文本层缺数学字形 %d 个（%d 行，占 %.1f%%）：原文直取已停用，"
+                          "改走切图识别，不会静默输出残缺题干。" % (
+                              int(health.get("missing_chars") or 0),
+                              int(health.get("missing_lines") or 0),
+                              ratio * 100.0))
     if health.get("garbled"):
         route["note"] += (" 文本层有 %d 个字形读不出，已标记待人工核对。"
                           % int(health.get("missing_chars") or 0))

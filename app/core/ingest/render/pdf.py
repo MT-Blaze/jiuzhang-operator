@@ -24,23 +24,48 @@ try:  # 内置渲染器缺席只该降级，不该让整个模块导入失败。
 except Exception:  # noqa: BLE001 - 缺库、坏 wheel 都按「没装上」处理
     _pdfium = None
 
+# 数学缺字闸：断定的不是「偶尔掉字」，而是「公式字体大面积没映射」。
+MATH_LOSS_MIN_MISSING = 20
+MATH_LOSS_MIN_LINES = 3
+MATH_LOSS_MIN_RATIO = 0.05
+
+
+def math_loss_of(health: dict[str, Any]) -> bool:
+    """合成/实测体检 → 数学缺字闸；字段口径只在这里定义一次。
+
+    缺字够多、占比够高、且散在多行，才算数学字形丢失：单行掉一个字、
+    或者 4.9% 的零星缺字都只是提示，不该把整卷打回切图。
+    """
+    missing = int(health.get("missing_chars") or 0)
+    text_chars = int(health.get("text_chars") or 0)
+    lines = int(health.get("missing_lines") or 0)
+    total = text_chars + missing
+    if missing < MATH_LOSS_MIN_MISSING or lines < MATH_LOSS_MIN_LINES or total <= 0:
+        return False
+    return missing / total >= MATH_LOSS_MIN_RATIO
+
+
 def pdf_text_health(data: bytes) -> dict[str, Any]:
-    """PDF 文本层体检：有没有字、读不读得出。
+    """PDF 文本层体检：有没有字、读不读得出、数学字形丢没丢。
 
     ``has_text_layer`` 为假才走 MinerU 兜底；``garbled`` 只做提示，
-    通道一绝不因为它自动调 AI（老师手动点识别）。
+    通道一绝不因为它自动调 AI（老师手动点识别）。``math_loss`` 是更硬的
+    数学缺字闸：为真时原文直取不得再出残缺题干，必须交给切图识别。
     """
+    empty = {"pages": 0, "text_chars": 0, "missing_chars": 0,
+             "missing_lines": 0, "max_line_missing": 0,
+             "has_text_layer": False, "garbled": False, "math_loss": False}
     if _pdfium is None:
-        return {"pages": 0, "text_chars": 0, "missing_chars": 0,
-                "has_text_layer": False, "garbled": False}
+        return empty
     try:
         document = _pdfium.PdfDocument(data)
     except Exception:  # noqa: BLE001 - 打不开就当没有文本层
-        return {"pages": 0, "text_chars": 0, "missing_chars": 0,
-                "has_text_layer": False, "garbled": False}
+        return empty
     pages = 0
     text_chars = 0
     missing = 0
+    missing_lines = 0
+    max_line_missing = 0
     try:
         total = len(document)
         for index in range(min(total, MAX_PAGES)):
@@ -54,18 +79,27 @@ def pdf_text_health(data: bytes) -> dict[str, Any]:
                 continue
             pages += 1
             for line in lines:
-                text_chars += len(line.get("text") or "")
-                missing += int(line.get("missing") or 0)
+                line_text = str(line.get("text") or "")
+                line_missing = int(line.get("missing") or 0)
+                text_chars += len(line_text)
+                missing += line_missing
+                max_line_missing = max(max_line_missing, line_missing)
+                if line_missing:
+                    missing_lines += 1
     finally:
         document.close()
     ratio = missing / (missing + text_chars) if (missing + text_chars) else 0.0
-    return {
+    health = {
         "pages": pages,
         "text_chars": text_chars,
         "missing_chars": missing,
+        "missing_lines": missing_lines,
+        "max_line_missing": max_line_missing,
         "has_text_layer": text_chars >= 20,
         "garbled": missing >= 5 and ratio >= 0.2,
     }
+    health["math_loss"] = math_loss_of(health)
+    return health
 
 
 def pdf_page_lines(data: bytes) -> list[dict[str, Any]]:
