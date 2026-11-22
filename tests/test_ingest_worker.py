@@ -12,6 +12,13 @@
 
 from __future__ import annotations
 
+try:  # 录题后端已迁入插件：把模块名挂回历史路径供断言复用
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    import sys as _sys, pathlib as _path
+    _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
+    from tests import editor_v2_support  # noqa: F401
+
 import base64
 import json
 import os
@@ -34,8 +41,11 @@ if str(ROOT) not in sys.path:
 from app.core import config  # noqa: E402
 from app.core.ingest import service as ingest  # noqa: E402
 from app.core.pending import service  # noqa: E402
+from tests import bank_v2_support  # noqa: E402
 
 TOKEN = "ingest-worker-token"
+# 录题后端已迁入插件：子进程里被桩的都是插件包内模块，底座 app.main 只装配插件。
+EDITOR_PKG = "jzo_plugin_backend_org_jiuzhang_editor"
 
 
 def _data_url(text: str) -> str:
@@ -113,9 +123,10 @@ class WorkerThreadHttpTest(unittest.TestCase):
         # 服务进程内打桩：build_pages 睡 3 秒模拟重活并记下工作线程号；
         # stage_ingest 在 async 端点里直跑，记下事件循环线程号。
         code = (
-            "import threading, time, uvicorn\n"
-            "from app.core.ingest.render import service as pr\n"
-            "from app.core.ingest import service as ing\n"
+            "import threading, time, importlib, uvicorn\n"
+            "import app.main\n"
+            f"pr = importlib.import_module('{EDITOR_PKG}.ingest.render.service')\n"
+            f"ing = importlib.import_module('{EDITOR_PKG}.ingest.service')\n"
             f"worker_marker = {str(cls.worker_marker)!r}\n"
             f"loop_marker = {str(cls.loop_marker)!r}\n"
             "orig_build = pr.build_pages\n"
@@ -136,7 +147,7 @@ class WorkerThreadHttpTest(unittest.TestCase):
         env["JZO_PLUGINS_DIR"] = str(root / "plugins")
         env["JZO_LOCAL_TOKEN"] = TOKEN
         (root / "data").mkdir()
-        (root / "plugins").mkdir()
+        bank_v2_support.prepare_plugins_dir(root / "plugins")
         cls.proc = subprocess.Popen(
             [sys.executable, "-c", code], cwd=str(ROOT), env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

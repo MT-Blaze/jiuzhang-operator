@@ -16,6 +16,13 @@
 
 from __future__ import annotations
 
+try:  # 录题后端已迁入插件：把模块名挂回历史路径供断言复用
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    import sys as _sys, pathlib as _path
+    _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
+    from tests import editor_v2_support  # noqa: F401
+
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -116,14 +123,14 @@ class EngineConstantTest(CatalogIsolated):
 
     def test_04_engine_modules_stay_under_four_hundred_lines(self) -> None:
         modules = [
-            ROOT / "app" / "core" / "ingest" / "layout" / name
+            PLUGIN_DIR / "backend" / "ingest" / "layout" / name
             for name in ("router.py", "python.py", "yolo.py", "cloud.py")
         ] + [
-            ROOT / "app" / "core" / "ingest" / "recognize" / name
+            PLUGIN_DIR / "backend" / "ingest" / "recognize" / name
             for name in ("router.py", "local.py", "ai.py", "mineru.py",
                          "shared.py")
         ] + [
-            ROOT / "app" / "core" / "ingest" / name
+            PLUGIN_DIR / "backend" / "ingest" / name
             for name in ("service.py", "intake/text.py", "intake/media.py",
                          "route.py")
         ]

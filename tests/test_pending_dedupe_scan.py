@@ -27,6 +27,13 @@
 
 from __future__ import annotations
 
+try:  # 录题后端已迁入插件：把模块名挂回历史路径供断言复用
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    import sys as _sys, pathlib as _path
+    _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
+    from tests import editor_v2_support  # noqa: F401
+
 import sys as _sys
 from pathlib import Path as _path
 
@@ -543,7 +550,7 @@ class CardCompatTest(DedupeScanCase):
 
     def test_05c_routes_are_wired_to_those_two_cards(self) -> None:
         """判据 5 的接线守卫：本模块不起 uvicorn，用源码锚点说明两处入口即上面两处。"""
-        api = (ROOT / "app" / "api" / "pending.py").read_text(encoding="utf-8")
+        api = (PLUGIN_SOURCE_DIR / "org.jiuzhang.editor" / "backend" / "api" / "pending.py").read_text(encoding="utf-8")
         self.assertIn("return service.batch_list()", api)
         self.assertIn("return service.save_draft(", api)
         self.assertIn('origin=str(payload.get("origin") or "")', api)

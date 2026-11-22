@@ -54,6 +54,11 @@ LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.editor/dist/ui_batches.js": 776,
     "plugins/org.jiuzhang.editor/dist/ui_columns.js": 786,
     "app/core/pending/dedupe/engine.py": 783,
+    # #SPLIT-02 原样迁入录题插件：台账随文件走，行数口径不变（旧 app 路径保留备查）。
+    "plugins/org.jiuzhang.editor/backend/pending/dedupe/engine.py": 783,
+    "plugins/org.jiuzhang.editor/backend/pending/pool/service.py": 773,
+    "plugins/org.jiuzhang.editor/backend/pending/db.py": 676,
+    "plugins/org.jiuzhang.editor/backend/pending/service.py": 639,
     "plugins/org.jiuzhang.editor/dist/ui_split_board.js": 779,
     "static/js/stage.js": 775,
     "app/core/pending/pool/service.py": 773,

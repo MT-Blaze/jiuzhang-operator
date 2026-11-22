@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import threading
 from contextlib import asynccontextmanager
@@ -18,22 +17,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api.agents import router as agents_router
-from app.api.ai_center import router as ai_center_router
-from app.api.assets import router as assets_router
 from app.api.health import router as health_router
-from app.api.ingest import router as ingest_router
-from app.api.layout import router as layout_router
-from app.api.meta import router as meta_router
-from app.api.models import router as models_router
-from app.api.norm import router as norm_router
-from app.api.pending import router as pending_router
-from app.api.pending_reidentify import router as pending_reidentify_router
-from app.api.pending_return import router as pending_return_router
 from app.api.plugins import router as plugins_router
-from app.api.questions import router as questions_router
 from app.api.settings import router as settings_router
-from app.api.tikz import router as tikz_router
 from app.api.workspaces import router as workspaces_router
 from app.api.workspace_rename import router as workspace_rename_router
 from app.core.workspace.startup import pwa
@@ -156,26 +142,12 @@ def _log_plugin_dependency_problems() -> None:
         logger.warning("插件依赖不满足：%s", row.get("reason") or row.get("id"))
 
 
-def _seed_latex_norm() -> None:
-    """记号标准字典闭集种子自举（2.21.0 卡 §2）：幂等补差按 entry_key，老师选择永不覆盖。
-    失败不挡底座启动——清洗驱动取不到闭集即回落冻结基线，字典 UI 显示空态。"""
-    try:
-        from app.core.content import latex_norm
-
-        report = latex_norm.import_seed()
-    except Exception:  # noqa: BLE001 - 种子自举失败不得挡住底座启动
-        logger.exception("记号标准字典种子自举失败，已跳过；清洗回落冻结基线")
-        return
-    logger.info("记号标准字典就绪：新增条目=%s 跳过=%s", report["entries_added"], report["entries_skipped"])
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 军令 #34：先装载工作区指针、生成工作区数据目录（banks/ 与状态文件，
     # 不建 plugins/）；插件代码全局一份，路径由 config.plugins_dir() 统一解析。
     workspace_bootstrap.bootstrap()
     init_db()
-    _seed_latex_norm()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     _log_plugin_dependency_problems()
     # v0.8.0：不再首启自动安装示例题库插件（demo-bank 属历史包袱）；
@@ -188,12 +160,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if runtime is not None:
+            # 插件后端自行收口（本地 MinerU / VLM 子进程归录题插件停）。
             await runtime.stop_all()
-        # 本地 MinerU / VLM 服务是懒起服的子进程：收口必须显式停＋端口复验，孤儿零容忍。
-        from app.core.ingest.recognize import mineru_service, vlm_service
-
-        await asyncio.to_thread(mineru_service.stop)
-        await asyncio.to_thread(vlm_service.stop)
 
 
 def create_app() -> FastAPI:
@@ -211,23 +179,10 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
-    app.include_router(questions_router)
     app.include_router(plugins_router)
-    app.include_router(ai_center_router)
-    app.include_router(agents_router)
     app.include_router(workspaces_router)
     app.include_router(workspace_rename_router)
-    app.include_router(assets_router)
-    app.include_router(pending_router)
-    app.include_router(pending_reidentify_router)
-    app.include_router(pending_return_router)
-    app.include_router(meta_router)
-    app.include_router(norm_router)
-    app.include_router(ingest_router)
-    app.include_router(layout_router)
-    app.include_router(models_router)
     app.include_router(settings_router)
-    app.include_router(tikz_router)
 
     # 通用后端插件：按清单装载并立即挂路由；真正建库/起服务在 lifespan.start_all。
     app.state.backend_runtime = load_backends(app)

@@ -99,8 +99,12 @@ def uninstall(plugin_id: str = PLUGIN_ID) -> None:
     services.unregister(plugin_id)
 
 
-def prepare_plugins_dir(plugins_dir: Path | str) -> Path:
-    """把插件源码整份复制到测试用 ``JZO_PLUGINS_DIR``，供真机子进程装载。"""
+def prepare_plugins_dir(plugins_dir: Path | str, extra: tuple[str, ...] = ()) -> Path:
+    """把插件源码整份复制到测试用 ``JZO_PLUGINS_DIR``，供真机子进程装载。
+
+    题库引擎之外，录题工作台后端也已迁入插件仓（POST /api/pending 等路由归它），
+    真机用例默认把这两支一起装进临时插件目录。``extra`` 可追加别的插件 id。
+    """
     target = Path(plugins_dir) / PLUGIN_ID
     if target.exists():
         shutil.rmtree(target)
@@ -109,6 +113,18 @@ def prepare_plugins_dir(plugins_dir: Path | str) -> Path:
         target,
         ignore=shutil.ignore_patterns("__pycache__", "dev", "models", "*.pyc"),
     )
+    for name in ("org.jiuzhang.editor", *extra):
+        source = plugin_source_dir() / name
+        if not source.is_dir():
+            continue
+        destination = Path(plugins_dir) / name
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.copytree(
+            source,
+            destination,
+            ignore=shutil.ignore_patterns("__pycache__", "dev", "models", "*.pyc"),
+        )
     return target
 
 

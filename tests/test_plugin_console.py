@@ -342,8 +342,9 @@ class ConsoleAndImportApiTest(unittest.TestCase):
         root = Path(cls.tmp.name)
         plugins = root / "plugins"
         plugins.mkdir(parents=True)
-        # 拷一个真实、合规的小插件进来，并显式隐藏左栏入口，当被操作对象
-        shutil.copytree(PLUGIN_SOURCE_DIR / cls.CARD, plugins / cls.CARD)
+        # 题库引擎是活跃 provider，工作区题目计数要靠它；顺带把被操作的小插件也装进来。
+        from tests import bank_v2_support
+        bank_v2_support.prepare_plugins_dir(plugins, extra=(cls.CARD,))
         manifest = manifests.load_manifest(plugins / cls.CARD)
         manifest["show_in_sidebar"] = False
         toml_io.write(plugins / cls.CARD / "plugin.toml", manifest)
@@ -475,7 +476,7 @@ class ConsoleAndImportApiTest(unittest.TestCase):
         uninstallable，设置页才认得出谁是引擎；缺字段只能靠硬编码插件 id。
         """
         engine = "org.jiuzhang.bank-engine"
-        shutil.copytree(PLUGIN_SOURCE_DIR / engine, Path(self.tmp.name) / "plugins" / engine)
+        # 引擎在 setUpClass 已随 prepare_plugins_dir 装好，这里只补一份被保护的旧库。
         db = Path(self.tmp.name) / "data" / "banks" / f"{engine}.db"
         _make_bank_db(db, 7)
         payload = db.read_bytes()

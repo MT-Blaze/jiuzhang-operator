@@ -211,8 +211,8 @@ class _HttpCase(unittest.TestCase):
             source = bank_v2_support.plugin_source_dir() / PLUGIN_ID
             if not source.is_dir():
                 raise unittest.SkipTest(f"找不到插件源码：{source}")
-            shutil.copytree(source, cls.plugins_dir / PLUGIN_ID,
-                            ignore=shutil.ignore_patterns("__pycache__", "dev", "*.pyc"))
+            # 待审路由已随录题后端迁入 editor 插件，真机进程也要把它装上。
+            bank_v2_support.prepare_plugins_dir(cls.plugins_dir)
         cls.port = _free_port()
         env = os.environ.copy()
         env["JZO_DATA_DIR"] = str(cls.data_dir)

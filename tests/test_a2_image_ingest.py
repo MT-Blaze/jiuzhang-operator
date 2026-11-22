@@ -5,6 +5,13 @@
 链门禁（回跳/密度）、跨页编排（两段原图留存）、判据(a)空白分支、run_scan 主路。
 """
 
+try:  # 录题后端已迁入插件：把模块名挂回历史路径供断言复用
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    import sys as _sys, pathlib as _path
+    _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
+    from tests import editor_v2_support  # noqa: F401
+
 import asyncio
 import unittest
 from unittest import mock

@@ -38,8 +38,10 @@ __all__ = [
 ]
 
 _LAZY_MODULES = {
-    "capabilities", "contract", "documents", "media", "naming", "questions", "security",
-    "state",
+    "backends", "capabilities", "config", "content", "contract", "db", "documents",
+    "media", "naming", "plugins", "question_contract", "questions", "security", "state",
+    "toml_io",
+    "wire",
 }
 
 

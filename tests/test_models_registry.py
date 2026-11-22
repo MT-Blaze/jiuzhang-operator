@@ -9,6 +9,13 @@ catalog.toml 从插件源码仓原样拷来（tests/catalog_fixture.py）。底�
 
 from __future__ import annotations
 
+try:  # 录题后端已迁入插件：把模块名挂回历史路径供断言复用
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    import sys as _sys, pathlib as _path
+    _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
+    from tests import editor_v2_support  # noqa: F401
+
 import asyncio
 import shutil
 import unittest
@@ -615,10 +622,13 @@ class RegistryApiTest(CatalogIsolated):
         with mock.patch.object(registry, "status", return_value=payload):
             self.assertEqual(models_api.models_registry(), payload)
 
-    def test_main_app_mounts_the_route(self) -> None:
-        from app.main import create_app
-        # FastAPI 0.141 把 include_router 包成 _IncludedRouter，以 OpenAPI paths 为准。
-        paths = create_app().openapi().get("paths", {})
+    def test_plugin_app_mounts_the_route(self) -> None:
+        from fastapi import FastAPI
+        from tests import editor_v2_support
+        # 模型与待审路由随录题后端迁入插件；底座 app.main 不再挂它们，改验插件整包路由。
+        app = FastAPI()
+        app.include_router(editor_v2_support.aggregate_router())
+        paths = app.openapi().get("paths", {})
         self.assertIn("/api/models/registry", paths)
         self.assertIn("/api/models/mineru/install", paths)
         self.assertIn("/api/models/mineru/status", paths)

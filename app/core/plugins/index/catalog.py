@@ -191,7 +191,7 @@ def parse_index(payload: Any) -> dict[str, Any]:
         if entry["id"] in RETIRED_INDEX_IDS:
             rejected.append({
                 "position": str(position),
-                "reason": "%s 已退役合并，索引不再单列" % entry["id"],
+                "reason": "%s 已并入题库引擎，索引不再单列" % entry["id"],
             })
             continue
         if entry["id"] in seen_ids:
