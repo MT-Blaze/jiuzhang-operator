@@ -10,6 +10,7 @@ import hashlib
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core import toml_io
 from app.core.config import plugins_dir
@@ -446,6 +447,19 @@ def _normalize_backend(plugin_dir: Path, raw: Any) -> dict[str, str] | None:
     return {"module": module, "factory": factory, "api_version": api_version}
 
 
+def _require_site_path(value: Any, label: str) -> str:
+    """只收单斜杠开头的同源站内路径，挡外部域、反斜杠与控制字符。"""
+    _require(isinstance(value, str) and value.startswith("/"),
+             f"{label} 必须是以 / 开头的站内路径")
+    _require(not value.startswith("//"), f"{label} 不能指向外部域")
+    _require("\\" not in value, f"{label} 不能包含反斜杠")
+    _require(not any(ord(char) < 0x20 or ord(char) == 0x7F for char in value),
+             f"{label} 不能包含控制字符")
+    parts = urlsplit(value)
+    _require(not parts.scheme and not parts.netloc, f"{label} 必须是站内路径")
+    return value
+
+
 def _normalize_dict_panels(raw: Any, capabilities: list[str]) -> list[dict[str, str]]:
     """字典画布贡献：宿主只认清单里的坐标，不认插件 id，也不内置任何分类名。"""
     if raw is None:
@@ -465,17 +479,15 @@ def _normalize_dict_panels(raw: Any, capabilities: list[str]) -> list[dict[str, 
                  "dict_panels.title 缺失或过长")
         _require(isinstance(capability, str) and capability in capabilities,
                  "dict_panels.capability 必须已在 capabilities 中声明")
-        for label, value in (("catalog_url", catalog_url), ("page_url", page_url)):
-            _require(isinstance(value, str) and value.startswith("/"),
-                     f"dict_panels.{label} 必须是以 / 开头的站内路径")
         panel = {
             "key": key, "title": title, "capability": capability,
-            "catalog_url": catalog_url, "page_url": page_url,
+            "catalog_url": _require_site_path(catalog_url, "dict_panels.catalog_url"),
+            "page_url": _require_site_path(page_url, "dict_panels.page_url"),
         }
         for optional in ("globals_url", "versions_url"):
             value = item.get(optional)
-            if isinstance(value, str) and value.startswith("/"):
-                panel[optional] = value
+            if value is not None:
+                panel[optional] = _require_site_path(value, f"dict_panels.{optional}")
         panels.append(panel)
     return panels
 

@@ -19,6 +19,47 @@
     var catalogCall = null;
     var catalog = [];
 
+    /** 清单地址只认单斜杠开头的同源站内路径，挡外部域、反斜杠与控制字符。 */
+    function sitePath(value) {
+      if (typeof value !== "string" || value.charAt(0) !== "/") return "";
+      if (value.slice(0, 2) === "//") return "";
+      if (value.indexOf("\\") !== -1) return "";
+      for (var i = 0; i < value.length; i += 1) {
+        var code = value.charCodeAt(i);
+        if (code < 32 || code === 127) return "";
+      }
+      try {
+        var parsed = new URL(value, window.location.origin);
+        if (parsed.origin !== window.location.origin) return "";
+        return value;
+      } catch (error) {
+        return "";
+      }
+    }
+
+    /** 面板三条地址全部过同源守卫；任一给了却非法就整条丢弃，不请求、不 iframe。 */
+    function safePanel(panel) {
+      if (!panel) return null;
+      var catalogUrl = sitePath(panel.catalog_url);
+      var pageUrl = sitePath(panel.page_url);
+      if (!catalogUrl || !pageUrl) return null;
+      var copy = {
+        key: panel.key,
+        title: panel.title,
+        capability: panel.capability,
+        catalog_url: catalogUrl,
+        page_url: pageUrl
+      };
+      for (var i = 0; i < 2; i += 1) {
+        var key = i ? "versions_url" : "globals_url";
+        if (panel[key] == null) continue;
+        var safe = sitePath(panel[key]);
+        if (!safe) return null;
+        copy[key] = safe;
+      }
+      return copy;
+    }
+
     function panelOf(category) {
       return category && category.__panel ? category.__panel : null;
     }
@@ -26,7 +67,7 @@
     function firstGlobalsPanel() {
       for (var i = 0; i < catalog.length; i += 1) {
         var panel = panelOf(catalog[i]);
-        if (panel && panel.globals_url) return panel;
+        if (panel && sitePath(panel.globals_url)) return panel;
       }
       return null;
     }
@@ -70,7 +111,8 @@
         ((data && data.plugins) || []).forEach(function (plugin) {
           if (!plugin || plugin.enabled === false) return;
           (plugin.dict_panels || []).forEach(function (panel) {
-            if (panel && panel.catalog_url && panel.page_url) panels.push(panel);
+            var safe = safePanel(panel);
+            if (safe) panels.push(safe);
           });
         });
         return Promise.all(panels.map(function (panel) {
@@ -142,7 +184,11 @@
           return;
         }
         var panel = panelOf(category);
-        var base = String(panel.page_url || "");
+        var base = sitePath(panel && panel.page_url);
+        if (!base) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "字典面板地址不是站内路径" });
+          return;
+        }
         var query = "?embedded=1&cat=" + encodeURIComponent(category.key)
           + "&sub=" + encodeURIComponent(sub.key || "");
         var saved = readGlobals();
@@ -205,7 +251,9 @@
       return loadCatalog().then(function () {
         var panel = firstGlobalsPanel();
         if (!panel) throw new Error("没有声明字典全局设置的插件");
-        return fetchJson(panel.globals_url);
+        var url = sitePath(panel.globals_url);
+        if (!url) throw new Error("字典全局设置地址不是站内路径");
+        return fetchJson(url);
       }).then(function (meta) {
         meta = meta || {};
         var stages = [];
@@ -233,11 +281,13 @@
       return loadCatalog().then(function () {
         var panel = firstGlobalsPanel();
         if (!panel || !panel.versions_url) throw new Error("没有声明教材版本设置的插件");
+        var base = sitePath(panel.versions_url);
+        if (!base) throw new Error("教材版本地址不是站内路径");
         var query = [];
         if (stage) query.push("stage=" + encodeURIComponent(stage));
         if (subjectId) query.push("subject_id=" + encodeURIComponent(subjectId));
-        var url = panel.versions_url;
-        if (query.length) url += "?" + query.join("&");
+        var url = base;
+        if (query.length) url += (base.indexOf("?") === -1 ? "?" : "&") + query.join("&");
         return fetchJson(url);
       }).then(function (body) {
         return ((body || {}).items || []).map(mapVersion);

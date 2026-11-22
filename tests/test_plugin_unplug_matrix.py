@@ -4,8 +4,8 @@
 /healthz 与 /api/plugins 必须 200；其余插件的入口页/核心只读口 200；
 被拔插件的专属入口 404/503，绝不 500；全程只写临时 JZO_DATA_DIR。
 
-另加一条静态守卫：底座运行时（app/ 与 static/）不得再出现五支插件的 id。
-测试夹具与示例不在扫描范围。
+另加一条静态守卫：底座运行时（app/、static/、jzo_plugin_sdk/ 与根 index.html）
+不得再出现六支插件的 id；测试夹具、docs 与示例不在扫描范围。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_plugin_unplug_matrix``
 """
@@ -73,17 +73,31 @@ def _json(url: str) -> dict:
 
 
 class BaseRuntimeHasNoPluginIdsTest(unittest.TestCase):
-    def test_no_official_plugin_id_in_runtime_sources(self) -> None:
-        roots = [(ROOT / "app", (".py",)), (ROOT / "static", (".js", ".html", ".css"))]
-        hits = []
-        for base, suffixes in roots:
+    @staticmethod
+    def _runtime_sources():
+        """与回单 rg 同口径：三个目录全量扫（跳过 .md 与二进制），外加根 index.html。"""
+        yield ROOT / "index.html"
+        for base in (ROOT / "app", ROOT / "static", ROOT / "jzo_plugin_sdk"):
             for path in base.rglob("*"):
-                if not path.is_file() or path.suffix not in suffixes:
+                if not path.is_file() or path.suffix.lower() == ".md":
                     continue
-                text = path.read_text(encoding="utf-8")
-                for plugin_id in PLUGIN_IDS:
-                    if plugin_id in text:
-                        hits.append(f"{path.relative_to(ROOT)} -> {plugin_id}")
+                if "__pycache__" in path.parts:
+                    continue
+                yield path
+
+    def test_no_official_plugin_id_in_runtime_sources(self) -> None:
+        hits = []
+        for path in self._runtime_sources():
+            raw = path.read_bytes()
+            if b"\x00" in raw:
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for plugin_id in PLUGIN_IDS:
+                if plugin_id in text:
+                    hits.append(f"{path.relative_to(ROOT).as_posix()} -> {plugin_id}")
         self.assertEqual([], hits, "底座运行时又写死了插件 id")
 
     def test_host_dict_console_is_gone(self) -> None:

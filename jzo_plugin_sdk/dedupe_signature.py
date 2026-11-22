@@ -8,6 +8,7 @@ import unicodedata
 from typing import Any
 
 from app.core.content import latex_style_dict
+from jzo_plugin_sdk.dedupe_ext import extension_entry, extensions_to_object
 from jzo_plugin_sdk.dedupe_normalize import (
     COMMAND_MARK, FRACTION_OPERATOR, GROUP_CLOSE, GROUP_OPEN, MAX_FRACTION_DEPTH,
     LEVEL_CEILING, LEVEL_FLOOR, LEVEL_LABELS, LEVEL_ORDER, SKELETON_LEVELS,
@@ -355,8 +356,8 @@ def _source_keys_from(con: Any, question_ids: Iterable[str]) -> dict[str, list[s
 
 
 def _grade_of(row: Any) -> str:
-    entry = bank.extensions_to_object(row["extensions"]).get(bank.EXT_GRADE_KEY)
-    return normalize_text(entry.get("grade")) if isinstance(entry, dict) else ""
+    entry = extension_entry(row["extensions"], "grade")
+    return normalize_text(entry.get("grade")) if entry else ""
 
 
 def _diff_fields(row: Any, fields: dict[str, str], mounts: dict[str, list[str]],
@@ -369,7 +370,7 @@ def _diff_fields(row: Any, fields: dict[str, str], mounts: dict[str, list[str]],
         "grade": _grade_of(row),
         "topics": ",".join(mounts.get(row["id"], [])),
         "sources": ",".join(links.get(row["id"], [])),
-        "extensions": ",".join(sorted(bank.extensions_to_object(row["extensions"]))),
+        "extensions": ",".join(sorted(extensions_to_object(row["extensions"]))),
     }
     for key, value in values.items():
         seen = fields.setdefault(key, {value})

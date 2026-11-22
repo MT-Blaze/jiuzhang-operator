@@ -7,6 +7,7 @@ from typing import Any, Iterable
 
 from jzo_plugin_sdk.content import question_parser
 from jzo_plugin_sdk.contract import normalize_contract_version, normalize_difficulty
+from jzo_plugin_sdk.dedupe_ext import extension_entry
 from jzo_plugin_sdk.questions import QuestionValidationError, now_iso, validate_question
 
 # 保存时阻断的体检问题：这些坏法会让公式、图片引用在任何渲染/导出端只剩半截。
@@ -124,11 +125,8 @@ def grade_of(document: dict[str, Any]) -> str:
     root = str(document.get("grade") or "").strip()[:20]
     if root:
         return root
-    for key in ("org.jiuzhang.core-bank.grade", "org.jiuzhang.editor", "org.jiuzhang.legacy"):
-        entry = (document.get("extensions") or {}).get(key)
-        if isinstance(entry, dict) and entry.get("grade"):
-            return str(entry["grade"])[:20]
-    return ""
+    entry = extension_entry(document.get("extensions"), "grade")
+    return str(entry["grade"])[:20] if entry else ""
 
 
 def prepare_import_documents(

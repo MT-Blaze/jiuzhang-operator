@@ -1,12 +1,9 @@
-"""查重侧用到的 extensions 小工具：只认配图与年级两个底座条目，不解释插件私有键。"""
+"""查重侧用到的 extensions 小工具：按字段名读，不解释插件私有键。"""
 
 from __future__ import annotations
 
 import json
 from typing import Any
-
-EXT_IMAGES_KEY = "org.jiuzhang.core-bank.images"
-EXT_GRADE_KEY = "org.jiuzhang.core-bank.grade"
 
 
 def extensions_to_object(raw: Any) -> dict[str, Any]:
@@ -29,3 +26,11 @@ def extensions_to_object(raw: Any) -> dict[str, Any]:
             if isinstance(item, dict) and isinstance(item.get("key"), str):
                 result[item["key"]] = item.get("value")
     return result
+
+
+def extension_entry(raw: Any, field: str) -> dict[str, Any] | None:
+    """按字段名在 extensions 的所有条目里找第一个有值的对象，不认任何插件 ID。"""
+    for value in extensions_to_object(raw).values():
+        if isinstance(value, dict) and value.get(field) not in (None, "", [], {}):
+            return value
+    return None

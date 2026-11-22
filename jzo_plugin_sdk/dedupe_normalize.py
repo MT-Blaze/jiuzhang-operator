@@ -24,7 +24,7 @@ import unicodedata
 from typing import Any, Iterable
 
 from app.core import wire
-from jzo_plugin_sdk.dedupe_ext import EXT_IMAGES_KEY, extensions_to_object
+from jzo_plugin_sdk.dedupe_ext import extension_entry
 from app.core.content import latex_norm, latex_style_dict
 from app.core.content.question_parser import normalize_latex
 
@@ -82,9 +82,9 @@ def normalized_options(raw: Any) -> list[str]:
 
 
 def image_uris(extensions_raw: Any) -> list[str]:
-    """配图 URI 列表。``core-bank.images`` 是底座自己的条目，可以读；入指纹前排序。"""
-    entry = extensions_to_object(extensions_raw).get(EXT_IMAGES_KEY)
-    images = entry.get("images") if isinstance(entry, dict) else None
+    """配图 URI 列表：按字段名扫描扩展条目，不认插件 ID；入指纹前排序。"""
+    entry = extension_entry(extensions_raw, "images")
+    images = entry.get("images") if entry else None
     if not isinstance(images, list):
         return []
     out: list[str] = []
@@ -193,5 +193,5 @@ _BARE_NUMBER = re.compile(r"\d+(?:\.\d+)*")
 
 
 def _grade_of(row: Any) -> str:
-    entry = extensions_to_object(row["extensions"]).get("org.jiuzhang.core-bank.grade")
-    return normalize_text(entry.get("grade")) if isinstance(entry, dict) else ""
+    entry = extension_entry(row["extensions"], "grade")
+    return normalize_text(entry.get("grade")) if entry else ""

@@ -27,13 +27,12 @@ from jzo_plugin_sdk.dedupe_normalize import (  # noqa: F401
     _grade_of,
     _json_list,
     _mark_of,
-    extensions_to_object,
     fingerprint,
     image_uris,
     normalize_text,
     normalized_options,
 )
-from jzo_plugin_sdk.dedupe_ext import EXT_GRADE_KEY, EXT_IMAGES_KEY, extensions_to_object  # noqa: F401
+from jzo_plugin_sdk.dedupe_ext import extension_entry, extensions_to_object  # noqa: F401
 from jzo_plugin_sdk.dedupe_signature import (  # noqa: F401
     _frac_groups,
     _math_runs,

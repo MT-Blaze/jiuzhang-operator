@@ -82,13 +82,14 @@ class InPlaceLayerTest(unittest.TestCase):
 
     def test_unknown_category_and_table_are_rejected(self) -> None:
         source = DICT.read_text(encoding="utf-8")
-        # dict.open 四条 + dict.globals_save 三条（学段/学科/版本按学段+学科收口后只剩一条）
-        self.assertEqual(source.count('"BAD_REQUEST"'), 7)
+        # dict.open 五条（含页面地址守卫）+ dict.globals_save 三条
+        self.assertEqual(source.count('"BAD_REQUEST"'), 8)
         for message in (
             "未知的字典分类",
             "未知的字典表",
             "该分类没有可显示的字典表",
             "当前没有可承载字典表的画布页签",
+            "字典面板地址不是站内路径",
             "未知的学段",
             "未知的学科",
             "教材版本与当前学段 / 学科不匹配",

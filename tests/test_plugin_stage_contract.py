@@ -182,6 +182,64 @@ class BusGrantTest(unittest.TestCase):
                     manifest["id"], declared, info["bus"]["subscribe"]))
 
 
+class DictPanelUrlTest(unittest.TestCase):
+    """字典面板地址只收同源站内路径，外部域与控制字符一律拒装。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    @staticmethod
+    def panel(**overrides) -> dict:
+        item = {
+            "key": "bank", "title": "题库字典", "capability": "bank.dict",
+            "catalog_url": "/api/bank/engine/dict/catalog",
+            "page_url": "/bank-console",
+        }
+        item.update(overrides)
+        return item
+
+    def validate(self, item: dict) -> dict:
+        manifest = copy.deepcopy(BASE_MANIFEST)
+        manifest.update({
+            "kind": "tool",
+            "slots": ["stage.center"],
+            "capabilities": ["bank.dict"],
+            "contributes": {"dict_panels": [item]},
+        })
+        return validate_plugin(build_plugin_dir(self.root, manifest), manifest)
+
+    def test_01_external_and_unsafe_paths_are_rejected(self) -> None:
+        bad = ["//evil.com", "http://evil.com", "/\\evil.com", "/bank\nconsole"]
+        for value in bad:
+            for field in ("catalog_url", "page_url"):
+                with self.subTest(value=value, field=field):
+                    with self.assertRaises(PluginRejected):
+                        self.validate(self.panel(**{field: value}))
+
+    def test_02_optional_urls_are_validated_too(self) -> None:
+        for field in ("globals_url", "versions_url"):
+            with self.subTest(field=field):
+                with self.assertRaises(PluginRejected):
+                    self.validate(self.panel(**{field: "//evil.com"}))
+
+    def test_03_site_paths_for_both_dict_pages_pass(self) -> None:
+        for page in ("/bank-console", "/norm-console"):
+            with self.subTest(page=page):
+                info = self.validate(self.panel(page_url=page))
+                self.assertEqual(info["dict_panels"][0]["page_url"], page)
+
+    def test_04_valid_optional_urls_are_kept(self) -> None:
+        info = self.validate(self.panel(
+            globals_url="/api/bank/engine/meta",
+            versions_url="/api/bank/engine/textbook-versions",
+        ))
+        panel = info["dict_panels"][0]
+        self.assertEqual(panel["globals_url"], "/api/bank/engine/meta")
+        self.assertEqual(panel["versions_url"], "/api/bank/engine/textbook-versions")
+
+
 class DiscoverySurfaceTest(unittest.TestCase):
     def test_01_api_model_carries_stage_and_bus(self) -> None:
         fields = set(InstalledPlugin.model_fields)
