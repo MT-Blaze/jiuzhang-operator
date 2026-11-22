@@ -33,7 +33,7 @@ from unittest import mock
 from app.api import workspaces as workspaces_api
 from app.core.workspace.startup import startup_prefs
 from app.core import toml_io, wire
-from app.core import bank_provider
+from app.core.plugins.backend import services
 from app.core.plugins import state as plugin_state
 from app.core.plugins.lifecycle import update as plugin_update
 from app.core import config, workspace_paths
@@ -133,7 +133,7 @@ class DynamicPathTest(_TempEnv):
         expected = self.data / "workspaces" / "ws_alpha"
         self.assertEqual(expected / plugin_state.STATE_FILENAME, plugin_state._state_path())
         self.assertEqual(expected / startup_prefs.STATE_FILENAME, startup_prefs.state_path())
-        self.assertEqual(expected / bank_provider.STATE_FILENAME, bank_provider.state_path())
+        self.assertEqual(expected / services.STATE_FILENAME, services.state_path())
         self.assertEqual(expected / plugin_update.PENDING_FILENAME, plugin_update.pending_path())
 
     def test_05_env_file_follows_current_workspace_and_override(self) -> None:
@@ -239,7 +239,7 @@ class StateMigrationTest(unittest.TestCase):
 
     def test_01_state_files_move_into_default_workspace(self) -> None:
         names = [plugin_state.STATE_FILENAME, startup_prefs.STATE_FILENAME,
-                 bank_provider.STATE_FILENAME, plugin_update.PENDING_FILENAME]
+                 services.STATE_FILENAME, plugin_update.PENDING_FILENAME]
         for name in names:
             (self.data / name).write_text("k = 1\n", encoding="utf-8")
         (self.fake_project / ".env").write_text("JZO_AI_API_KEY=x\n", encoding="utf-8")

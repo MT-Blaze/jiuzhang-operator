@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import secrets
 import sqlite3
 from pathlib import Path
@@ -18,8 +19,8 @@ from pydantic import BaseModel, Field
 from app.core.workspace.startup import host_restart
 from app.core import state_store
 from app.core.workspace.lifecycle import removal as workspace_removal
-from app.core import bank_provider
-from app.core import bank_client as core_bank
+from app.core.plugins.backend import client as backend_client
+from app.core.plugins.backend import services
 from app.core.config import (
     default_database_path,
     root_data_dir,
@@ -34,41 +35,32 @@ router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
 
 DEFAULT_WORKSPACE_ID = "default"
 DEFAULT_WORKSPACE_NAME = "默认工作区"
+PROVIDER_CAPABILITY = "bank.provider"
+TEXTBOOK_ID_RE = re.compile(r"^tb_[0-9a-f]{8}$")
+
+
 def _provider_id() -> str:
     # 工作区下拉里「当前题库」显示的是**活跃 provider** 的题目数（PLUGIN_SPEC §2.6.1）。
-    # 这里不写死官方 core-bank 的 id——第三方题库被选为 provider 后，
-    # 计数、建库、挂载都跟着走同一个解析结果。
-    return bank_provider.resolve()["plugin_id"]
+    # 这里不写死任何插件 id——第三方题库被选为 provider 后，计数、建库、挂载都跟同一解析结果。
+    return str(services.active(PROVIDER_CAPABILITY) or "")
 
 
-def _bank_db_for(workspace_id: str | None) -> Path:
-    """按工作区推导活跃题库的物理库路径，不改全局 settings，供只读计数。
-
-    v2 引擎库文件名带 ``.v2``；旧 17 表库沿用 ``<id>.db``，两种都认。
-    """
+def _bank_db_for(workspace_id: str | None) -> Path | None:
+    """按工作区推导活跃题库的物理库路径，供只读计数；没装 provider 时回 None。"""
+    provider_id = _provider_id()
+    if not provider_id:
+        return None
     base = root_data_dir()
     data_dir = base / "workspaces" / workspace_id if workspace_id else base
     banks = data_dir / "banks"
-    engine = banks / f"{_provider_id()}.v2.db"
-    return engine if engine.is_file() else banks / f"{_provider_id()}.db"
+    engine = banks / f"{provider_id}.v2.db"
+    return engine if engine.is_file() else banks / f"{provider_id}.db"
 
 
 def _bank_question_count(workspace_id: str | None) -> int:
-    """只读统计某工作区题库的题目数；库还不存在（没打开过）算 0，绝不为计数去建库。
-
-    升级过渡（军令 #20）：引擎库还没生成、但该区只有旧 core-bank 库时，
-    按旧库计数——否则工作区下拉会把老师攒的题显示成 0（库里其实一题没少）。
-    """
+    """只读统计某工作区题库的题目数；库还不存在（没打开过）算 0，绝不为计数去建库。"""
     path = _bank_db_for(workspace_id)
-    if not path.is_file():
-        base = root_data_dir()
-        data_dir = base / "workspaces" / workspace_id if workspace_id else base
-        for legacy_id in bank_provider.LEGACY_PROVIDER_IDS:
-            candidate = data_dir / "banks" / f"{legacy_id}.db"
-            if candidate.is_file():
-                path = candidate
-                break
-    if not path.is_file():
+    if path is None or not path.is_file():
         return 0
     try:
         con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
@@ -97,7 +89,10 @@ def active_textbook_id(plugin_id: str) -> str:
     current_id = settings.workspace_id or DEFAULT_WORKSPACE_ID
     entry = next((item for item in workspaces if item.get("id") == current_id), None)
     chosen = str((entry or {}).get("textbook_id") or "").strip()
-    items = core_bank.textbooks(plugin_id)
+    try:
+        items = backend_client.call(PROVIDER_CAPABILITY, "textbooks")
+    except Exception:  # noqa: BLE001 - 题库不可用时按「没有版本」处理
+        return ""
     known = {str(item["id"]) for item in items}
     if chosen and chosen in known:
         return chosen
@@ -112,15 +107,12 @@ def _request_port(request: Request) -> int:
     return int(settings.port)
 
 
-def _provision_core_bank() -> int:
-    """切/建工作区后立即落地该区的题库物理库，并回其题目数。
-
-    新工作区（非 default）走 ensure_bank 的 schema 兜底 → 空库；default 若有本机种子则复制、
-    否则同样建空；从旧 core-bank 升级过来的工作区由 ensure_bank 一次性复制旧库。
-    任何建库异常都不该让切换/新建整条失败——题目读不到时前端会再触发。
-    """
+def _provision_bank() -> int:
+    """切/建工作区后立即落地该区的题库物理库，并回其题目数。"""
+    if not _provider_id():
+        return 0
     try:
-        core_bank.ensure_bank(_provider_id())
+        backend_client.call(PROVIDER_CAPABILITY, "ensure_bank")
     except Exception:  # noqa: BLE001 - 兜底：建库失败不阻断工作区操作，交由后续懒加载重试
         pass
     return _bank_question_count(settings.workspace_id)
@@ -260,7 +252,7 @@ async def switch_workspace_endpoint(
 
     # Reinitialize database for new workspace（新进程启动时也会做一次，这里同步建好）
     init_db()
-    question_count = _provision_core_bank()
+    question_count = _provision_bank()
     if prepared is not None:
         host_restart.launch_restart(prepared)
 
@@ -290,14 +282,14 @@ async def create_workspace(payload: WorkspaceCreateRequest, request: Request) ->
         raise HTTPException(status_code=400, detail="工作区名称不能为空")
 
     textbook_id = (payload.textbook_id or "").strip()
-    if textbook_id and core_bank.TEXTBOOK_ID_RE.fullmatch(textbook_id) is None:
+    if textbook_id and TEXTBOOK_ID_RE.fullmatch(textbook_id) is None:
         raise HTTPException(status_code=400, detail="教材版本 ID 不合法")
     if textbook_id:
         # 版本清单来自**切换前**的当前库（下拉就是它喂的）；
         # 库还没落地（空环境/新装）时没有并集登记表可查，不拦。
         try:
-            known = {str(item["id"]) for item in core_bank.textbooks(_provider_id())}
-        except (core_bank.BankError, sqlite3.Error):
+            known = {str(item["id"]) for item in backend_client.call(PROVIDER_CAPABILITY, "textbooks")}
+        except (Exception, sqlite3.Error):
             known = set()
         if known and textbook_id not in known:
             raise HTTPException(status_code=400, detail="该教材版本不在当前题库的并集登记表里")
@@ -334,7 +326,7 @@ async def create_workspace(payload: WorkspaceCreateRequest, request: Request) ->
     _save_workspaces(workspaces)
 
     # 新工作区立刻落地一个空的 core-bank 库（非 default 走 schema 兜底，不复制 default 真题）
-    question_count = _provision_core_bank()
+    question_count = _provision_bank()
     if prepared is not None:
         host_restart.launch_restart(prepared)
 
@@ -456,12 +448,12 @@ async def set_workspace_textbook(payload: WorkspaceTextbookRequest) -> dict[str,
     if entry is None:
         raise HTTPException(status_code=404, detail="工作区不存在")
     textbook_id = (payload.textbook_id or "").strip()
-    if textbook_id and core_bank.TEXTBOOK_ID_RE.fullmatch(textbook_id) is None:
+    if textbook_id and TEXTBOOK_ID_RE.fullmatch(textbook_id) is None:
         raise HTTPException(status_code=400, detail="教材版本 ID 不合法")
     if textbook_id:
         try:
-            known = {item["id"] for item in core_bank.textbooks(_provider_id())}
-        except core_bank.BankError as exc:
+            known = {item["id"] for item in backend_client.call(PROVIDER_CAPABILITY, "textbooks")}
+        except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if textbook_id not in known:
             raise HTTPException(status_code=400, detail="该教材版本不在当前题库的并集登记表里")

@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 from app.core.workspace.startup import startup_prefs
-from app.core import bank_provider
 from app.core.plugins import state as plugin_state
 from app.core.plugins.lifecycle import update as plugin_update
 from app.core.config import (
@@ -80,7 +79,7 @@ def _known_state_files() -> list[tuple[Path, Path]]:
     return [
         (data / plugin_state.STATE_FILENAME, target / plugin_state.STATE_FILENAME),
         (data / startup_prefs.STATE_FILENAME, target / startup_prefs.STATE_FILENAME),
-        (data / bank_provider.STATE_FILENAME, target / bank_provider.STATE_FILENAME),
+        (data / "capabilities.toml", target / "capabilities.toml"),
         (data / plugin_update.PENDING_FILENAME, target / plugin_update.PENDING_FILENAME),
         (LEGACY_ENV_FILE, target / ".env"),
     ]

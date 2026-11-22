@@ -23,7 +23,7 @@
 
 插件私有数据的物理位置只有当前工作区的 ``banks/<plugin_id>.db`` 一处，删它即彻底清理；
 题目行里的 ``extensions.<反向域名>`` 属于老师的题库本体，卸载**不得**顺手改写（PLUGIN_SPEC §3）。
-该区 ``plugin_state.toml`` / ``startup.toml`` / ``bank_provider.toml`` 里的残留键由读取侧
+该区 ``plugin_state.toml`` / ``startup.toml`` / ``capabilities.toml`` 里的残留键由读取侧
 按「未安装即忽略」兜底（见 registry.prune_sidebar 与各 state 模块的校验），卸载不写这些文件。
 
 安全：插件 id 必须先过格式校验；只在本底座 plugins_dir 与当前工作区 data_dir 之内操作，
@@ -37,7 +37,6 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from app.core.bank_provider import PROVIDER_CAPABILITY
 from app.core.plugins.contract import manifests
 from app.core.config import plugins_dir, settings
 
@@ -96,7 +95,7 @@ def _declares_provider(manifest: dict[str, Any]) -> bool:
     只在**明文看到**能力标记时才授权销毁。
     """
     capabilities = manifest.get("capabilities")
-    return isinstance(capabilities, list) and PROVIDER_CAPABILITY in capabilities
+    return isinstance(capabilities, list) and "bank.provider" in capabilities
 
 
 def uninstall_plugin(plugin_id: str, *, keep_data: bool) -> dict[str, Any]:

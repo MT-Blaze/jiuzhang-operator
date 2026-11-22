@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 from app.api import workspaces
-from app.core import bank_client as bank
+from app.core.plugins.backend import client as backend_client
 from app.core import toml_io
 from app.core.config import settings
 from tests import bank_v2_support
@@ -44,7 +44,7 @@ class ActiveTextbookTest(unittest.TestCase):
 
         bank_v2_support.install()
         self.addCleanup(bank_v2_support.uninstall)
-        items = bank.textbooks(PLUGIN_ID)
+        items = backend_client.call("bank.provider", "textbooks")
         self.default_id = next(item["id"] for item in items if item["is_default"])
         self.other_id = next(item["id"] for item in items
                              if item["id"] != self.default_id)

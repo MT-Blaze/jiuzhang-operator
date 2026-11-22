@@ -44,7 +44,8 @@ from typing import Any
 from app.core import wire
 from app.core.pending.dedupe import engine as dedupe
 from app.core import question_store as questions
-from app.core import bank_client as bank
+from app.core.plugins.backend import client as backend_client
+from jzo_plugin_sdk.errors import BankError
 from jzo_plugin_sdk import dedupe as bank_dedupe
 from app.core.pending.assets import (
     backup_path,
@@ -476,8 +477,8 @@ def duplicate_report(pending_id: str, provider_id: str) -> dict[str, Any]:
     existing_id = str(report.get("existing_id") or "")
     if existing_id:
         try:
-            report["existing"] = bank.get_question(provider_id, existing_id)
-        except bank.BankError:
+            report["existing"] = backend_client.call("bank.provider", "get_question", existing_id)
+        except BankError:
             # 主库那一条刚被别处删掉：报告照发，只是没有可对比的原文。
             report["existing_missing"] = True
     return report
@@ -487,8 +488,8 @@ def _refuse_different_answer(provider_id: str, existing_id: str,
                              document: dict[str, Any]) -> None:
     """答案不同就拦：覆盖等于拿错答案盖掉对答案，合并等于把两套矛盾的解法并进一道题。"""
     try:
-        current = bank.get_question(provider_id, existing_id)
-    except bank.BankError:
+        current = backend_client.call("bank.provider", "get_question", existing_id)
+    except BankError:
         return
     if answer_mismatch(current.get("answer"), document.get("answer")) is not True:
         return
@@ -514,11 +515,11 @@ def _merge_solution(pending_id: str, provider_id: str, existing_id: str,
     mapping = move_assets_to_uploads(item.get("assets") or [])
     try:
         rewrite_asset_uris(document, mapping)
-        current = bank.get_question(provider_id, existing_id)
+        current = backend_client.call("bank.provider", "get_question", existing_id)
         base = str(current.get("solution") or "")
         ordinal = str(base).count("**解法") + 1
         merged = bank_dedupe.append_solution(base, str(document.get("solution") or ""), ordinal)
-        question = bank.update_question(provider_id, existing_id, {"solution": merged})
+        question = backend_client.call("bank.provider", "update_question", existing_id, {"solution": merged})
     except BaseException:
         restore_assets(mapping)
         raise
@@ -603,10 +604,10 @@ def approve(pending_id: str, provider_id: str, *, force: bool = False,
                             "grade", "taxonomy", "tags", "source", "images")
                 if key in document
             }
-            question = bank.update_question(provider_id, existing, patch)
+            question = backend_client.call("bank.provider", "update_question", existing, patch)
             created = False
         else:
-            question = bank.create_question(provider_id, document)
+            question = backend_client.call("bank.provider", "create_question", document)
             created = True
     except BaseException:
         # 写库没过：配图搬回去，池子里那一条原样等老师再审一次。

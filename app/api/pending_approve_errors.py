@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from jzo_plugin_sdk import BackendUnavailable, EntryRejected
 from app.core.pending import service
 from app.core import question_store as questions
-from app.core import bank_client as bank
+from jzo_plugin_sdk.errors import BankError, BankNotFound
 
 
 def approve_error(exc: Exception) -> HTTPException:
@@ -35,7 +35,7 @@ def approve_error(exc: Exception) -> HTTPException:
             status_code=409,
             detail={"message": str(exc), "existing_id": exc.existing_id, "duplicate": True},
         )
-    if isinstance(exc, service.PendingNotFound) or isinstance(exc, bank.BankNotFound):
+    if isinstance(exc, service.PendingNotFound) or isinstance(exc, BankNotFound):
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, questions.QuestionValidationError):
         return HTTPException(
@@ -43,7 +43,7 @@ def approve_error(exc: Exception) -> HTTPException:
         )
     if isinstance(exc, service.PendingConflict):
         return HTTPException(status_code=409, detail=str(exc))
-    if isinstance(exc, bank.BankError):
+    if isinstance(exc, BankError):
         return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, service.PendingError):
         return HTTPException(status_code=400, detail=str(exc))

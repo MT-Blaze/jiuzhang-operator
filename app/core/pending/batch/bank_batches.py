@@ -15,7 +15,7 @@ from typing import Any
 from app.core import wire
 from app.core.pending.dedupe import engine as dedupe
 from app.core import question_store as questions
-from app.core import bank_client as bank
+from jzo_plugin_sdk.errors import BankError, BankNotFound
 from app.core.pending.assets import (backup_path, drop_assets,
                                      remove_batch_files)
 from app.core.pending.batch.batches import batch_card, batch_row, refresh_batch
@@ -350,10 +350,10 @@ def purge_batch_duplicates(batch_id: str, provider_id: str, drop_ids: Any,
     # 主库快照必须在事务外：中转站库的写锁锁不住主库，进了事务再读只是把窗口拉长。
     try:
         main_rows = dedupe.bank_rows_snapshot(provider_id)
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise BatchPurgeError(str(exc) or "题库未安装或未启用",
                               code="batch_purge_bank_not_found", status=404) from exc
-    except bank.BankError as exc:
+    except BankError as exc:
         raise BatchPurgeError(str(exc) or "主库暂时不可用，请稍后重试",
                               code="batch_purge_bank_unavailable", retryable=True) from exc
 

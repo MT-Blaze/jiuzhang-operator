@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from app.api import health, workspaces as workspaces_api
-from app.core import bank_client as core_bank
+from app.core.plugins.backend import client as backend_client
 from app.core.workspace.startup import host_restart
 from app.core.config import settings, switch_workspace
 from tests.core_sources import settings_source, stage_source  # noqa: E402
@@ -88,7 +88,7 @@ class _IsolatedData(unittest.TestCase):
 
     def _known_textbooks(self) -> set[str]:
         try:
-            return {str(item["id"]) for item in core_bank.textbooks(workspaces_api._provider_id())}
+            return {str(item["id"]) for item in backend_client.call("bank.provider", "textbooks")}
         except Exception:  # noqa: BLE001 - 与端点同口径：读不到登记表就当没有
             return set()
 

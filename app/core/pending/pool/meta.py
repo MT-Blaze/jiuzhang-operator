@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core import bank_client as bank
+from jzo_plugin_sdk.documents import SOURCE_FIELDS
 from app.core.pending.db import PendingError
 
 SOURCE_TITLE_FIELD = "paper_title"
@@ -38,7 +38,7 @@ def source_view(document: dict[str, Any]) -> dict[str, Any] | None:
     raw = document.get("source")
     if not isinstance(raw, dict):
         return None
-    entry = {key: raw.get(key) for key in bank.SOURCE_FIELDS
+    entry = {key: raw.get(key) for key in SOURCE_FIELDS
              if raw.get(key) not in (None, "")}
     return entry or None
 

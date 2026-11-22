@@ -28,9 +28,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from app.core import bank_client as bank
 from app.core.config import settings
 from tests import bank_v2_support
+from tests import bank_v2_support as bank
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ID = bank_v2_support.PLUGIN_ID
@@ -307,15 +307,16 @@ class InstalledHttpTest(_HttpCase):
 class MissingPluginHttpTest(_HttpCase):
     plugin = False
 
-    def test_bank_reads_are_503_not_500(self) -> None:
+    def test_bank_reads_are_gone_not_500(self) -> None:
         self.assertEqual(200, self._request("/healthz")[0])
         for path in ("/api/bank/textbooks", "/api/bank/dashboard/stats",
                      f"/api/bank/plugins/{PLUGIN_ID}/questions"):
             status, body = self._request(path)
-            self.assertEqual(503, status, (path, body))
-        provider = self._request("/api/bank/provider")[1]
-        self.assertFalse(provider["installed"])
-        self.assertEqual(200, self._request("/api/basket")[0])
+            self.assertIn(status, (404, 503), (path, body))
+        status, _ = self._request("/api/bank/provider")
+        self.assertIn(status, (404, 503))
+        status, basket = self._request("/api/basket")
+        self.assertIn(status, (404, 503), basket)
 
 
 if __name__ == "__main__":

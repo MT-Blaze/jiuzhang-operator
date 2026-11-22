@@ -24,9 +24,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app.core import wire
-from app.core import bank_client as bank
 from app.core.config import settings
 from app.core.pending.db import (
+    LOCAL_TZ,
     DATA_URL_RE,
     EXTENSIONS,
     MAX_ASSET_BYTES,
@@ -264,7 +264,7 @@ def store_source_backup(filename: str, data: bytes) -> str:
     safe = safe[:80]
     folder = Path(settings.data_dir) / PENDING_SOURCES_DIRNAME
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(bank.LOCAL_TZ).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(LOCAL_TZ).strftime("%Y%m%d-%H%M%S")
     target = folder / f"{stamp}_{secrets.token_hex(3)}_{safe}"
     target.write_bytes(data)
     return f"{PENDING_SOURCES_DIRNAME}/{target.name}"

@@ -19,12 +19,12 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from app.core.pending import service
 from app.core.pending.dedupe import engine as dedupe
 from app.core.pending.pool import service as pool
-from app.core import bank_provider as provider
-from app.core import bank_client as bank
+from app.core.plugins.backend import services
 from app.core import question_store as questions
 from app.core.pending.db import BATCH_ID_RE
 from app.core.security import require_write_token
 from jzo_plugin_sdk import BackendUnavailable, EntryRejected
+from jzo_plugin_sdk.errors import BankError, BankNotFound
 from app.api.pending_approve_errors import approve_error
 
 router = APIRouter(tags=["pending"])
@@ -187,7 +187,7 @@ def pending_duplicate(pending_id: str) -> dict[str, Any]:
     ``blocked`` 为真——界面必须红字拦截，只留「放弃」这一条路。
     """
     try:
-        plugin_id = provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
         report = service.duplicate_report(pending_id, plugin_id)
     except service.PendingNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -221,11 +221,11 @@ def pending_approve(pending_id: str, payload: dict[str, Any] | None = Body(defau
     engine = body.get("engine") is True
     document = body.get("question") if isinstance(body.get("question"), dict) else None
     try:
-        plugin_id = provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
         return service.approve(pending_id, plugin_id, force=force,
                                     action=str(action or ""), engine=engine,
                                     document=document)
-    except (EntryRejected, BackendUnavailable, service.PendingError, bank.BankError,
+    except (EntryRejected, BackendUnavailable, service.PendingError, BankError,
             questions.QuestionValidationError) as exc:
         raise approve_error(exc) from exc
 
@@ -272,7 +272,7 @@ def pending_batch_duplicates(batch_id: str) -> dict[str, Any]:
                     "retryable": False},
         )
     try:
-        plugin_id = provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
         return dedupe.batch_duplicate_groups(text_batch, plugin_id)
     except service.PendingNotFound as exc:
         raise HTTPException(
@@ -280,13 +280,13 @@ def pending_batch_duplicates(batch_id: str) -> dict[str, Any]:
             detail={"code": "batch_purge_batch_not_found", "message": str(exc),
                     "retryable": False},
         ) from exc
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise HTTPException(
             status_code=404,
             detail={"code": "batch_purge_bank_not_found", "message": str(exc),
                     "retryable": False},
         ) from exc
-    except bank.BankError as exc:
+    except BankError as exc:
         raise HTTPException(
             status_code=400,
             detail={"code": "batch_purge_bank_unavailable", "message": str(exc),
@@ -319,7 +319,7 @@ def pending_purge_duplicates(batch_id: str,
     """
     body = payload if isinstance(payload, dict) else {}
     try:
-        plugin_id = provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
         return service.purge_batch_duplicates(
             batch_id, plugin_id,
             body.get("drop_ids"), body.get("expected_drop_ids"),
@@ -330,9 +330,9 @@ def pending_purge_duplicates(batch_id: str,
             status_code=exc.status,
             detail={"code": exc.code, "message": str(exc), "retryable": exc.retryable},
         ) from exc
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except bank.BankError as exc:
+    except BankError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except service.PendingNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -375,11 +375,11 @@ def pending_pool_item(pool_id: str, tier: str = "") -> dict[str, Any]:
         return pool.get_entry(pool_id, tier=tier or None)
     except service.PendingNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except service.PendingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except bank.BankError as exc:
+    except BankError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -433,11 +433,11 @@ def pending_pool_collect(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     if not BATCH_ID_RE.match(batch_id):
         raise HTTPException(status_code=400, detail="批次号不合法")
     try:
-        plugin_id = provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
         return pool.admit_from_scan(
             batch_id, provider_id=plugin_id, tier=body.get("tier") or None,
         )
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except service.PendingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -478,9 +478,9 @@ def pending_pool_act(pool_id: str, payload: dict[str, Any] = Body(...)) -> dict[
         raise HTTPException(
             status_code=422, detail={"message": "题目不符合 Schema", "errors": exc.errors}
         ) from exc
-    except bank.BankNotFound as exc:
+    except BankNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except bank.BankError as exc:
+    except BankError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except service.PendingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

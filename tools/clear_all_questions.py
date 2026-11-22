@@ -168,12 +168,24 @@ def _resolve_paths(args: argparse.Namespace) -> tuple[Path, Path]:
         return Path(args.bank_db), Path(args.pending_db)
 
     from app.core import config
-    from app.core.bank.provider import DEFAULT_PROVIDER_ID
-    from app.core.bank.engine.schema import bank_db_path
+    from app.core.config import current_workspace_id, workspace_storage_dir
     from app.core.pending.db import pending_db_path
+    from app.core.plugins.backend import services
 
     config.load_current_workspace()
-    bank = Path(args.bank_db) if args.bank_db else bank_db_path(DEFAULT_PROVIDER_ID, create=False)
+    if args.bank_db:
+        bank = Path(args.bank_db)
+        pending = Path(args.pending_db) if args.pending_db else pending_db_path()
+        return bank, pending
+    provider_id = services.active("bank.provider")
+    if not provider_id:
+        raise ClearError("当前没有活跃题库 provider，请用 --bank-db 指定库文件")
+    banks = workspace_storage_dir(current_workspace_id()) / "banks"
+    bank = next(
+        (banks / name for name in (f"{provider_id}.v2.db", f"{provider_id}.db")
+         if (banks / name).is_file()),
+        banks / f"{provider_id}.v2.db",
+    )
     pending = Path(args.pending_db) if args.pending_db else pending_db_path()
     return bank, pending
 

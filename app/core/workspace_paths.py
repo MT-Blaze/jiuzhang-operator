@@ -8,7 +8,7 @@
 - ``data/workspaces/<id>/banks/``           该区题库物理库
 - ``data/workspaces/<id>/plugin_state.toml`` 该区启停/昵称/左栏树
 - ``data/workspaces/<id>/startup.toml``     该区启动界面
-- ``data/workspaces/<id>/bank_provider.toml`` 该区题库 provider
+- ``data/workspaces/<id>/capabilities.toml`` 该区能力插件偏好
 - ``data/workspaces/<id>/update_state.toml`` 该区续更状态
 - ``data/workspaces/<id>/.env``             该区凭据
 

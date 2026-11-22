@@ -25,9 +25,11 @@ from pathlib import Path
 from typing import Any
 
 from app.core import wire
-from app.core import bank_client as bank
+from app.core.plugins.backend import client as backend_client
+from jzo_plugin_sdk.dedupe_ext import EXT_IMAGES_KEY, extensions_to_object
+from jzo_plugin_sdk.documents import answer_from_storage
+from jzo_plugin_sdk.errors import BankError
 from jzo_plugin_sdk import dedupe as bank_dedupe
-from app.core.bank_client import answer_from_storage
 from app.core.config import settings
 from app.core.pending.db import (
     PENDING_ASSET_URI_PREFIX,
@@ -85,7 +87,7 @@ def _upload_asset_path(uri: str) -> Path | None:
 
 def _bank_image_hashes(extensions_raw: Any) -> list[str]:
     """主库题的配图内容哈希。文件不在了就用「缺失」占位——它与任何一张图都不相等。"""
-    entry = bank.extensions_to_object(extensions_raw).get(bank.EXT_IMAGES_KEY)
+    entry = extensions_to_object(extensions_raw).get(EXT_IMAGES_KEY)
     images = entry.get("images") if isinstance(entry, dict) else None
     if not isinstance(images, list):
         return []
@@ -139,8 +141,8 @@ def find_duplicate(provider_id: str, document: dict[str, Any],
     text_key = _text_key(document.get("type"), document.get("stem"), document.get("options"))
     target = _fingerprint(text_key, _pending_image_hashes(document, assets))
     try:
-        rows = bank.bank_rows_snapshot(provider_id)
-    except bank.BankError:
+        rows = backend_client.call("bank.provider", "bank_rows_snapshot")
+    except BankError:
         return ""
     for row in rows:
         row_key = _text_key(row["type"], row["stem"], row["options"])
@@ -335,8 +337,8 @@ def similarity_report(provider_id: str, document: dict[str, Any],
         "tier": str(tier or bank_dedupe.DEFAULT_TIER),
     }
     try:
-        rows = bank.bank_rows_snapshot(provider_id)
-    except bank.BankError:
+        rows = backend_client.call("bank.provider", "bank_rows_snapshot")
+    except BankError:
         return report
 
     report["scanned"] = len(rows)

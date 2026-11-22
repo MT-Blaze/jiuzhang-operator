@@ -23,7 +23,8 @@ from typing import Any
 
 from app.core import wire
 from app.core import question_store as questions
-from app.core import bank_client as bank
+from app.core.plugins.backend import client as backend_client
+from app.core.plugins.backend import services
 from jzo_plugin_sdk.naming import compose_exam_name
 from app.core.pending.db import (
     GROUP_ITEM_SEP,
@@ -341,8 +342,6 @@ def sync_approved_sources(batch_id: str, meta: dict[str, Any]) -> tuple[int, lis
     这一步是尽力而为：主库写不进去时如实报出来，绝不假装同步成功，
     也绝不因为主库暂时不可用就把池子里的同步一起回滚。
     """
-    from app.core import bank_provider
-
     con = connect()
     try:
         row = batch_row(con, batch_id)
@@ -357,7 +356,7 @@ def sync_approved_sources(batch_id: str, meta: dict[str, Any]) -> tuple[int, lis
     warnings: list[str] = []
     patched = 0
     try:
-        plugin_id = bank_provider.resolve()["plugin_id"]
+        plugin_id = services.active("bank.provider") or ""
     except Exception as exc:  # noqa: BLE001 — 题库不可用不该打断池子里的同步
         return 0, [f"已入库的题没补写：题库不可用（{exc}）"]
 
@@ -366,7 +365,7 @@ def sync_approved_sources(batch_id: str, meta: dict[str, Any]) -> tuple[int, lis
         if not question_id:
             continue
         try:
-            current = bank.get_question(plugin_id, question_id)
+            current = backend_client.call("bank.provider", "get_question", question_id)
         except Exception as exc:  # noqa: BLE001 — 单题失败不牵连别的题
             warnings.append(f"{question_id}：已入库的题没补写（{exc}）")
             continue
@@ -382,7 +381,7 @@ def sync_approved_sources(batch_id: str, meta: dict[str, Any]) -> tuple[int, lis
         }
         try:
             sync_dictionary_schools(plugin_id, document)
-            bank.update_question(plugin_id, question_id, patch)
+            backend_client.call("bank.provider", "update_question", question_id, patch)
         except Exception as exc:  # noqa: BLE001 — 同上
             warnings.append(f"{question_id}：已入库的题没补写（{exc}）")
             continue
@@ -495,4 +494,4 @@ def sync_dictionary_schools(provider_id: str, document: dict[str, Any]) -> None:
         return
     schools = dictionary.get_schools(ids, strict=False)
     for school in schools:
-        bank.upsert_school(provider_id, school, str(source.get("region") or ""))
+        backend_client.call("bank.provider", "upsert_school", school, str(source.get("region") or ""))

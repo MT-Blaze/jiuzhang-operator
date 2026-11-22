@@ -15,13 +15,12 @@ import hashlib
 import re
 import secrets
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from app.core import wire
 from app.core import question_store as questions
-from app.core import bank_client as bank
 from app.core.config import settings
 from app.core.content import pinyin
 
@@ -33,6 +32,7 @@ POOL_ACTION_ID_PREFIX = "pa_"
 POOL_ID_RE = re.compile(r"^pool_[A-Za-z0-9_-]{8,64}$")
 BATCH_ID_RE = re.compile(r"^B-\d{3,}$")
 PENDING_DB_FILENAME = "pending.db"
+LOCAL_TZ = timezone(timedelta(hours=8))
 PENDING_ASSETS_DIRNAME = "pending_assets"
 PENDING_ASSET_PREFIX = "pimg_"
 PENDING_ASSET_RE = re.compile(r"^pimg_[0-9a-f]{16}\.(?:png|jpg|webp|svg)$")
@@ -641,7 +641,7 @@ def _migrate_v1_rows(con: sqlite3.Connection) -> None:
 
 
 def local_now() -> datetime:
-    return datetime.now(bank.LOCAL_TZ)
+    return datetime.now(LOCAL_TZ)
 
 
 def batch_label(moment: Any) -> str:

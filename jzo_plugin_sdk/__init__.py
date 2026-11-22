@@ -27,15 +27,20 @@ __all__ = [
     "BankNotFound",
     "EntryRejected",
     "PluginContext",
+    "capabilities",
     "contract",
     "documents",
     "media",
     "naming",
     "questions",
     "require_write_token",
+    "state",
 ]
 
-_LAZY_MODULES = {"contract", "documents", "media", "naming", "questions", "security"}
+_LAZY_MODULES = {
+    "capabilities", "contract", "documents", "media", "naming", "questions", "security",
+    "state",
+}
 
 
 def __getattr__(name: str) -> Any:

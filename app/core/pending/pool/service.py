@@ -31,7 +31,9 @@ from app.core.pending import assets
 from app.core.pending.batch import batches
 from app.core.pending.dedupe import engine as dedupe
 from app.core import question_store as questions
-from app.core import bank_client as bank
+from app.core.plugins.backend import client as backend_client
+from jzo_plugin_sdk.documents import SOURCE_FIELDS
+from jzo_plugin_sdk.errors import BankError
 from jzo_plugin_sdk import dedupe as bank_dedupe
 from app.core.pending.db import (
     PENDING_ASSET_URI_PREFIX,
@@ -161,8 +163,8 @@ def get_entry(pool_id: str, *, tier: Any = None) -> dict[str, Any]:
     main_id = entry["main_id"]
     if main_id:
         try:
-            existing = bank.get_question(entry["provider_id"], main_id)
-        except bank.BankError:
+            existing = backend_client.call("bank.provider", "get_question", main_id)
+        except BankError:
             # 主库那道刚被别处删掉：详情照发，只如实标没有可对比的原文。
             entry["existing_missing"] = True
     entry["existing"] = existing
@@ -439,7 +441,7 @@ def _source_entry(document: dict[str, Any]) -> dict[str, Any] | None:
     raw = document.get("source")
     if not isinstance(raw, dict) or not str(raw.get(SOURCE_TITLE_FIELD) or "").strip():
         return None
-    allowed = set(bank.SOURCE_FIELDS)
+    allowed = set(SOURCE_FIELDS)
     entry = {key: value for key, value in raw.items() if key in allowed}
     return entry or None
 
@@ -454,10 +456,10 @@ def _extra_sources(provider_id: str, main: dict[str, Any],
     primary = main.get("source") if isinstance(main.get("source"), dict) else {}
     primary_key = (str(primary.get(SOURCE_TITLE_FIELD) or ""),
                    str(primary.get("question_no") or ""))
-    allowed = set(bank.SOURCE_FIELDS)
+    allowed = set(SOURCE_FIELDS)
     try:
-        mounted = bank.question_sources(provider_id, str(main.get("id") or ""))["items"]
-    except bank.BankError:
+        mounted = backend_client.call("bank.provider", "question_sources", str(main.get("id") or ""))["items"]
+    except BankError:
         mounted = []
     merged: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -551,13 +553,13 @@ def merge_metadata(pool_id: str, *, resolutions: Any = None) -> dict[str, Any]:
         changed["source_appended"] = extra
 
     if patch or sources is not None:
-        bank.update_question(str(row["provider_id"]), str(row["main_id"]),
+        backend_client.call("bank.provider", "update_question", str(row["main_id"]),
                              patch or {}, sources=sources)
     return _finish(row, "merge_metadata", {
         "main_id": str(row["main_id"]),
         "changed": changed,
         "conflicts": conflicts,
-        "question": bank.get_question(str(row["provider_id"]), str(row["main_id"])),
+        "question": backend_client.call("bank.provider", "get_question", str(row["main_id"])),
         "message": "已并入元数据，题面与答案未动。" if changed else "没有可并的元数据。",
     })
 
@@ -586,7 +588,7 @@ def add_solution(pool_id: str) -> dict[str, Any]:
     extra = _source_entry(incoming)
     sources = _extra_sources(row["provider_id"], main, extra)
     try:
-        question = bank.update_question(str(row["provider_id"]), str(row["main_id"]),
+        question = backend_client.call("bank.provider", "update_question", str(row["main_id"]),
                                         {"solution": merged}, sources=sources)
     except BaseException:
         assets.remove_uploaded_copies(mapping)
@@ -629,7 +631,7 @@ def keep_separate(pool_id: str) -> dict[str, Any]:
     assets.rewrite_asset_uris(document, mapping)
     try:
         questions.validate_question(contract_probe(document))
-        question = bank.create_question(str(row["provider_id"]), document)
+        question = backend_client.call("bank.provider", "create_question", document)
     except questions.QuestionValidationError as error:
         assets.remove_uploaded_copies(mapping)
         return {
@@ -692,7 +694,7 @@ def _require_main(row: Any) -> dict[str, Any]:
     main_id = str(row["main_id"] or "")
     if not main_id:
         raise PendingError("这一条没有配主库原题，不能并进主库")
-    return bank.get_question(str(row["provider_id"]), main_id)
+    return backend_client.call("bank.provider", "get_question", main_id)
 
 
 def _missing_required(document: dict[str, Any]) -> list[str]:

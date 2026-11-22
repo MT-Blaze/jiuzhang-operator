@@ -6,7 +6,7 @@
 - 宿主级路由/账本文件（``workspaces.toml`` / ``current_workspace`` 等）进包等于把别的机器的
   指针盖回来，恢复它足以把工作区切走，打包与恢复两头都禁；
 - **插件代码不进包**（#34 插件全局化）：插件代码全机只有一份，与工作区数据无关；
-  工作区的 ``plugin_state.toml`` / ``startup.toml`` / ``bank_provider.toml`` /
+  工作区的 ``plugin_state.toml`` / ``startup.toml`` / ``capabilities.toml`` /
   ``update_state.toml`` 仍以 ``ws/`` 前缀收录，恢复时只覆盖**当前工作区**自己那一份；
 - 版本库与缓存目录（``.git`` / ``__pycache__`` / ``node_modules`` 之类）不进包。
 
@@ -38,7 +38,7 @@ GLOBAL_FILES = {
     "plugin_state.toml", "plugin_state.json",
     "plugin_index_cache.toml", "plugin_index_cache.json",
     "startup.toml", "startup.json",
-    "bank_provider.toml", "bank_provider.json",
+    "capabilities.toml",
     "backup_settings.toml", "backup_settings.json",
     "deletion_audit.toml", "deletion_audit.json",
     "update_state.toml", "update_state.json",
@@ -69,7 +69,7 @@ OVERLAY_PLUGINS_PREFIX = OVERLAY_PREFIX + "plugins/"
 OVERLAY_STATE_FILES = (
     "plugin_state.toml", "plugin_state.json",
     "startup.toml", "startup.json",
-    "bank_provider.toml", "bank_provider.json",
+    "capabilities.toml",
     "update_state.toml", "update_state.json",
 )
 # ---------- 整机层：记号标准字典（2.21.0 卡 §1） ----------
