@@ -9,11 +9,54 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import Any
 
 from app.core.ingest.intake.text import MAX_IMAGE_BYTES
 
 __all__ = ["fill_formula_images", "to_png"]
+
+_MD_HEADING = re.compile(r"(?m)^\s*#{1,6}")
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK = re.compile(r"\[[^\]]+\]\([^)\s]+\)")
+_URL = re.compile(r"https?://", re.IGNORECASE)
+_DISPLAY_ENV = re.compile(
+    r"\\(?:begin|end)\s*\{(?:equation|align|gather|multline|displaymath|eqnarray)\*?\}")
+_MAX_FORMULA_CHARS = 500
+
+
+def _formula_fragment(value: Any) -> tuple[str, str]:
+    """识别结果 → 可回填的单行 LaTeX；不是公式片段就返回空＋人话原因。
+
+    只接受裸公式或整段被 ``$...$`` 包住的公式。Markdown 标题/图片链接/网址、
+    代码围栏、多行整页内容一律拒绝——宁可保留 ``[公式图:N]`` 显性报错，
+    也不把整页 Markdown 塞进题干。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "", "识别结果为空"
+    if "```" in text:
+        return "", "识别结果带代码围栏，不是公式片段"
+    if _MD_HEADING.search(text):
+        return "", "识别结果带 Markdown 标题，不是公式片段"
+    if _MD_IMAGE.search(text) or _MD_LINK.search(text) or _URL.search(text):
+        return "", "识别结果带图片链接或网址，不是公式片段"
+    if _DISPLAY_ENV.search(text):
+        return "", "识别结果带整段公式环境，不是单条 $...$ 片段"
+    if "\n" in text:
+        return "", "识别结果不是单行公式片段"
+    if len(text) > _MAX_FORMULA_CHARS:
+        return "", "识别结果过长，不像单个公式片段"
+    if text.startswith("$$") and text.endswith("$$") and len(text) >= 4:
+        text = text[2:-2].strip()
+    elif text.startswith("$") and text.endswith("$") and len(text) >= 2:
+        text = text[1:-1].strip()
+    if not text:
+        return "", "识别结果为空"
+    if "$" in text:
+        return "", "识别结果内部还有美元定界符，无法安全回填"
+    return text, ""
+
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _EMF_MAGIC = b"\x01\x00\x00\x00"
@@ -28,17 +71,26 @@ def _image_kind(data: bytes) -> str:
     return "图片"
 
 
-def to_png(data: bytes) -> tuple[bytes | None, str]:
-    """图片字节 → PNG；PNG 原样返回，其余交给 Pillow，转不了交原因。"""
+def to_png(data: bytes, dpi: float | None = None) -> tuple[bytes | None, str]:
+    """图片字节 → PNG；PNG 原样返回，其余交给 Pillow，转不了交原因。
+
+    WMF/EMF 是矢量：Pillow 默认按 72dpi 出糊图，这里默认按 600dpi 重绘；
+    传 ``dpi`` 可显式覆盖（实测 600/900 清晰度由此取数）。
+    """
     if data.startswith(_PNG_MAGIC):
         return data, ""
     try:
         from PIL import Image
     except Exception as exc:  # noqa: BLE001 - 缺 Pillow 也只能如实报
         return None, "Pillow 不可用：%s" % str(exc)[:160]
+    kind = _image_kind(data)
+    render_dpi = dpi if dpi is not None else (600.0 if kind in ("WMF", "EMF") else None)
     try:
         with Image.open(io.BytesIO(data)) as image:
-            image.load()
+            if render_dpi:
+                image.load(dpi=render_dpi)
+            else:
+                image.load()
             converted = image.convert("RGB")
             out = io.BytesIO()
             converted.save(out, "PNG")
@@ -110,16 +162,28 @@ async def fill_formula_images(
             warnings.append("第 %d 处 %s 转 PNG 失败：%s；已保留占位。" % (
                 graphic.index, label, reason))
             continue
+        if len(png) > MAX_IMAGE_BYTES:
+            fail += 1
+            failures.append("第 %d 处转出的 PNG 超过 8 MiB" % graphic.index)
+            warnings.append("第 %d 处转出的 PNG 超过 8 MiB，没送识别，已保留占位。"
+                            % graphic.index)
+            continue
         outcome = await formula_recognize.dispatch(entry, png, {})
-        latex = ""
         if outcome.get("ok"):
-            latex = str(outcome.get("latex") or "").strip().strip("$").strip()
+            latex, reason = _formula_fragment(outcome.get("latex"))
+        else:
+            latex, reason = "", ""
         if not latex:
             fail += 1
-            detail = str(outcome.get("detail") or "识别结果为空")
+            if outcome.get("ok"):
+                detail = reason
+                warnings.append("第 %d 处识别结果不可回填：%s；已保留占位。" % (
+                    graphic.index, detail))
+            else:
+                detail = str(outcome.get("detail") or "识别结果为空")
+                warnings.append("第 %d 处公式识别失败：%s；已保留占位。" % (
+                    graphic.index, detail))
             failures.append("第 %d 处%s" % (graphic.index, detail))
-            warnings.append("第 %d 处公式识别失败：%s；已保留占位。" % (
-                graphic.index, detail))
             continue
         text = text.replace(placeholder, "$%s$" % latex, 1)
         ok += 1

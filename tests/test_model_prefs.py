@@ -62,12 +62,12 @@ class PrefsStoreTest(unittest.TestCase):
     def test_formula_seat_independent_from_image_seat(self) -> None:
         """Word 公式图座与 PDF 整页座语义独立：改一个不擦另一个。"""
         ids = ["mineru_local", "cloud_vision", "vlm_qwen", "vlm_intern"]
-        saved = prefs.save({"auto_formula_seat": "vlm_qwen"}, ids, PLUGIN_ID)
-        self.assertEqual(saved["auto_formula_seat"], "vlm_qwen")
+        saved = prefs.save({"auto_formula_seat": "cloud_vision"}, ids, PLUGIN_ID)
+        self.assertEqual(saved["auto_formula_seat"], "cloud_vision")
         self.assertEqual(saved["auto_image_seat"], "auto")
         saved = prefs.save({"auto_image_seat": "mineru_local"}, ids, PLUGIN_ID)
         self.assertEqual(saved["auto_image_seat"], "mineru_local")
-        self.assertEqual(saved["auto_formula_seat"], "vlm_qwen")
+        self.assertEqual(saved["auto_formula_seat"], "cloud_vision")
         with self.assertRaises(prefs.PrefsError):
             prefs.save({"auto_formula_seat": "乱填"}, ids, PLUGIN_ID)
 

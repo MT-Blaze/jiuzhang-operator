@@ -351,6 +351,8 @@ def word_formula_seat() -> tuple[dict[str, Any] | None, str]:
         return None, "读不到 Word 公式图默认座：%s" % str(error)[:160]
     if not seat:
         return None, "catalog [auto] 段没有给 formula_seat"
+    if seat == "mineru_local":
+        return None, "本地 MinerU 已停用，Word 公式图不选它"
     entry = entry_state(seat, probe_hardware=False)
     if entry is None:
         return None, "公式图识别座「%s」不在模型目录" % seat
@@ -365,11 +367,33 @@ def word_formula_seat() -> tuple[dict[str, Any] | None, str]:
 def entry_state(seat_id: str, probe_hardware: bool = True) -> dict[str, Any] | None:
     """按 id 取一条目录×三态（重认/分流取席用）；不在目录返回 None。
 
-    ``probe_hardware=False`` 时复用上次硬件快照：Word 公式图逐批取席不跑探针。
+    只判目标这一条：不再借道 ``status()`` 全量体检，避免取一个云座却连带
+    跑本地 MinerU/VLM 体检。``probe_hardware=False`` 复用上次硬件快照。
     """
-    for entry in status(probe_hardware=probe_hardware)["entries"]:
-        if entry["id"] == str(seat_id or ""):
-            return entry
+    target = str(seat_id or "")
+    if not target:
+        return None
+    provider = catalog_provider()
+    plugin_id = str(provider["id"]) if provider else None
+    doc = _document(plugin_id) if plugin_id else {}
+    if not doc:
+        return None
+    prefs = model_prefs.load(plugin_id) if plugin_id else dict(_AUTO_PREFS)
+    disabled = set(prefs["disabled"])
+    hw = hardware.probe() if probe_hardware else hardware.snapshot()
+    tiers = [dict(row) for row in doc.get("vram_tier") or []
+             if isinstance(row, dict)]
+    for item in resolve_entries(_entries(doc)):
+        if str(item.get("id") or "") != target:
+            continue
+        entry = dict(item)
+        catalog_error = str(entry.pop("catalog_error", "") or "")
+        if catalog_error:
+            entry.update(_verdict("blocked", catalog_error, "fix_catalog"))
+        else:
+            entry.update(_judge(entry, hw, tiers))
+        entry["enabled"] = entry["id"] not in disabled
+        return entry
     return None
 
 

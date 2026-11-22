@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import unittest
+import urllib.error
 from unittest import mock
 
 from PIL import Image
@@ -174,6 +175,28 @@ class DispatchTest(unittest.IsolatedAsyncioTestCase):
                                              b"png", _item())
         self.assertFalse(outcome["ok"])
         self.assertIn("没有可用的账号", outcome["detail"])
+
+    async def test_mineru_cloud_dispatches_real_channel(self) -> None:
+        binding = _binding()
+        extract = mock.Mock(return_value={"ok": True, "markdown": "## A=123456,"})
+        with mock.patch.object(formula.ai_center, "find_mineru", return_value=binding), \
+                mock.patch.object(formula.mineru_extract, "extract", extract):
+            outcome = await formula.dispatch({"plan_recognize": ["mineru"]},
+                                             b"png", _item())
+        self.assertTrue(outcome["ok"])
+        self.assertIn("A=123456", outcome["latex"])
+        self.assertEqual(extract.call_args.args[2], binding.base_url)
+
+    async def test_mineru_rate_limit_is_explicit(self) -> None:
+        error = urllib.error.HTTPError(
+            "https://api.test/api/v4/file-urls/batch", 429, "Too Many Requests", None, None)
+        with mock.patch.object(formula.ai_center, "find_mineru", return_value=_binding()), \
+                mock.patch.object(formula.mineru_extract, "_request", side_effect=error):
+            outcome = await formula.dispatch({"plan_recognize": ["mineru"]},
+                                             b"png", _item())
+        self.assertFalse(outcome["ok"])
+        self.assertIn("MinerU", outcome["detail"])
+        self.assertIn("429", outcome["detail"])
 
     async def test_mineru_local_success_strips_dollars(self) -> None:
         ready = {"ok": True, "base_url": "http://127.0.0.1:43211", "token": "tok"}

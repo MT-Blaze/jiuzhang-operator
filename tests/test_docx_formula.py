@@ -225,6 +225,45 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("千问" in note and "成功 2 张" in note for note in notes))
         self.assertEqual(dispatch.await_count, 2)
 
+    async def test_markdown_page_is_rejected_not_stuffed_into_stem(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(side_effect=[
+            {"ok": True, "latex": "## A=123456,"},
+            {"ok": True, "latex": "```latex\nx^2\n```"},
+            {"ok": True, "latex": "![图](https://cdn.test/x.png)"},
+            {"ok": True, "latex": "第一行\n第二行"},
+            {"ok": True, "latex": "\\begin{equation}x^2\\end{equation}"}])
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1] [公式图:2] [公式图:3] [公式图:4] [公式图:5]。",
+                [graphic(1), graphic(2), graphic(3), graphic(4), graphic(5)],
+                {1: real_png(), 2: real_png(), 3: real_png(), 4: real_png(),
+                 5: real_png()},
+                {"id": "mineru", "name": "MinerU·云端"})
+        for index in (1, 2, 3, 4, 5):
+            self.assertIn("[公式图:%d]" % index, text)
+        self.assertNotIn("##", text)
+        self.assertNotIn("```", text)
+        self.assertNotIn("https://", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 5})
+        self.assertTrue(any("Markdown 标题" in note for note in notes))
+        self.assertTrue(any("代码围栏" in note for note in notes))
+        self.assertTrue(any("图片链接或网址" in note for note in notes))
+        self.assertTrue(any("不是单行公式片段" in note for note in notes))
+        self.assertTrue(any("整段公式环境" in note for note in notes))
+
+    async def test_dollar_wrapped_single_line_formula_is_accepted(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(return_value={"ok": True, "latex": "$$\\frac{1}{2}$$"})
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。", [graphic(1)], {1: real_png()},
+                {"id": "cloud_vision", "name": "云端视觉"})
+        self.assertEqual(text, "求 $\\frac{1}{2}$。")
+        self.assertEqual(stats, {"ok": 1, "fail": 0})
+
     async def test_failed_recognition_keeps_placeholder(self) -> None:
         from app.core.ingest.recognize import formula as formula_recognize
 

@@ -442,13 +442,14 @@ class VlmLocalRuleTest(CatalogIsolated):
     def test_auto_seats_come_from_catalog_and_prefs_override(self) -> None:
         with _runtime():
             seats = registry.auto_seats()
-        self.assertEqual(seats, {"auto_image_seat": "mineru_local",
-                                 "auto_formula_seat": "vlm_qwen"})
+            catalog_formula = seats["auto_formula_seat"]
+        self.assertEqual(seats["auto_image_seat"], "mineru_local")
+        self.assertEqual(catalog_formula, "cloud_vision")
         prefs = dict(_PREFS_EMPTY, auto_image_seat="cloud_vision")
         with _runtime(prefs=prefs, vision=_vision()):
             seats = registry.auto_seats()
         self.assertEqual(seats, {"auto_image_seat": "cloud_vision",
-                                 "auto_formula_seat": "vlm_qwen"})
+                                 "auto_formula_seat": catalog_formula})
 
     def test_formula_seat_overrides_independently(self) -> None:
         prefs = dict(_PREFS_EMPTY, auto_formula_seat="mineru")
@@ -471,29 +472,50 @@ class WordFormulaSeatTest(unittest.TestCase):
     def test_unknown_disabled_and_unready_are_explicit(self) -> None:
         cases = [
             (None, "不在模型目录"),
-            ({"id": "vlm_qwen", "name": "千问", "state": "ready",
+            ({"id": "cloud_vision", "name": "云端视觉", "state": "ready",
               "enabled": False}, "已停用"),
-            ({"id": "vlm_qwen", "name": "千问", "state": "degraded",
+            ({"id": "cloud_vision", "name": "云端视觉", "state": "degraded",
               "enabled": True, "detail": "未安装"}, "未就绪（未安装）"),
         ]
         for entry, expected in cases:
             with mock.patch.object(registry, "auto_seats",
-                                   return_value={"auto_formula_seat": "vlm_qwen"}), \
+                                   return_value={"auto_formula_seat": "cloud_vision"}), \
                     mock.patch.object(registry, "entry_state",
                                       return_value=entry) as probe:
                 seat, reason = registry.word_formula_seat()
             self.assertIsNone(seat)
             self.assertIn(expected, reason)
-            probe.assert_called_once_with("vlm_qwen", probe_hardware=False)
+            probe.assert_called_once_with("cloud_vision", probe_hardware=False)
 
     def test_ready_seat_is_returned_without_reason(self) -> None:
-        entry = {"id": "vlm_qwen", "name": "千问", "state": "ready", "enabled": True}
+        entry = {"id": "cloud_vision", "name": "云端视觉", "state": "ready", "enabled": True}
         with mock.patch.object(registry, "auto_seats",
-                               return_value={"auto_formula_seat": "vlm_qwen"}), \
+                               return_value={"auto_formula_seat": "cloud_vision"}), \
                 mock.patch.object(registry, "entry_state", return_value=entry):
             seat, reason = registry.word_formula_seat()
         self.assertEqual(seat, entry)
         self.assertEqual(reason, "")
+
+    def test_local_mineru_is_refused_before_any_health_check(self) -> None:
+        with mock.patch.object(registry, "auto_seats",
+                               return_value={"auto_formula_seat": "mineru_local"}), \
+                mock.patch.object(registry, "entry_state") as probe, \
+                mock.patch.object(registry.mineru_setup, "health",
+                                  side_effect=AssertionError("不许碰本地 MinerU")):
+            seat, reason = registry.word_formula_seat()
+        self.assertIsNone(seat)
+        self.assertIn("本地 MinerU 已停用", reason)
+        probe.assert_not_called()
+
+    def test_entry_state_only_judges_target_without_full_status(self) -> None:
+        with _runtime(vlm_weights=True), \
+                mock.patch.object(registry, "status",
+                                  side_effect=AssertionError("不该全量体检")), \
+                mock.patch.object(registry.mineru_setup, "health",
+                                  side_effect=AssertionError("不该碰本地 MinerU")):
+            entry = registry.entry_state("cloud_vision", probe_hardware=False)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["id"], "cloud_vision")
 
 
 class MineruLocalTest(CatalogIsolated):
