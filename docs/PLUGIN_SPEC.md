@@ -694,8 +694,8 @@ frontend = "dist/index.html"
 | `text.clean_latex` | 脏 LaTeX 规则清洗（军令 #21） | `payload.text` ≤20000 字，超长直接回 `BAD_REQUEST`，**不截断**；返回 `{ok, text, changed, rules[], options[]}`。底座实现只有 `app/core/question_parser.py` 的 `clean_dirty_latex` 一处：定界符、等价记号、`\displaystyle`、`\fillin`、文本宏转 Markdown、列表与 `choices` 环境；同一输入永远同一输出，不调模型、不碰题库 |
 | `layout.model_status` | 本地 YOLO 模型仓库快照 | 只读；返回 `{hardware:{ready,providers,gpu,hardware_label}, models:{...}, download}`，`models` 的键按插件目录 `model_config.toml` 实际配置的型号返回（当前发行只有 `full`）。不出网、不碰库，插件据此决定是否弹下载窗与播报哪一路硬件 |
 | `layout.model_download` | 按需下载本地 YOLO 模型 | 需 `questions:write`；`payload.kind` 只认 `model_config.toml` 已配置的型号（当前发行只有 `full`），未配置的型号直接回 400，下载地址只来自该文件的镜像，**请求体不能带 URL**；必须由界面点击发起，禁止启动时自动拉取；先写 `.tmp`，只有大小达到 `min_bytes` 且与 `Content-Length` 一致才原子改名为 `.onnx`，半截文件直接丢弃；后台线程落盘到当前工作区 `plugins/org.jiuzhang.editor/models/`，失败零残留。模型目录与 `.onnx` 等后缀一律不进插件发行包（打包硬上限 10MB） |
-| `dict.catalog` | 字典导航分类目录 | 只读宿主已加载的 `DcCatalog`，返回分类键、标题、说明与表清单；不碰库、不出网 |
-| `dict.open` | 把某张字典表原地铺进当前画布 | `payload.category` 只认目录里已知的分类键，`payload.table` 可选、给了就必须是该分类下的表名（缺省取该分类第一个二级标签）。宿主在**当前页签面板内**叠一层自有的 `/dict?embedded=1&cat=…&sub=…`，**不新开画布页签**；再点同一枚标签即收起该层、画布回到原插件。返回 `{key, title, active, category, table}`，`active=false` 表示本次是收起。插件不能传 URL，也拿不到字典页 DOM |
+| `dict.catalog` | 字典导航分类目录 | 只读**插件清单贡献的** `contributes.dict_panels`：按启用插件的贡献逐个取 `catalog_url` 并合并返回分类键、标题、说明与表清单；不碰库、不出网 |
+| `dict.open` | 把某张字典表原地铺进当前画布 | `payload.category` 只认当前目录里已知的分类键，`payload.table` 可选、给了就必须是该分类下的表名（缺省取该分类第一个二级标签）。宿主在**当前页签面板内**叠一层该分类所属插件声明的 `page_url`（附 `?embedded=1&cat=…&sub=…`），**不新开画布页签**；再点同一枚标签即收起该层、画布回到原插件。返回 `{key, title, active, category, table}`，`active=false` 表示本次是收起。插件不能传 URL，也拿不到字典页 DOM |
 
 安全边界：
 
@@ -726,7 +726,7 @@ provider 不再兼任视图。任何第三方插件只要满足三条，就能�
 - **浏览型插件怎么取题**：像题库浏览视图这种**自己没有题库**的插件（声明 `bank.view`），禁止用 `bank.list` / `bank.stats`（那会按它自己的页签 id 去查一个空库），必须用 `bank.active_list` / `bank.active_stats`——这两条与 `bank.get` / `bank.topics` 同源，永远指向当前活跃 provider。官方引擎退居纯后台后，这类视图由第三方或业务插件自行提供。
 - **谁在选**：活跃 provider 落在本机 `data/workspaces/<id>/bank_provider.json`（按工作区隔离），由用户在【设置与控制台 → 工作区管理】里选；写入接口需带一次性写令牌。旧版 `org.jiuzhang.core-bank` 的配置在引擎已安装时自动映射为 `bank-engine`，读取结果带 `migrated_from` 如实回报。
 - **怎么选得上**：被设置的 id 必须**已安装**且**声明了 `bank.provider` 能力**，否则底座拒绝写入并回 400；读取时若配置的 provider 已卸载或不合规，**回退默认 provider 并如实回报 `fallback_reason`**——「插件坏了，底座还能用」（AGENTS §2）。
-- **不许写死**：底座与插件代码里不得出现官方题库插件 id 作为路由目标（打包/索引/测试夹具除外）。默认值只允许出现在 `app/core/bank_provider.py` 的 `DEFAULT_PROVIDER_ID` 与 `LEGACY_PROVIDER_IDS` 两处；`bank.view` 的默认插件 id 只允许出现在宿主 `static/js/stage.js` 的 `BANK_VIEW_DEFAULT` 一处（取不到清单时兜底）。
+- **不许写死**：底座与插件代码里不得出现官方题库插件 id 作为路由目标（打包/索引/测试夹具除外）。默认值只允许出现在 `app/core/bank_provider.py` 的 `DEFAULT_PROVIDER_ID` 与 `LEGACY_PROVIDER_IDS` 两处；`bank.view` 与录题画布不设默认 id，一律按插件清单能力（`bank.view` / `question.edit`）解析，解析不到就显式报缺，不猜。
 - **契约不变**：换 provider 不换协议。`question.json` 是唯一标准结构（§2.5 与 AGENTS §3），provider 私有数据只能写进 `extensions`，底座不解释。
 
 > **当前边界（如实说明，别当已交付）**：官方 provider 的存储层仍是 v0.6.3 冻结的 7 张关系表 + 两张版本表，`app/core/bank.py` 的结构守卫按 `bank/schema.sql` 校验。第三方若要用 JSON / MySQL / 自研结构**服务同一套 `bank.*`**，还缺一个 provider 反向 RPC 运行时（§2.2 数据源插件的预留位，与 §6.1「后端插件运行时」同源）；在那之前，可替换的是**路由与身份**，不是**存储引擎本身**。

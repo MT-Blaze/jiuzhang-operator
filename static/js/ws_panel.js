@@ -224,7 +224,18 @@
       if (rail && typeof rail.openCtx === "function") rail.openCtx();
     },
     refreshPlugins: function () { return loadPlugins({ announce: true }); },
-    activeCanvasPlugin: function () { return wsState.activeCanvasPluginId; }
+    activeCanvasPlugin: function () { return wsState.activeCanvasPluginId; },
+    pluginHasCapability: function (pluginId, capability) {
+      var wanted = String(pluginId || "");
+      if (!wanted) return false;
+      var list = wsState.installedPlugins || [];
+      for (var i = 0; i < list.length; i += 1) {
+        var plugin = list[i];
+        if (plugin && plugin.id === wanted && Array.isArray(plugin.capabilities)
+            && plugin.capabilities.indexOf(capability) >= 0) return true;
+      }
+      return false;
+    }
   };
 
     return {

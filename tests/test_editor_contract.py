@@ -1676,14 +1676,15 @@ class EditorFileBasketTest(unittest.TestCase):
         self.assertIn('"editor.collect_files"', stage, "宿主白名单必须放行这个事件")
         relay = stage[stage.index('bus.on("editor.collect_files"'):]
         relay = relay[:relay.index("\n      });")]
-        self.assertIn("payload.pluginId !== EDITOR_PLUGIN_ID", relay,
+        self.assertIn("isEditorPluginId(payload.pluginId)", relay,
                       "别的插件想往筐里塞东西，门都不给")
+        self.assertNotIn("EDITOR_PLUGIN_ID", relay, "身份只认 question.edit 能力")
         self.assertIn('notify(editorTab, "editor.collect_files", { files: files });', relay)
         self.assertIn("window.JzoIntake.ingestFiles(files, { source: \"panel\" });", relay,
                       "画布没开时文件不许凭空消失")
         intake = (ROOT / "static" / "js" / "intake.js").read_text(encoding="utf-8")
         self.assertIn("function collectIntoEditor(files)", intake)
-        self.assertIn("window.JzoStage.notifyCanvas(editorId, \"editor.collect_files\"", intake)
+        self.assertIn("window.JzoStage.notifyCanvas(active, \"editor.collect_files\"", intake)
 
 
 class EditorCropMagnifierTest(unittest.TestCase):

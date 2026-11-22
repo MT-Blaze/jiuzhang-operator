@@ -201,8 +201,30 @@
     };
   }
 
+  /** 插件页共用请求口：站点内 JSON 读写的唯一实现，插件源码不写裸请求。 */
+  function requestJson(url, options) {
+    var opts = options || {};
+    var method = String(opts.method || "GET").toUpperCase();
+    return window.fetch(url, {
+      method: method,
+      headers: opts.headers || {},
+      body: opts.body,
+      cache: "no-store"
+    }).then(function (response) {
+      return readText(response, function (text, data) {
+        if (!response.ok) {
+          throw fromResponse(response, text, data, {
+            method: method, url: url, payload: opts.payload
+          });
+        }
+        return data;
+      });
+    });
+  }
+
   window.JzoHttp = {
     failure: failure,
+    requestJson: requestJson,
     fromResponse: fromResponse,
     readText: readText,
     detail: detail,

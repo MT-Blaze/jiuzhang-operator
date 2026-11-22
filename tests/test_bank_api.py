@@ -1740,8 +1740,9 @@ class StageRelayContractTest(unittest.TestCase):
 
     def test_bank_create_is_scoped_and_permission_checked(self) -> None:
         source = stage_source()
-        # 写入目标不再写死官方库：默认值只出现在 provider 解析器一处，宿主只读它
-        self.assertIn('BANK_PROVIDER_DEFAULT = "org.jiuzhang.bank-engine"', source)
+        # 写入目标不再写死官方库：宿主只认底座解析出的活跃 provider
+        self.assertNotIn("BANK_PROVIDER_DEFAULT", source,
+                         "插件 id 不许再写进宿主运行时")
         self.assertIn("bankProviderBase()", source)
         self.assertNotIn("CANONICAL_BANK_ID", source, "宿主里不该再有写死的公共题库常量")
         self.assertIn('permissions.indexOf("questions:write")', source)
@@ -1752,7 +1753,9 @@ class StageRelayContractTest(unittest.TestCase):
         source = stage_source()
         self.assertIn('"system.open_editor"', source)
         self.assertIn('"system.return_from_editor"', source)
-        self.assertIn("EDITOR_PLUGIN_ID = \"org.jiuzhang.editor\"", source)
+        self.assertNotIn("EDITOR_PLUGIN_ID", source,
+                         "录题端身份只认 question.edit 能力")
+        self.assertIn("function isEditorPluginId(", source)
         # 公共真题库的只读通道也归到 canonical，录题端才不会查自己的空库
         self.assertIn("var sharedBase = ", source)
         for channel in ('sharedBase + "/review?', 'sharedBase + "/questions/', 'sharedBase + "/topics'):

@@ -52,6 +52,9 @@ _CAPABILITIES = {
     "bank.provider",
     # 军令 #20：纯视图插件——只读活跃题库、自己不持有题库，与 bank.provider 分离。
     "bank.view",
+    # 字典控制台：数据字典画布与记号标准画布各归其插件，宿主只做通用导航。
+    "bank.dict",
+    "question.norm",
     "models.catalog",  # 配置归插件卡：模型目录提供者，底座按声明读其安装目录 catalog.toml。
 }
 _PERMISSIONS = {
@@ -443,6 +446,40 @@ def _normalize_backend(plugin_dir: Path, raw: Any) -> dict[str, str] | None:
     return {"module": module, "factory": factory, "api_version": api_version}
 
 
+def _normalize_dict_panels(raw: Any, capabilities: list[str]) -> list[dict[str, str]]:
+    """字典画布贡献：宿主只认清单里的坐标，不认插件 id，也不内置任何分类名。"""
+    if raw is None:
+        return []
+    _require(isinstance(raw, list), "contributes.dict_panels 必须是数组")
+    panels: list[dict[str, str]] = []
+    for item in raw:
+        _require(isinstance(item, dict), "dict_panels 条目必须是表")
+        key = item.get("key")
+        title = item.get("title")
+        capability = item.get("capability")
+        catalog_url = item.get("catalog_url")
+        page_url = item.get("page_url")
+        _require(isinstance(key, str) and bool(key) and len(key) <= 40,
+                 "dict_panels.key 缺失或过长")
+        _require(isinstance(title, str) and 1 <= len(title) <= 40,
+                 "dict_panels.title 缺失或过长")
+        _require(isinstance(capability, str) and capability in capabilities,
+                 "dict_panels.capability 必须已在 capabilities 中声明")
+        for label, value in (("catalog_url", catalog_url), ("page_url", page_url)):
+            _require(isinstance(value, str) and value.startswith("/"),
+                     f"dict_panels.{label} 必须是以 / 开头的站内路径")
+        panel = {
+            "key": key, "title": title, "capability": capability,
+            "catalog_url": catalog_url, "page_url": page_url,
+        }
+        for optional in ("globals_url", "versions_url"):
+            value = item.get(optional)
+            if isinstance(value, str) and value.startswith("/"):
+                panel[optional] = value
+        panels.append(panel)
+    return panels
+
+
 def validate_plugin(
     plugin_dir: Path, manifest: Any, command_issues: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
@@ -577,6 +614,14 @@ def validate_plugin(
         "slots": slots,
         "capabilities": capabilities,
         "permissions": permissions,
+        # 默认启动页由插件清单声明；底座不再写死任何插件 id。
+        "default_view": manifest.get("default_view") is True,
+        # 字典画布贡献：分类目录与面板地址都来自插件，宿主只负责通用导航。
+        "dict_panels": _normalize_dict_panels(
+            (manifest.get("contributes") or {}).get("dict_panels")
+            if isinstance(manifest.get("contributes"), dict) else None,
+            capabilities,
+        ),
         # 硬依赖：发现阶段按这张表算闭包，缺依赖的插件一律不启用（§1.8）。
         "requires": requires,
         "headless": headless,

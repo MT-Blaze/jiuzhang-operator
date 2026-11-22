@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import plugins_dir
@@ -70,6 +70,10 @@ class InstalledPlugin(BaseModel):
     commands: list[dict[str, Any]] = []
     # 渲染/工具类插件可显式声明不占左栏；缺省一律显示。
     show_in_sidebar: bool = True
+    # 默认启动页：插件清单声明 default_view=true，底座按清单解析，不写死 id。
+    default_view: bool = False
+    # 字典画布贡献：分类目录地址与面板地址都由插件声明。
+    dict_panels: list[dict[str, Any]] = Field(default_factory=list)
     # false = 后端拒绝卸载（题库引擎的免死金牌）。
     uninstallable: bool = True
     # 后端插件声明（module/factory/api_version）；None = 纯前端插件。

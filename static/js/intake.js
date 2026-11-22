@@ -285,12 +285,14 @@
    * 画布没开或已休眠就返回 false，调用方退回「直接入库」的老路，文件不许丢。
    */
   function collectIntoEditor(files) {
-    var editorId = "org.jiuzhang.editor";
     var active = window.JzoWorkspace && typeof window.JzoWorkspace.activeCanvasPlugin === "function"
       ? window.JzoWorkspace.activeCanvasPlugin() : "";
-    if (active !== editorId) return false;
+    var isEditor = window.JzoWorkspace
+      && typeof window.JzoWorkspace.pluginHasCapability === "function"
+      && window.JzoWorkspace.pluginHasCapability(active, "question.edit");
+    if (!isEditor) return false;
     if (!window.JzoStage || typeof window.JzoStage.notifyCanvas !== "function") return false;
-    return window.JzoStage.notifyCanvas(editorId, "editor.collect_files", { files: files });
+    return window.JzoStage.notifyCanvas(active, "editor.collect_files", { files: files });
   }
 
   window.addEventListener("paste", function (event) {

@@ -31,9 +31,6 @@ logger = logging.getLogger("jzo.startup")
 
 STATE_FILENAME = "startup.toml"
 PLUGIN_PREFIX = "plugin:"
-# 默认启动页：数据看板。没配过、配置损坏、首选插件失效，都往这里回落。
-DEFAULT_PLUGIN_ID = "org.jiuzhang.dashboard"
-DEFAULT_TARGET = PLUGIN_PREFIX + DEFAULT_PLUGIN_ID
 _PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 _lock = threading.Lock()
 
@@ -64,7 +61,7 @@ def normalize(target: Any) -> str | None:
 
 def read_target() -> str:
     """已落盘的启动目标；缺失、损坏或形状非法一律回落到默认启动页。"""
-    return normalize(_load_raw().get("target")) or DEFAULT_TARGET
+    return normalize(_load_raw().get("target")) or default_target()
 
 
 def _probe_plugin(plugin_id: str) -> tuple[bool, str, str]:
@@ -81,6 +78,21 @@ def installed_plugins() -> list[dict[str, Any]]:
     """已安装插件的启用态清单，供下拉数据源与校验共用一个口径。"""
     discovered = discover_plugins()
     return [item for item in (discovered.get("plugins") or []) if isinstance(item, dict)]
+
+
+def default_plugin_id() -> str:
+    """默认启动页：由插件清单 default_view=true 声明，底座不写死 id。"""
+    for plugin in installed_plugins():
+        if plugin.get("enabled") is False:
+            continue
+        if plugin.get("default_view") is True:
+            return str(plugin.get("id") or "")
+    return ""
+
+
+def default_target() -> str:
+    plugin_id = default_plugin_id()
+    return PLUGIN_PREFIX + plugin_id if plugin_id else ""
 
 
 def candidates() -> list[dict[str, Any]]:
@@ -129,7 +141,9 @@ def set_target(target: Any) -> str:
 def resolve() -> dict[str, Any]:
     """当前生效的启动行为，附回退原因与候选清单，供设置页与工作台启动共用。"""
     configured = normalize(_load_raw().get("target"))
-    target = configured or DEFAULT_TARGET
+    fallback_id = default_plugin_id()
+    fallback_target = PLUGIN_PREFIX + fallback_id if fallback_id else ""
+    target = configured or fallback_target
     effective = target
     reason = ""
     plugin_name = ""
@@ -139,10 +153,12 @@ def resolve() -> dict[str, Any]:
         if usable:
             plugin_name = name
         else:
-            # 首选落空：改用默认启动页；默认页自己也不可用，就留白（不再有对话兜底）。
-            fallback_usable, fallback_name, _ = _probe_plugin(DEFAULT_PLUGIN_ID)
-            if plugin_id != DEFAULT_PLUGIN_ID and fallback_usable:
-                effective = DEFAULT_TARGET
+            # 首选落空：改用清单声明的默认启动页；它自己也不可用就留白。
+            fallback_usable, fallback_name, _ = (
+                _probe_plugin(fallback_id) if fallback_id else (False, "", "")
+            )
+            if fallback_id and plugin_id != fallback_id and fallback_usable:
+                effective = fallback_target
                 plugin_name = fallback_name
                 reason = f"{why}，改用默认启动页「{fallback_name}」"
             else:
@@ -152,7 +168,7 @@ def resolve() -> dict[str, Any]:
     return {
         "target": target,
         "configured": configured is not None,
-        "default_target": DEFAULT_TARGET,
+        "default_target": fallback_target,
         "effective": effective,
         "kind": "plugin" if effective.startswith(PLUGIN_PREFIX) else "none",
         "plugin_id": effective[len(PLUGIN_PREFIX):] if effective.startswith(PLUGIN_PREFIX) else "",

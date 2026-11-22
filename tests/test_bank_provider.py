@@ -198,8 +198,8 @@ class ProviderChannelTest(unittest.TestCase):
         self.assertIn("fetchJson(\"/api/bank/provider\")", source, "宿主没向底座取 provider")
         self.assertIn("function bankProviderBase()", source)
         self.assertIn("var sharedBase = bankProviderBase();", source)
-        # 取不到配置也要能用：默认值留在宿主侧兜底
-        self.assertIn('var BANK_PROVIDER_DEFAULT = "org.jiuzhang.bank-engine"', source)
+        # 取不到配置时由底座回报缺失，宿主不内置官方 id 兜底
+        self.assertNotIn("BANK_PROVIDER_DEFAULT", source)
 
     def test_11_switching_provider_requires_a_write_token(self) -> None:
         import sys

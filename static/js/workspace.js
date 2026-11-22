@@ -49,8 +49,7 @@
     dragDepth: 0,
   };
 
-  // 录题工作台：它的收集筐是文件唯一的暂存处（军令 #27）。
-  var EDITOR_PLUGIN_ID = "org.jiuzhang.editor";
+  // 录题工作台：它的收集筐是文件唯一的暂存处（军令 #27）。插件身份按能力解析，不写死 id。
 
   // --- DOM refs ---
   var stageTitle = document.getElementById("wsStageTitle");
@@ -145,7 +144,6 @@
   var wirePluginClicks = wsSidebar.wirePluginClicks;
   var wirePluginDrag = wsSidebar.wirePluginDrag;
   var wsDropzone = window.JzoWsDropzone.create({
-    EDITOR_PLUGIN_ID: EDITOR_PLUGIN_ID,
     addBubble: addBubble,
     fetchWriteToken: fetchWriteToken,
     loadPlugins: loadPlugins,
@@ -229,10 +227,10 @@
         // 老师已经亲手点了左栏（或画布已有主）：启动页不再抢画布。
         if (wsState.userPickedPlugin || wsState.activePlugin) return;
         var effective = String(body.effective || "");
-        // 后端没给可落地目标（如配置的插件刚被卸掉）时，按默认页数据看板再试一次；
-        // 看板也不在就留白，不拿别的插件顶包。
+        // 后端没给可落地目标时，按清单声明的默认页再试一次；没有默认页就留白。
         if (effective.indexOf("plugin:") !== 0 && window.JzoWsStartup) {
-          effective = "plugin:" + window.JzoWsStartup.DEFAULT_PLUGIN_ID;
+          var defaultId = window.JzoWsStartup.defaultPluginId(plugins);
+          effective = defaultId ? "plugin:" + defaultId : "";
         }
         if (effective.indexOf("plugin:") !== 0) return;
         var wantedId = effective.slice("plugin:".length);
@@ -249,10 +247,10 @@
         enterPluginMode(target, item);
       })
       .catch(function () {
-        // 配置读不到也不影响开机：没有缓存时至少把默认页数据看板落上。
+        // 配置读不到也不影响开机：没有缓存时至少把清单声明的默认页落上。
         if (wsState.userPickedPlugin || wsState.activePlugin || !window.JzoWsStartup) return;
         window.JzoWsStartup.enter(
-          plugins, window.JzoWsStartup.DEFAULT_PLUGIN_ID, enterPluginMode, pluginListEl);
+          plugins, window.JzoWsStartup.defaultPluginId(plugins), enterPluginMode, pluginListEl);
       });
   }
 

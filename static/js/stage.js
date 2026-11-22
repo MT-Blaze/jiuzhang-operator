@@ -31,10 +31,8 @@
   var UNGROUPED_KEY = "ungrouped";  // 没进任何文件夹的插件，共用这一个集合分组
 
   // 录题插件的写入目标不再写死：跨页签共享的题库通道走「活跃 provider」，
-  // 由底座按 data/bank_provider.toml 解析（PLUGIN_SPEC §2.6.1）。引擎与界面已合并
-  // 为同一个插件包，provider 自身也声明 bank.view；跳转题库仍按能力找，不认死 id。
-  var BANK_PROVIDER_DEFAULT = "org.jiuzhang.bank-engine";
-  var BANK_VIEW_DEFAULT = "org.jiuzhang.bank-engine";
+  // 由底座按 data/bank_provider.toml 解析（PLUGIN_SPEC §2.6.1）。
+  // 插件身份一律从清单能力解析，不内置任何插件 id。
   // 宿主替插件出网的时间闸：草稿箱、题篮、任何 relay 里的 fetch 共用这一个口径，
   // 所以它必须留在组合根最上面——拆出去的模块只能按值领它。
   var RELAY_TIMEOUT_MS = 20000;
@@ -47,7 +45,6 @@
   var OPEN_BANK_QUERY_MAX = 40;
 
   // 插件能主动发的事件主题白名单已经搬进 core_bus.js：舞台只消费这一份账本。
-  var EDITOR_PLUGIN_ID = "org.jiuzhang.editor";
 
   var tabsEl = document.getElementById("wsTabs");
   var bodyEl = document.getElementById("wsCanvasBody");
@@ -69,7 +66,7 @@
     scrollBtns: null,     // 页签栏溢出时的左右小箭头
     immersiveKey: "",     // 沉浸全屏中的页签 key，空串表示没沉浸
     nativeDefs: {},       // 原生页签登记表：关掉后能按原样重建（控制台可从左栏再打开）
-    bankProviderId: BANK_PROVIDER_DEFAULT,
+    bankProviderId: "",
     bankViewCall: null,
   };
 
@@ -104,7 +101,6 @@
   var weightOf = stageTabbar.weightOf;
   var stageInbound = window.JzoStageInbound.create({
     AI_INVOKE_PERMISSION: AI_INVOKE_PERMISSION,
-    EDITOR_PLUGIN_ID: EDITOR_PLUGIN_ID,
     ID_RE: ID_RE,
     OPEN_BANK_QUERY_MAX: OPEN_BANK_QUERY_MAX,
     PROTOCOL: PROTOCOL,
@@ -187,7 +183,6 @@
   var withWriteToken = stageHttp.withWriteToken;
 
   var stageCommand = window.JzoStageCommand.create({
-    BANK_VIEW_DEFAULT: BANK_VIEW_DEFAULT,
     PROTOCOL: PROTOCOL,
     RELAY_TIMEOUT_MS: RELAY_TIMEOUT_MS,
     activate: activate,
@@ -509,21 +504,45 @@
    * tests.test_plugin_bus_parity 要能在源码里扫到投递点，抽成变量传参就扫不出来
    * （#18-结 的 `stage.tab.*` 正是这样断掉的）。
    */
+  /** 编辑端身份只认能力 question.edit：录题工作台换了 id，宿主照样认。 */
+  function isEditorPluginId(pluginId) {
+    var wanted = String(pluginId || "");
+    if (!wanted) return false;
+    var i;
+    for (i = 0; i < stageState.tabs.length; i += 1) {
+      var tab = stageState.tabs[i];
+      if (tab.plugin && tab.plugin.id === wanted && hasCapability(tab, "question.edit")) return true;
+    }
+    for (i = 0; i < stageState.panels.length; i += 1) {
+      var panel = stageState.panels[i];
+      if (panel.plugin && panel.plugin.id === wanted && hasCapability(panel, "question.edit")) return true;
+    }
+    return false;
+  }
+
+  function findEditorTab() {
+    for (var i = 0; i < stageState.tabs.length; i += 1) {
+      var tab = stageState.tabs[i];
+      if (tab.kind === "plugin" && hasCapability(tab, "question.edit")) return tab;
+    }
+    return null;
+  }
+
   function editorPairPayload(event) {
     var payload = (event && event.payload) || {};
-    if (payload.pluginId !== EDITOR_PLUGIN_ID) return null;
+    if (!isEditorPluginId(payload.pluginId)) return null;
     var raw = (payload.raw && typeof payload.raw === "object") ? payload.raw : payload;
     return { payload: payload, from: String(raw.from || "") };
   }
 
   function eachEditorCanvas(node) {
-    var canvasTab = findPluginTab(EDITOR_PLUGIN_ID);
+    var canvasTab = findEditorTab();
     if (canvasTab && canvasTab.frame && canvasTab.state === "live") node(canvasTab);
   }
 
   function eachEditorPanel(node) {
     stageState.panels.forEach(function (panel) {
-      if (panel.plugin && panel.plugin.id === EDITOR_PLUGIN_ID && panel.frame) node(panel);
+      if (hasCapability(panel, "question.edit") && panel.frame) node(panel);
     });
   }
 
@@ -559,8 +578,8 @@
       // payload 已被宿主重包成 { text, pluginId, level, raw }，用户数据在 raw 里。
       bus.on("editor.dup_review", function (event) {
         var payload = (event && event.payload) || {};
-        if (payload.pluginId !== EDITOR_PLUGIN_ID) return;
-        var dupTab = findPluginTab(EDITOR_PLUGIN_ID);
+        if (!isEditorPluginId(payload.pluginId)) return;
+        var dupTab = findEditorTab();
         if (dupTab && dupTab.frame && dupTab.state === "live") {
           notify(dupTab, "editor.dup_review", payload);
         }
@@ -613,15 +632,15 @@
       // 让辅助栏立刻降级为纯摘要——绝不让老师按到必然落空的【采用】。
       bus.on("editor.clean_review", function (event) {
         var payload = (event && event.payload) || {};
-        if (payload.pluginId !== EDITOR_PLUGIN_ID) return;
+        if (!isEditorPluginId(payload.pluginId)) return;
         var cleanRaw = (payload.raw && typeof payload.raw === "object") ? payload.raw : {};
-        var cleanTab = findPluginTab(EDITOR_PLUGIN_ID);
+        var cleanTab = findEditorTab();
         if (cleanTab && cleanTab.frame && cleanTab.state === "live") {
           notify(cleanTab, "editor.clean_review", payload);
           return;
         }
         stageState.panels.forEach(function (panel) {
-          if (panel.plugin && panel.plugin.id === EDITOR_PLUGIN_ID && panel.frame) {
+          if (hasCapability(panel, "question.edit") && panel.frame) {
             notify(panel, "editor.clean_review_state", {
               key: String(cleanRaw.key || ""), phase: "tab_not_live", reason: "canvas_not_live"
             });
@@ -631,9 +650,9 @@
       // 画布的回执（opened / closed）只投辅助栏，画布自己不需要这份回声。
       bus.on("editor.clean_review_state", function (event) {
         var payload = (event && event.payload) || {};
-        if (payload.pluginId !== EDITOR_PLUGIN_ID) return;
+        if (!isEditorPluginId(payload.pluginId)) return;
         stageState.panels.forEach(function (panel) {
-          if (panel.plugin && panel.plugin.id === EDITOR_PLUGIN_ID && panel.frame) {
+          if (hasCapability(panel, "question.edit") && panel.frame) {
             notify(panel, "editor.clean_review_state", payload);
           }
         });
@@ -658,10 +677,10 @@
       // 只有录题插件自己发的才算数——别的插件想往筐里塞东西，门都不给。
       bus.on("editor.collect_files", function (event) {
         var payload = (event && event.payload) || {};
-        if (payload.pluginId !== EDITOR_PLUGIN_ID) return;
+        if (!isEditorPluginId(payload.pluginId)) return;
         var files = (payload.raw && payload.raw.files) || [];
         if (!Array.isArray(files) || !files.length) return;
-        var editorTab = findPluginTab(EDITOR_PLUGIN_ID);
+        var editorTab = findEditorTab();
         if (editorTab && editorTab.frame && editorTab.state === "live") {
           notify(editorTab, "editor.collect_files", { files: files });
           return;
@@ -679,7 +698,7 @@
       bus.on("system.return_from_editor", function (event) {
         var raw = (event.payload && event.payload.raw) || {};
         var origin = typeof raw.plugin_id === "string" ? raw.plugin_id : "";
-        var tab = origin && origin !== EDITOR_PLUGIN_ID ? findPluginTab(origin) : null;
+        var tab = origin && !isEditorPluginId(origin) ? findPluginTab(origin) : null;
         if (tab) {
           activate(tab.key);
           dock("已回到「" + tab.title + "」。", "stage.editor.returned");
@@ -692,8 +711,8 @@
       bus.on("system.editor_close", function (event) {
         var raw = (event.payload && event.payload.raw) || {};
         var origin = typeof raw.plugin_id === "string" ? raw.plugin_id : "";
-        var editor = findPluginTab(EDITOR_PLUGIN_ID);
-        var target = origin && origin !== EDITOR_PLUGIN_ID ? findPluginTab(origin) : null;
+        var editor = findEditorTab();
+        var target = origin && !isEditorPluginId(origin) ? findPluginTab(origin) : null;
         if (editor) closeTab(editor.key);
         if (target) {
           activate(target.key);

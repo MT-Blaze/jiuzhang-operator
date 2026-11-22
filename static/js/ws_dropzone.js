@@ -8,7 +8,6 @@
   "use strict";
 
   function create(deps) {
-    var EDITOR_PLUGIN_ID = deps.EDITOR_PLUGIN_ID;
     var addBubble = deps.addBubble;
     var fetchWriteToken = deps.fetchWriteToken;
     var loadPlugins = deps.loadPlugins;
@@ -119,8 +118,10 @@
     if (dropOverlay) dropOverlay.hidden = !show || !zipMode;
     if (intakeOverlay) intakeOverlay.hidden = !show || zipMode;
     if (!show || zipMode) return;
-    // 落点不一样，话术就不能一样：录题工作台开着时，文件先进它的收集筐。
-    var intoBasket = wsState.activeCanvasPluginId === EDITOR_PLUGIN_ID;
+    // 落点不一样，话术就不能一样：声明 question.edit 的画布开着时，文件进它的收集筐。
+    var intoBasket = window.JzoWorkspace
+      && typeof window.JzoWorkspace.pluginHasCapability === "function"
+      && window.JzoWorkspace.pluginHasCapability(wsState.activeCanvasPluginId, "question.edit");
     if (intakeTitleEl) {
       intakeTitleEl.textContent = intoBasket
         ? "松开鼠标，收进录题工作台的收集筐"

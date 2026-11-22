@@ -17,9 +17,11 @@ import re
 import unittest
 from pathlib import Path
 from tests.core_sources import workspace_css, workspace_source  # noqa: E402
+from app.core.config import plugin_source_root  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 JS_DIR = ROOT / "static" / "js"
+PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 CSS = workspace_css()
 JS = workspace_source()
 
@@ -178,15 +180,15 @@ class DockRoutingTest(unittest.TestCase):
 
     def test_05_dict_business_ops_reach_the_runtime_log(self) -> None:
         """字典控制台在 iframe 里：写操作成功/失败必须经 postMessage 递给宿主。"""
-        console = ROOT / "static" / "js" / "dict_console"
+        console = PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-console" / "dist" / "dict"
         ops = (console / "ops_log.js").read_text(encoding="utf-8")
         self.assertIn('data.jzo !== "dict.ops"', (JS_DIR / "stage_dict_view.js").read_text(encoding="utf-8"))
         self.assertIn('var FLAG = "dict.ops";', ops)
         client = (console / "client.js").read_text(encoding="utf-8")
         self.assertIn("window.DcOpsLog.ok(", client)
         self.assertIn("window.DcOpsLog.fail(", client)
-        html = (ROOT / "static" / "dict_console.html").read_text(encoding="utf-8")
-        self.assertIn("dict_console/ops_log.js", html)
+        html = (PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-console" / "dist" / "dict.html").read_text(encoding="utf-8")
+        self.assertIn("/bank-console/assets/ops_log.js", html)
 
     def test_06_bare_not_found_is_recognised_as_error(self) -> None:
         start = JS.index("  function dockLevel(topic, text)")

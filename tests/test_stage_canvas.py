@@ -258,7 +258,9 @@ class HostRelayV071Test(unittest.TestCase):
     def test_03_editor_close_closes_tab_and_returns(self) -> None:
         self.assertIn('"system.editor_close"', STAGE, "system.editor_close 未进发布白名单")
         handler = STAGE[STAGE.index('bus.on("system.editor_close"'):STAGE.index('bus.on("stage.broadcast"')]
-        self.assertIn("findPluginTab(EDITOR_PLUGIN_ID)", handler)
+        self.assertIn("findEditorTab()", handler)
+        self.assertIn("isEditorPluginId(origin)", handler)
+        self.assertNotIn("EDITOR_PLUGIN_ID", handler, "录题端身份只认 question.edit 能力")
         self.assertIn("closeTab(editor.key)", handler, "保存后要真正关掉编辑页签")
         self.assertIn("activate(target.key)", handler, "关掉后切回发起端")
 

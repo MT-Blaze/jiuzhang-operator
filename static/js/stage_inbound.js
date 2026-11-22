@@ -9,7 +9,6 @@
 
   function create(deps) {
     var AI_INVOKE_PERMISSION = deps.AI_INVOKE_PERMISSION;
-    var EDITOR_PLUGIN_ID = deps.EDITOR_PLUGIN_ID;
     var ID_RE = deps.ID_RE;
     var OPEN_BANK_QUERY_MAX = deps.OPEN_BANK_QUERY_MAX;
     var PROTOCOL = deps.PROTOCOL;
@@ -126,6 +125,16 @@
     return null;
   }
 
+  /** 编辑端身份只认能力 question.edit；同一时刻只有一个编辑画布。 */
+  function findEditorTab() {
+    for (var i = 0; i < stageState.tabs.length; i += 1) {
+      if (stageState.tabs[i].kind === "plugin" && hasCapability(stageState.tabs[i], "question.edit")) {
+        return stageState.tabs[i];
+      }
+    }
+    return null;
+  }
+
   function deliverEditorIntent(tab) {
     if (!pendingEditorIntent || !tab || tab.state !== "live") return;
     var intent = pendingEditorIntent;
@@ -149,7 +158,7 @@
       return;
     }
     pendingEditorIntent = { question_id: questionId, from: (payload && payload.pluginId) || "" };
-    var tab = findPluginTab(EDITOR_PLUGIN_ID);
+    var tab = findEditorTab();
     if (tab) {
       activate(tab.key);
       deliverEditorIntent(tab);
@@ -157,7 +166,9 @@
     }
     fetchJson("/api/plugins").then(function (data) {
       var plugin = ((data && data.plugins) || []).filter(function (item) {
-        return item.id === EDITOR_PLUGIN_ID;
+        return item.enabled !== false
+          && Array.isArray(item.capabilities)
+          && item.capabilities.indexOf("question.edit") >= 0;
       })[0];
       if (!plugin) {
         pendingEditorIntent = null;

@@ -11,7 +11,18 @@
   "use strict";
 
   var LAST_PLUGIN_KEY = "jzo.workspace.lastPlugin.v1";
-  var DEFAULT_PLUGIN_ID = "org.jiuzhang.dashboard";
+
+  /** 默认启动页：插件清单里 default_view=true 的第一支启用插件，前端不写死 id。 */
+  function defaultPluginId(plugins) {
+    var list = plugins || [];
+    for (var i = 0; i < list.length; i += 1) {
+      var plugin = list[i];
+      if (plugin && plugin.enabled !== false && plugin.default_view === true) {
+        return String(plugin.id || "");
+      }
+    }
+    return "";
+  }
 
   function readLast() {
     try {
@@ -70,7 +81,7 @@
   }
 
   window.JzoWsStartup = {
-    DEFAULT_PLUGIN_ID: DEFAULT_PLUGIN_ID,
+    defaultPluginId: defaultPluginId,
     LAST_PLUGIN_KEY: LAST_PLUGIN_KEY,
     readLast: readLast,
     remember: remember,

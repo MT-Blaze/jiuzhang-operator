@@ -8,7 +8,6 @@
   "use strict";
 
   function create(deps) {
-    var BANK_VIEW_DEFAULT = deps.BANK_VIEW_DEFAULT;
     var PROTOCOL = deps.PROTOCOL;
     var RELAY_TIMEOUT_MS = deps.RELAY_TIMEOUT_MS;
     var activate = deps.activate;
@@ -113,9 +112,7 @@
           && Array.isArray(plugin.capabilities)
           && plugin.capabilities.indexOf("bank.view") >= 0;
       });
-      var preferred = views.filter(function (plugin) {
-        return plugin.id === BANK_VIEW_DEFAULT;
-      })[0] || views[0];
+      var preferred = views[0];
       if (!preferred) stageState.bankViewCall = null;   // 没装上：下次跳转时重新查清单
       return preferred || null;
     }, function () {

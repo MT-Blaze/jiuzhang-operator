@@ -40,9 +40,11 @@ DASHBOARD_ID = "org.jiuzhang.dashboard"
 EDITOR_ID = "org.jiuzhang.editor"
 
 
-def _plugin(plugin_id: str, enabled: bool = True, sidebar: bool = True) -> dict:
+def _plugin(plugin_id: str, enabled: bool = True, sidebar: bool = True,
+            default_view: bool = False) -> dict:
     return {"id": plugin_id, "name": plugin_id.split(".")[-1], "version": "0.1.0",
-            "enabled": enabled, "show_in_sidebar": sidebar, "stage": {"region": "center"}}
+            "enabled": enabled, "show_in_sidebar": sidebar, "default_view": default_view,
+            "stage": {"region": "center"}}
 
 
 class StartupPrefsTest(unittest.TestCase):
@@ -58,7 +60,7 @@ class StartupPrefsTest(unittest.TestCase):
             mock.patch.object(startup_prefs, "state_path",
                               lambda: self.data_dir / startup_prefs.STATE_FILENAME),
             mock.patch.object(startup_prefs, "installed_plugins",
-                              lambda: [_plugin(DASHBOARD_ID), _plugin(EDITOR_ID, enabled=False)]),
+                              lambda: [_plugin(DASHBOARD_ID, default_view=True), _plugin(EDITOR_ID, enabled=False)]),
         ]
         for patch in self._patches:
             patch.start()
@@ -145,7 +147,7 @@ class StartupPrefsTest(unittest.TestCase):
     def test_21_disabled_plugin_falls_back_and_logs(self) -> None:
         self.mod.set_target("plugin:" + DASHBOARD_ID)
         with mock.patch.object(self.mod, "installed_plugins",
-                               lambda: [_plugin(DASHBOARD_ID, enabled=False)]):
+                               lambda: [_plugin(DASHBOARD_ID, enabled=False, default_view=True)]):
             with self.assertLogs("jzo.startup", level="WARNING") as logs:
                 resolved = self.mod.resolve()
         self.assertEqual("", resolved["effective"])
@@ -173,7 +175,7 @@ class StartupPrefsTest(unittest.TestCase):
         """老师选的插件没了，不许把老师丢在空画布上：改用默认启动页并说明原因。"""
         self._write_target("plugin:" + EDITOR_ID)
         with mock.patch.object(self.mod, "installed_plugins",
-                               lambda: [_plugin(DASHBOARD_ID), _plugin(EDITOR_ID, enabled=False)]):
+                               lambda: [_plugin(DASHBOARD_ID, default_view=True), _plugin(EDITOR_ID, enabled=False)]):
             with self.assertLogs("jzo.startup", level="WARNING"):
                 resolved = self.mod.resolve()
         self.assertEqual("plugin:" + DASHBOARD_ID, resolved["effective"])
@@ -327,14 +329,17 @@ class WorkspaceBootWiringTest(unittest.TestCase):
         self.assertLess(fn.index("JzoWsStartup.restore"), fn.index('fetch("/api/startup"'),
                         "本地记忆必须先于启动行为设置被读取")
 
-    def test_07_unremembered_boot_lands_on_dashboard(self) -> None:
-        """没有本地记忆时默认落数据看板：常量与兜底都必须指向它。"""
-        self.assertIn('var DEFAULT_PLUGIN_ID = "org.jiuzhang.dashboard";', WORKSPACE_JS)
+    def test_07_unremembered_boot_lands_on_manifest_default(self) -> None:
+        """没有本地记忆时默认落清单声明的 default_view，前端不写死插件 id。"""
+        self.assertNotIn("DEFAULT_PLUGIN_ID", WORKSPACE_JS,
+                         "默认页必须由清单 default_view 解析")
+        self.assertIn("window.JzoWsStartup.defaultPluginId(plugins)", WORKSPACE_JS)
         fn = WORKSPACE_JS.split("function applyStartupBehavior", 1)[1].split("\n  }\n", 1)[0]
-        self.assertIn('"plugin:" + window.JzoWsStartup.DEFAULT_PLUGIN_ID', fn,
-                      "后端没给可落地目标时必须回落数据看板")
-        self.assertIn("JzoWsStartup.DEFAULT_PLUGIN_ID", fn.split(".catch(function ()", 1)[1],
-                      "配置读取失败时也要落默认页")
+        self.assertIn("defaultPluginId(plugins)", fn.split(".catch(function ()", 1)[1],
+                      "配置读取失败时也要按清单落默认页")
+        startup_js = (ROOT / "static" / "js" / "ws_startup.js").read_text(encoding="utf-8")
+        self.assertIn("plugin.default_view === true", startup_js,
+                      "默认页只认清单声明")
 
     def test_08_activation_is_remembered(self) -> None:
         self.assertIn('jzo.workspace.lastPlugin.v1', WORKSPACE_JS)

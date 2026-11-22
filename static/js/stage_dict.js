@@ -1,9 +1,8 @@
 /**
- * 字典导航 Host API：目录只读宿主已加载的 DcCatalog，开页只收合法分类键与表名。
+ * 字典导航 Host API：目录与面板地址都来自插件清单贡献（contributes.dict_panels），
+ * 底座只做通用导航——不认识任何分类名，也不内置任何插件 id 或页面路径。
  *
- * 字典导航属于数据看板插件自己的 sidebar.right 面板；底座在这里只做两件事：
- * 把目录以只读副本交给插件，以及把指定字典表原地铺进当前画布（stage_dict_view）。
- * 插件拿不到任意 URL，也碰不到字典页的 DOM。
+ * 开页仍只收合法分类键与表名；插件拿不到任意 URL，也碰不到字典页的 DOM。
  */
 (function (global) {
   "use strict";
@@ -17,11 +16,87 @@
 
     var GLOBALS_KEY = "jzo.dictConsole.globals.v1";
     var globalsMeta = null;
+    var catalogCall = null;
+    var catalog = [];
+
+    function panelOf(category) {
+      return category && category.__panel ? category.__panel : null;
+    }
+
+    function firstGlobalsPanel() {
+      for (var i = 0; i < catalog.length; i += 1) {
+        var panel = panelOf(catalog[i]);
+        if (panel && panel.globals_url) return panel;
+      }
+      return null;
+    }
+
+    function subsOf(category) {
+      if (!category) return [];
+      if (category.subs && category.subs.length) return category.subs;
+      return (category.items || []).map(function (item) {
+        return { key: item.table, label: item.name, table: item.table };
+      });
+    }
+
+    function itemOf(category, table) {
+      var items = (category && category.items) || [];
+      for (var i = 0; i < items.length; i += 1) {
+        if (items[i].table === table) return items[i];
+      }
+      return null;
+    }
+
+    function subOf(category, table) {
+      if (!category || !table) return null;
+      var subs = subsOf(category);
+      var i;
+      for (i = 0; i < subs.length; i += 1) {
+        if (subs[i].table === table) return subs[i];
+      }
+      var item = itemOf(category, table);
+      if (!item || !item.sub) return null;
+      for (i = 0; i < subs.length; i += 1) {
+        if (subs[i].key === item.sub) return subs[i];
+      }
+      return null;
+    }
+
+    /** 聚合插件贡献：每个分类带着自己所属面板的页面地址与可选设置通道。 */
+    function loadCatalog() {
+      if (catalogCall) return catalogCall;
+      catalogCall = fetchJson("/api/plugins").then(function (data) {
+        var panels = [];
+        ((data && data.plugins) || []).forEach(function (plugin) {
+          if (!plugin || plugin.enabled === false) return;
+          (plugin.dict_panels || []).forEach(function (panel) {
+            if (panel && panel.catalog_url && panel.page_url) panels.push(panel);
+          });
+        });
+        return Promise.all(panels.map(function (panel) {
+          return fetchJson(panel.catalog_url).then(function (body) {
+            return ((body && body.categories) || []).map(function (category) {
+              var copy = {};
+              Object.keys(category).forEach(function (key) { copy[key] = category[key]; });
+              copy.__panel = panel;
+              return copy;
+            });
+          }, function () { return []; });
+        }));
+      }).then(function (groups) {
+        var merged = [];
+        groups.forEach(function (list) { merged = merged.concat(list); });
+        catalog = merged;
+        return catalog;
+      }, function (error) {
+        catalogCall = null;
+        throw error;
+      });
+      return catalogCall;
+    }
 
     function catalogue() {
-      var api = window.DcCatalog;
-      if (!api || !Array.isArray(api.CATEGORIES)) return [];
-      return api.CATEGORIES.map(function (category) {
+      return catalog.map(function (category) {
         return {
           key: category.key,
           title: category.title,
@@ -33,44 +108,65 @@
       });
     }
 
+    function findCategory(key) {
+      for (var i = 0; i < catalog.length; i += 1) {
+        if (catalog[i].key === key) return catalog[i];
+      }
+      return null;
+    }
+
     function open(tab, message, payload) {
-      var categoryKey = textValue(payload, "category", 40);
-      var api = window.DcCatalog;
-      var category = api && typeof api.byKey === "function" ? api.byKey(categoryKey) : null;
-      if (!category) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "未知的字典分类" });
-        return;
-      }
-      var table = textValue(payload, "table", 60);
-      var sub = table ? api.subOf(category, table) : null;
-      if (table && !sub) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "未知的字典表" });
-        return;
-      }
-      if (!sub) sub = api.subsOf(category)[0] || null;
-      if (!sub) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "该分类没有可显示的字典表" });
-        return;
-      }
-      // 请求来自右栏辅助栏，那把句柄只有 frame 没有 panel：字典层必须铺进
-      // 当前画布页签的面板，回执仍走发请求的那一帧。
-      var canvas = canvasTab();
-      if (!canvas || !canvas.panel) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "当前没有可承载字典表的画布页签" });
-        return;
-      }
-      var result = dictView.toggle(canvas, {
-        key: "dict:" + sub.key,
-        title: sub.label,
-        token: category.key + "|" + (table || sub.key),
-        cat: category.key,
-        sub: sub.key,
-        src: "/dict?embedded=1&cat=" + encodeURIComponent(category.key)
-          + "&sub=" + encodeURIComponent(sub.key)
-      });
-      replyHost(tab, message, true, {
-        key: result.key, title: result.title, active: result.active,
-        category: category.key, table: table
+      loadCatalog().then(function () {
+        var categoryKey = textValue(payload, "category", 40);
+        var category = findCategory(categoryKey);
+        if (!category) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "未知的字典分类" });
+          return;
+        }
+        var table = textValue(payload, "table", 60);
+        var sub = table ? subOf(category, table) : null;
+        if (table && !sub) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "未知的字典表" });
+          return;
+        }
+        if (!sub) sub = subsOf(category)[0] || null;
+        if (!sub) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "该分类没有可显示的字典表" });
+          return;
+        }
+        // 请求来自右栏辅助栏，那把句柄只有 frame 没有 panel：字典层必须铺进
+        // 当前画布页签的面板，回执仍走发请求的那一帧。
+        var canvas = canvasTab();
+        if (!canvas || !canvas.panel) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "当前没有可承载字典表的画布页签" });
+          return;
+        }
+        var panel = panelOf(category);
+        var base = String(panel.page_url || "");
+        var query = "?embedded=1&cat=" + encodeURIComponent(category.key)
+          + "&sub=" + encodeURIComponent(sub.key || "");
+        var saved = readGlobals();
+        ["stage", "subject_id", "version_id"].forEach(function (key) {
+          if (saved[key]) query += "&" + key + "=" + encodeURIComponent(saved[key]);
+        });
+        var result = dictView.toggle(canvas, {
+          key: "dict:" + sub.key,
+          title: sub.label,
+          token: category.key + "|" + (table || sub.key),
+          cat: category.key,
+          sub: sub.key,
+          src: base + query
+        });
+        replyHost(tab, message, true, {
+          key: result.key, title: result.title, active: result.active,
+          category: category.key, table: table
+        });
+      }, function (error) {
+        replyHost(tab, message, false, {
+          code: "HOST_" + ((error && error.status) || 0),
+          message: "读取字典目录失败：" + ((error && error.message) || "未知原因"),
+          retryable: true
+        });
       });
     }
 
@@ -103,10 +199,14 @@
       }
     }
 
-    /** 学段 / 学科来自真实字典接口；教材版本按当前学段与学科单独拉，避免跨学段串味。 */
+    /** 学段 / 学科来自活跃字典面板声明的设置口；教材版本按学段与学科单独拉。 */
     function loadGlobalsMeta() {
       if (globalsMeta) return Promise.resolve(globalsMeta);
-      return fetchJson("/api/bank/engine/meta").then(function (meta) {
+      return loadCatalog().then(function () {
+        var panel = firstGlobalsPanel();
+        if (!panel) throw new Error("没有声明字典全局设置的插件");
+        return fetchJson(panel.globals_url);
+      }).then(function (meta) {
         meta = meta || {};
         var stages = [];
         (meta.grades || []).forEach(function (grade) {
@@ -130,12 +230,16 @@
     }
 
     function loadVersionList(stage, subjectId) {
-      var query = [];
-      if (stage) query.push("stage=" + encodeURIComponent(stage));
-      if (subjectId) query.push("subject_id=" + encodeURIComponent(subjectId));
-      var url = "/api/bank/engine/textbook-versions";
-      if (query.length) url += "?" + query.join("&");
-      return fetchJson(url).then(function (body) {
+      return loadCatalog().then(function () {
+        var panel = firstGlobalsPanel();
+        if (!panel || !panel.versions_url) throw new Error("没有声明教材版本设置的插件");
+        var query = [];
+        if (stage) query.push("stage=" + encodeURIComponent(stage));
+        if (subjectId) query.push("subject_id=" + encodeURIComponent(subjectId));
+        var url = panel.versions_url;
+        if (query.length) url += "?" + query.join("&");
+        return fetchJson(url);
+      }).then(function (body) {
         return ((body || {}).items || []).map(mapVersion);
       });
     }
@@ -223,7 +327,15 @@
     /** @returns {boolean} true 表示本方法已处理并已回执。 */
     function handle(tab, message, method, payload) {
       if (method === "dict.catalog") {
-        replyHost(tab, message, true, { categories: catalogue() });
+        loadCatalog().then(function () {
+          replyHost(tab, message, true, { categories: catalogue() });
+        }, function (error) {
+          replyHost(tab, message, false, {
+            code: "HOST_" + ((error && error.status) || 0),
+            message: "读取字典目录失败：" + ((error && error.message) || "未知原因"),
+            retryable: true
+          });
+        });
         return true;
       }
       if (method === "dict.open") {

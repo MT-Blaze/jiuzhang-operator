@@ -350,7 +350,7 @@ class HostAssetWiringTest(unittest.TestCase):
     """
 
     PAGES = ("static/index.html", "static/workspace.html", "static/settings.html",
-             "static/plugins.html", "static/dict_console.html")
+             "static/plugins.html")
 
     def page_assets(self) -> tuple[set, list]:
         listed = set()
