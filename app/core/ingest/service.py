@@ -319,11 +319,10 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
                     drop_assets(page_images)
                     continue
                 # 自动切图入池：坐标已经算好，不再等老师逐框点确认。
-                # 数学缺字卷不取文本层正文：先落占位壳，交给切图识别填。
-                split_kwargs = ({"text_direct": False}
-                                if health.get("math_loss") else {})
+                # PDF 统一扫描：题块只落占位壳，正文与公式都交给本地 OCR。
                 split_notes = auto_split_pages(
-                    name, data, batch_id, page_images, layout, ledger, **split_kwargs)
+                    name, data, batch_id, page_images, layout, ledger,
+                    text_direct=False)
                 if split_notes:
                     ledger_failure(ledger, file=name, page_no=0, step="自动切题",
                                    reason="；".join(split_notes),

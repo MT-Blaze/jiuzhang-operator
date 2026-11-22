@@ -258,63 +258,12 @@ class CatalogDataTest(CatalogIsolated):
             self.assertEqual(item["rule"], "vlm_local")
             self.assertEqual(item["plan_recognize"], ["vlm_local"])
 
-    def test_formula_four_registered(self) -> None:
-        formulas = [item["id"] for item in registry.catalog()
-                    if item.get("family") == "formula"]
-        self.assertEqual(sorted(formulas),
-                         ["formula_p2t", "formula_pp_l", "formula_pp_m", "formula_texify"])
-
-    def test_p2t_renamed_to_pix2text(self) -> None:
-        """卡§6：pix2tex 与 Pix2Text 是两家，全族文案改 Pix2Text·MFR。"""
-        entry = next(item for item in registry.catalog() if item["id"] == "formula_p2t")
-        self.assertEqual(entry["name"], "Pix2Text·MFR")
-        self.assertIn("Pix2Text", entry["summary"])
-        for item in registry.catalog():
-            self.assertNotIn("pix2tex", str(item.get("name", "")) + str(item.get("summary", "")))
-
-    def test_combo_entries_have_no_name_field(self) -> None:
-        """MODEL-NAME-INHERIT-01：组合条目不再抄座名，名字由宿主单源继承。"""
-        combos = [item for item in registry.catalog()
-                  if "combo" in (item.get("plan_recognize") or [])]
-        self.assertEqual(len(combos), 8, "应有八个组合条目")
-        for combo in combos:
-            with self.subTest(combo=combo["id"]):
-                self.assertNotIn("name", combo, "%s 不得再写 name" % combo["id"])
-
-    def test_status_combo_names_match_their_seat(self) -> None:
-        """status() 输出里组合名与 combo_seat 座名逐字相等（云端＋VLM 三座＋公式四座）。"""
-        with _runtime():
-            entries = _states(registry.status()["entries"])
-        combos = [entry for entry in entries.values()
-                  if "combo" in (entry.get("plan_recognize") or [])]
-        self.assertEqual(len(combos), 8)
-        for combo in combos:
-            with self.subTest(combo=combo["id"]):
-                seat_id = str(combo.get("combo_seat") or "")
-                self.assertIn(seat_id, entries, "%s 的 seat=%s 不在目录"
-                              % (combo["id"], seat_id))
-                self.assertEqual(combo["name"], entries[seat_id]["name"])
-
-    def test_combo_name_follows_seat_injection(self) -> None:
-        """注入式：磁盘目录不动，改座名后同一组装函数组合名自动跟随（真引用非抄写）。"""
-        raw = [dict(item) for item in registry.catalog()]
-        seat = next(item for item in raw if item["id"] == "cloud_vision")
-        seat["name"] = "改名后的云座"
-        resolved = {item["id"]: item for item in registry.resolve_entries(raw)}
-        self.assertEqual(resolved["combo_cloud"]["name"], "改名后的云座")
-        self.assertEqual(resolved["cloud_vision"]["name"], "改名后的云座")
-
-    def test_combo_with_missing_seat_is_blocked_not_blank(self) -> None:
-        """座缺失／座名空：status 显性 blocked＋修目录动作，绝不静默空名。"""
-        raw = [dict(item) for item in registry.catalog()
-               if item["id"] != "cloud_vision"]
-        with _runtime(), mock.patch.object(registry, "_document",
-                                           return_value={"entry": raw}):
-            combo = _states(registry.status()["entries"])["combo_cloud"]
-        self.assertEqual(combo["name"], "")
-        self.assertEqual(combo["state"], "blocked")
-        self.assertEqual(combo["action"], "fix_catalog")
-        self.assertIn("不存在或没名字", combo["detail"])
+    def test_formula_specialties_off_shelf(self) -> None:
+        """PDF 统一扫描后，公式专科条目不再进模型目录。"""
+        self.assertFalse([item for item in registry.catalog()
+                          if item.get("family") == "formula"])
+        self.assertFalse([item for item in registry.catalog()
+                          if "combo" in (item.get("plan_recognize") or [])])
 
     def test_tier_table_starts_at_six_g_no_four_g(self) -> None:
         tiers = registry.vram_tiers()
@@ -364,7 +313,7 @@ class MissingCatalogTest(CatalogIsolated):
         self.assertEqual(payload["entries"], [])
         self.assertEqual(payload["defaults"],
                          {"layout": "auto", "recognize": "auto",
-                          "auto_image_seat": "auto", "auto_text_formula_seat": "auto"})
+                          "auto_image_seat": "auto"})
         self.assertEqual(registry.catalog(), ())
         self.assertEqual(registry.gate_layout("yolo"), ("auto", ""))
 
@@ -420,51 +369,6 @@ class HardwareGateTest(CatalogIsolated):
             entries = _states(registry.status()["entries"])
         for seat in ("vlm_qwen", "vlm_intern", "vlm_minicpm"):
             self.assertEqual(entries[seat]["state"], "ready")
-
-    def test_formula_entries_all_wired_weight_tri_state(self) -> None:
-        with _runtime():
-            entries = _states(registry.status()["entries"])
-        # 接线卡④：Texify 社区 fp16 ONNX 已接线，四座全走权重三态，不再 blocked。
-        self.assertEqual(entries["formula_texify"]["state"], "degraded")
-        self.assertEqual(entries["formula_texify"]["action"], "install_formula_texify")
-        self.assertEqual(entries["formula_texify"]["capability"], "formula")
-        # PP-M/L＋p2t 已接线：权重三态，未装引导安装，不再 blocked。
-        self.assertEqual(entries["formula_pp_m"]["state"], "degraded")
-        self.assertEqual(entries["formula_pp_m"]["action"], "install_formula")
-        self.assertEqual(entries["formula_pp_l"]["state"], "degraded")
-        self.assertEqual(entries["formula_pp_l"]["action"], "install_formula_l")
-        self.assertEqual(entries["formula_p2t"]["state"], "degraded")
-        self.assertEqual(entries["formula_p2t"]["action"], "install_formula_p2t")
-
-    def test_formula_pp_m_ready_when_weights_present(self) -> None:
-        with _runtime(formula_weights=True):
-            entries = _states(registry.status()["entries"])
-        self.assertEqual(entries["formula_pp_m"]["state"], "ready")
-        self.assertEqual(entries["formula_pp_m"]["capability"], "formula")
-        self.assertEqual(entries["formula_pp_l"]["state"], "degraded")
-
-    def test_formula_pp_l_ready_when_weights_present(self) -> None:
-        with _runtime(formula_l_weights=True):
-            entries = _states(registry.status()["entries"])
-        self.assertEqual(entries["formula_pp_l"]["state"], "ready")
-        self.assertEqual(entries["formula_pp_l"]["capability"], "formula")
-        self.assertEqual(entries["formula_pp_m"]["state"], "degraded")
-
-    def test_formula_p2t_ready_when_weights_present(self) -> None:
-        with _runtime(formula_p2t_weights=True):
-            entries = _states(registry.status()["entries"])
-        self.assertEqual(entries["formula_p2t"]["state"], "ready")
-        self.assertEqual(entries["formula_p2t"]["capability"], "formula")
-        self.assertEqual(entries["formula_pp_m"]["state"], "degraded")
-        self.assertEqual(entries["formula_pp_l"]["state"], "degraded")
-
-    def test_formula_texify_ready_when_weights_present(self) -> None:
-        with _runtime(formula_texify_weights=True):
-            entries = _states(registry.status()["entries"])
-        self.assertEqual(entries["formula_texify"]["state"], "ready")
-        self.assertEqual(entries["formula_texify"]["capability"], "formula")
-        self.assertEqual(entries["formula_pp_m"]["state"], "degraded")
-        self.assertEqual(entries["formula_p2t"]["state"], "degraded")
 
     def test_status_carries_hardware_and_tiers(self) -> None:
         with _runtime(hw=_HW_16G):
@@ -549,170 +453,11 @@ class VlmLocalRuleTest(CatalogIsolated):
     def test_auto_seats_come_from_catalog_and_prefs_override(self) -> None:
         with _runtime():
             seats = registry.auto_seats()
-        self.assertEqual(seats["auto_image_seat"], "mineru_local")
-        self.assertEqual(seats["auto_text_formula_seat"], "formula_pp_m")
-        prefs = dict(_PREFS_EMPTY, auto_image_seat="cloud_vision",
-                     auto_text_formula_seat="auto")
+        self.assertEqual(seats, {"auto_image_seat": "mineru_local"})
+        prefs = dict(_PREFS_EMPTY, auto_image_seat="cloud_vision")
         with _runtime(prefs=prefs, vision=_vision()):
             seats = registry.auto_seats()
-        self.assertEqual(seats["auto_image_seat"], "cloud_vision")
-        self.assertEqual(seats["auto_text_formula_seat"], "formula_pp_m")
-
-
-class ComboChainTest(CatalogIsolated):
-    """组合路三链（2.20.0 卡§2）：复用既有七规则，不造第八规则；链路不是模型。"""
-
-    VLM_OK = {"ok": True, "state": "ready", "version": "0.2.3",
-              "engine": "vulkan", "message": ""}
-
-    def test_eight_combos_declare_plan_and_seat(self) -> None:
-        catalog = {entry["id"]: entry for entry in registry.catalog()}
-        expected = {"combo_cloud": "cloud_vision",
-                    "combo_vlm_qwen": "vlm_qwen", "combo_vlm_intern": "vlm_intern",
-                    "combo_vlm_minicpm": "vlm_minicpm",
-                    "combo_pp_m": "formula_pp_m", "combo_pp_l": "formula_pp_l",
-                    "combo_p2t": "formula_p2t", "combo_texify": "formula_texify"}
-        for combo_id, seat in expected.items():
-            with self.subTest(combo=combo_id):
-                entry = catalog[combo_id]
-                self.assertEqual(entry["capability"], "recognize")
-                self.assertEqual(entry["plan_recognize"], ["combo"])
-                self.assertEqual(entry["combo_seat"], seat)
-                self.assertIn("文字层取", entry["summary_usage"])
-                self.assertIn("纯图卷", entry["summary_usage"])
-        self.assertNotIn("combo_vlm", catalog)
-
-    def test_formula_combos_use_weight_rule_matching_seat(self) -> None:
-        """全组合（记上次卡＋COMBO-PPM-READY-01）：公式组合一律 weight_present＋store
-        与公式座同档，就绪完全随座（零 registry/router 代码改）；import_probe
-        会与权重无关、恒显示就绪，违背「按就绪公式座枚举」。"""
-        catalog = {entry["id"]: entry for entry in registry.catalog()}
-        for combo_id, seat_id, store in (("combo_pp_m", "formula_pp_m", "formula"),
-                                         ("combo_pp_l", "formula_pp_l", "formula_l"),
-                                         ("combo_p2t", "formula_p2t", "formula_p2t"),
-                                         ("combo_texify", "formula_texify", "formula_texify")):
-            with self.subTest(combo=combo_id):
-                self.assertEqual(catalog[combo_id]["rule"], "weight_present")
-                self.assertEqual(catalog[combo_id]["store"], store)
-                self.assertEqual(catalog[combo_id]["store"], catalog[seat_id]["store"])
-
-    def test_combo_pp_l_follows_formula_l_weights(self) -> None:
-        with _runtime():
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_pp_l"]["state"], "degraded")
-            self.assertEqual(entries["combo_pp_l"]["state"], entries["formula_pp_l"]["state"])
-            self.assertEqual(entries["combo_pp_l"]["action"], "install_formula_l")
-        with _runtime(formula_l_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_pp_l"]["state"], "ready")
-            self.assertEqual(entries["combo_pp_l"]["state"], entries["formula_pp_l"]["state"])
-            self.assertIn("正文文字直取", entries["combo_pp_l"]["detail"])
-
-    def test_combo_p2t_follows_formula_p2t_weights(self) -> None:
-        with _runtime():
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_p2t"]["state"], "degraded")
-            self.assertEqual(entries["combo_p2t"]["state"], entries["formula_p2t"]["state"])
-            self.assertEqual(entries["combo_p2t"]["action"], "install_formula_p2t")
-        with _runtime(formula_p2t_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_p2t"]["state"], "ready")
-            self.assertEqual(entries["combo_p2t"]["state"], entries["formula_p2t"]["state"])
-            self.assertIn("正文文字直取", entries["combo_p2t"]["detail"])
-
-    def test_combo_texify_follows_formula_texify_weights(self) -> None:
-        with _runtime():
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_texify"]["state"], "degraded")
-            self.assertEqual(entries["combo_texify"]["state"], entries["formula_texify"]["state"])
-            self.assertEqual(entries["combo_texify"]["action"], "install_formula_texify")
-        with _runtime(formula_texify_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_texify"]["state"], "ready")
-            self.assertEqual(entries["combo_texify"]["state"], entries["formula_texify"]["state"])
-            self.assertIn("正文文字直取", entries["combo_texify"]["detail"])
-
-    def test_formula_combo_ready_only_when_its_own_seat_ready(self) -> None:
-        """装 L 不连带 p2t/texify：各组合只随各自公式座，互不串。"""
-        with _runtime(formula_l_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_pp_l"]["state"], "ready")
-            self.assertEqual(entries["combo_p2t"]["state"], "degraded")
-            self.assertEqual(entries["combo_texify"]["state"], "degraded")
-        with _runtime(formula_p2t_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_p2t"]["state"], "ready")
-            self.assertEqual(entries["combo_pp_l"]["state"], "degraded")
-            self.assertEqual(entries["combo_texify"]["state"], "degraded")
-        with _runtime(formula_texify_weights=True):
-            entries = _states(registry.status()["entries"])
-            self.assertEqual(entries["combo_texify"]["state"], "ready")
-            self.assertEqual(entries["combo_pp_l"]["state"], "degraded")
-            self.assertEqual(entries["combo_p2t"]["state"], "degraded")
-
-    def test_combo_cloud_follows_vision_assignment(self) -> None:
-        with _runtime():
-            entry = _states(registry.status()["entries"])["combo_cloud"]
-        self.assertEqual(entry["state"], "degraded")
-        self.assertEqual(entry["action"], "assign")
-        with _runtime(vision=_vision()):
-            entry = _states(registry.status()["entries"])["combo_cloud"]
-        self.assertEqual(entry["state"], "ready")
-        self.assertIn("视觉一号", entry["detail"])
-        self.assertIn("正文文字直取", entry["detail"])
-
-    def test_combo_vlm_follows_local_vlm_health(self) -> None:
-        """三条本地 VLM 组合各自随本座：权重只认本座，动作分座引导，互不串。"""
-        for combo_id, seat, action in (("combo_vlm_qwen", "qwen", "install_vlm"),
-                                       ("combo_vlm_intern", "intern", "install_vlm_intern"),
-                                       ("combo_vlm_minicpm", "minicpm",
-                                        "install_vlm_minicpm")):
-            with self.subTest(combo=combo_id):
-                with _runtime():
-                    entry = _states(registry.status()["entries"])[combo_id]
-                self.assertEqual(entry["state"], "degraded")
-                self.assertEqual(entry["action"], action)
-                with _runtime(vlm_health=self.VLM_OK,
-                              vlm_weights_by_seat={seat: True}):
-                    entries = _states(registry.status()["entries"])
-                entry = entries[combo_id]
-                self.assertEqual(entry["state"], "ready")
-                self.assertEqual(entry["state"], entries["vlm_" + seat]["state"])
-                self.assertIn("正文文字直取", entry["detail"])
-                others = {"qwen", "intern", "minicpm"} - {seat}
-                for other in others:
-                    self.assertEqual(
-                        entries["combo_vlm_" + other]["state"], "degraded",
-                        "只装 %s 座不得连带 %s 座组合就绪" % (seat, other))
-
-    def test_combo_pp_m_follows_formula_m_weights(self) -> None:
-        with _runtime():
-            entry = _states(registry.status()["entries"])["combo_pp_m"]
-        self.assertEqual(entry["state"], "degraded")
-        self.assertEqual(entry["action"], "install_formula")
-        self.assertIn("PP-FormulaNet·M", entry["detail"])
-        with _runtime(formula_weights=True):
-            entries = _states(registry.status()["entries"])
-            entry = entries["combo_pp_m"]
-            self.assertEqual(entry["state"], "ready")
-            self.assertEqual(entry["state"], entries["formula_pp_m"]["state"])
-            self.assertIn("正文文字直取", entry["detail"])
-
-    def test_combo_gate_passes_ready_and_falls_auto_degraded(self) -> None:
-        with _runtime(vision=_vision()):
-            picked, note = registry.gate_recognize("combo_cloud")
-        self.assertEqual(picked, "combo_cloud")
-        self.assertEqual(note, "")
-        with _runtime():
-            picked, note = registry.gate_recognize("combo_cloud")
-        self.assertEqual(picked, "auto")
-        self.assertIn("未就绪", note)
-
-    def test_auto_defaults_stay_single_seats_not_combos(self) -> None:
-        with _runtime():
-            seats = registry.auto_seats()
-        self.assertNotIn("combo", seats["auto_image_seat"])
-        self.assertNotIn("combo", seats["auto_text_formula_seat"])
+        self.assertEqual(seats, {"auto_image_seat": "cloud_vision"})
 
 
 class MineruLocalTest(CatalogIsolated):
@@ -785,7 +530,7 @@ class PrefsGateTest(CatalogIsolated):
         self.assertTrue(all(entry["enabled"] for entry in payload["entries"]))
         self.assertEqual(payload["defaults"],
                          {"layout": "yolo", "recognize": "mineru",
-                          "auto_image_seat": "auto", "auto_text_formula_seat": "auto"})
+                          "auto_image_seat": "auto"})
 
 
 class RegistryApiTest(CatalogIsolated):

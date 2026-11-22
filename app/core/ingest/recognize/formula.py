@@ -1,11 +1,11 @@
-"""公式裁图通道调度（T6 §2 组合路＋§4 重认裁块）：坐标 → 同张题图裁块 → 送席。
+"""审核重认的公式块定位：坐标 → 同张题图裁块 → 送选中整题座。
 
-坐标两条来源（都侦查过）：MinerU 本地结果包 middle_json.json 的公式块
-归一化 bbox（存题身 extensions org.jiuzhang.editor 前缀）；文字卷文字层
-charbox（pypdfium2）按题块区域换算到同张题图像素（D12：不撞老师框的图）。
-无坐标＝不裸拼，交回整题重认兜底。通道按 catalog plan_recognize 步骤名
-分派：ai＝云 VLM 单图、vlm_local＝本地千问、mineru/mineru_local＝MinerU、
-formula_pp_m/formula_pp_l/formula_p2t/formula_texify＝公式专科（PP-M/L＋Pix2Text＋Texify）；其余专科座 blocked 显性。失败 ok=False。
+坐标两条来源：MinerU 本地结果包 middle_json.json 的公式块归一化 bbox
+（存题身 extensions org.jiuzhang.editor 前缀）；文字卷文字层 charbox
+（pypdfium2）按题块区域换算到同张题图像素（D12：不撞老师框的图）。
+PDF 自动解析不再走公式裁图组合路，本模块只服务审核台的「公式重认」。
+通道按 catalog plan_recognize 步骤名分派：ai＝云 VLM 单图、vlm_local＝本地
+视觉座、mineru/mineru_local＝MinerU；其余座 blocked 显性。失败 ok=False。
 """
 
 from __future__ import annotations
@@ -15,15 +15,14 @@ import base64
 import io
 import logging
 import re
-from typing import Any, Callable
+from typing import Any
 
 from app.core.ai.platform import center as ai_center
 from app.core.ai.recognition import recognize as ai_recognize
 from app.core.content import scan_text
 from app.core.ingest.recognize import (
-    formula_p2t, formula_pp_l, formula_pp_m, formula_texify, inline_backfill,
     inline_formula_images, mineru_extract, mineru_local, mineru_service,
-    missing_math_images, shared as recognize_shared, vlm_local, vlm_service,
+    shared as recognize_shared, vlm_local, vlm_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -205,9 +204,7 @@ def discover_spans(item: dict[str, Any], page_images: list[dict[str, Any]] | Non
     if page_images and pdf_bytes:
         spans = _textlayer_spans(item, page_images, pdf_bytes)
         inline = inline_formula_images.discover(item, page_images, pdf_bytes, spans)
-        spans = inline_formula_images.merge_spans(spans, inline)
-        missing = missing_math_images.discover(item, page_images, pdf_bytes, spans)
-        return inline_formula_images.merge_spans(spans, missing)
+        return inline_formula_images.merge_spans(spans, inline)
     return []
 
 
@@ -222,9 +219,6 @@ async def dispatch(entry: dict[str, Any], png: bytes,
         return {"ok": False, "detail": "公式块裁不出来（坐标落在题图外或太小）"}
     steps = [str(step) for step in entry.get("plan_recognize") or []]
     step = steps[0] if steps else ""
-    if step == "combo":
-        return {"ok": False,
-                "detail": "组合路是整批链路（文字直取＋公式裁图），不支持单块公式重认；请选公式专科座。"}
     if step == "ai":
         binding = ai_center.resolve_task("ocr")
         if not binding.is_configured:
@@ -272,25 +266,9 @@ async def dispatch(entry: dict[str, Any], png: bytes,
         latex = _strip_math(str(outcome.get("markdown") or ""))
         return {"ok": bool(latex), "latex": latex,
                 "detail": "" if latex else "MinerU 返回的公式正文为空"}
-    if step == "formula_pp_m":
-        outcome = await asyncio.to_thread(formula_pp_m.recognize, png)
-        return {"ok": bool(outcome.get("ok")), "latex": str(outcome.get("latex") or ""),
-                "detail": str(outcome.get("detail") or "")}
-    if step == "formula_pp_l":
-        outcome = await asyncio.to_thread(formula_pp_l.recognize, png)
-        return {"ok": bool(outcome.get("ok")), "latex": str(outcome.get("latex") or ""),
-                "detail": str(outcome.get("detail") or "")}
-    if step == "formula_p2t":
-        outcome = await asyncio.to_thread(formula_p2t.recognize, png)
-        return {"ok": bool(outcome.get("ok")), "latex": str(outcome.get("latex") or ""),
-                "detail": str(outcome.get("detail") or "")}
-    if step == "formula_texify":
-        outcome = await asyncio.to_thread(formula_texify.recognize, png)
-        return {"ok": bool(outcome.get("ok")), "latex": str(outcome.get("latex") or ""),
-                "detail": str(outcome.get("detail") or "")}
     return {"ok": False,
             "detail": str(entry.get("detail") or "")
-            or "专科推理通道下一卡开（D 卡擂台），本卡只登记；请选其他就绪座。"}
+            or "选中席位没有可用的公式重认通道，请改选整题座（MinerU/云端 AI OCR/本地VLM）。"}
 
 
 def replace_fragment(stem: str, span: dict[str, Any], new_latex: str) -> str | None:
@@ -312,162 +290,11 @@ def replace_fragment(stem: str, span: dict[str, Any], new_latex: str) -> str | N
 
 
 def mark_pending(item: dict[str, Any], batch_id: str) -> bool:
-    """公式待核标记（D11 口径）：正文保留文字直取，只挂 extensions 待核旗。"""
+    """公式待核标记：只挂 extensions 待核旗，不改正文。"""
     document = dict(item.get("question") or {})
     extensions = dict(document.get("extensions") or {})
     editor = dict(extensions.get(EDITOR_NS) or {})
     editor["formula_pending"] = True
     extensions[EDITOR_NS] = editor
     document["extensions"] = extensions
-    return recognize_shared.save_back(item, document, batch_id, "ingest.combo_formula")
-
-
-def _surface(route: dict[str, Any], step: str, reason: str, detail: str) -> None:
-    failures = route.setdefault("failures", [])
-    for entry in failures:
-        if entry.get("step") == step:
-            return
-    failures.append({"file": "", "page_no": 0, "step": step,
-                     "reason": reason[:400], "detail": detail[:4000],
-                     "retryable": True})
-
-
-async def run_combo(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
-                    seat_id: str, route: dict[str, Any],
-                    on_progress: Callable[[dict[str, Any]], None] | None,
-                    page_images: list[dict[str, Any]], pdf_bytes: bytes) -> dict[str, Any]:
-    """文字卷组合路：文字直取正文已在池里，这里只裁公式送席、原位替换。
-
-    无坐标题进 no_coord_indexes 交整题兜底；公式座失败/未就绪→该题公式标
-    待核＋失败清单显性，正文不动、不整题降级。
-    """
-    from app.core.ingest import registry
-
-    entry = registry.entry_state(seat_id) if seat_id else None
-    filled_indexes: list[int] = []
-    no_coord_indexes: list[int] = []
-    pending_marks = 0
-    attempted = 0
-    backfilled_total = 0
-    inline_pending_questions = 0
-    seat_ready = bool(entry and entry.get("state") == "ready" and entry.get("enabled", True))
-    seat_reason = ""
-    if entry is None:
-        seat_reason = "自动分流默认公式座「%s」不在模型目录里，请到【模型配置】改选就绪座。" % (seat_id or "空")
-    elif not seat_ready:
-        seat_reason = "公式座「%s」未就绪（%s）。" % (entry.get("name") or seat_id,
-                                                     entry.get("detail") or "不可用")
-    for position, index in enumerate(indexes, start=1):
-        item = items[index]
-        spans = discover_spans(item, page_images, pdf_bytes)
-        if not spans:
-            no_coord_indexes.append(index)
-            continue
-        attempted += 1
-        route["note"] = "组合路第 %d/%d 题：裁出 %d 个公式块，交「%s」转写…" % (
-            position, len(indexes), len(spans), (entry or {}).get("name") or seat_id or "无")
-        if on_progress:
-            try:
-                on_progress(route)
-            except Exception:  # noqa: BLE001
-                pass
-        if not seat_ready:
-            if mark_pending(item, batch_id):
-                pending_marks += 1
-            _surface(route, "识别·公式裁图", seat_reason,
-                     "公式座未就绪，公式标待核，正文保留文字直取。")
-            continue
-        document = dict(item.get("question") or {})
-        stem = str(document.get("stem") or "")
-        options = list(document.get("options") or [])
-        changed = False
-        last_detail = ""
-        png = recognize_shared.item_image_bytes(item)
-        inline_total = sum(1 for span in spans
-                           if str(span.get("origin") or "")
-                           in ("inline_bitmap", "missing_math"))
-        inline_pairs: list[tuple[dict[str, Any], str]] = []
-        fraction_pairs: list[tuple[dict[str, Any], str]] = []
-        for span in spans:
-            outcome = await dispatch(entry, crop_png(png, span["bbox"]), item)
-            if not outcome.get("ok"):
-                last_detail = str(outcome.get("detail") or "")
-                continue
-            latex = str(outcome.get("latex") or "")
-            origin = str(span.get("origin") or "")
-            # 分数簇跨两行，行内缝位插不进：攒起来整簇替换。
-            if origin == "missing_math" and span.get("fraction_lines") and latex.strip():
-                fraction_pairs.append((span, latex))
-                continue
-            # 行内位图/单行缺字无文字锚点，replace_fragment 必落空：按坐标回填。
-            if (inline_backfill.ENABLE_INLINE_BACKFILL
-                    and origin in ("inline_bitmap", "missing_math")
-                    and latex.strip()):
-                inline_pairs.append((span, latex))
-                continue
-            replaced = replace_fragment(stem, span, latex)
-            if replaced is not None:
-                stem = replaced
-                changed = True
-        backfilled = 0
-        if inline_pairs:
-            stem, options, backfilled = inline_backfill.apply(
-                stem, options, inline_pairs, item, page_images, pdf_bytes)
-            changed = changed or backfilled > 0
-        fraction_failed = False
-        for span, latex in fraction_pairs:
-            replaced = missing_math_images.replace_fraction(stem, span, latex)
-            if replaced is None:
-                fraction_failed = True
-                continue
-            stem = replaced
-            changed = True
-            backfilled += 1
-        if fraction_failed:
-            # 整簇位置认不准就别插：交整题重认兜底，绝不猜分数线位置。
-            no_coord_indexes.append(index)
-            _surface(route, "识别·缺字公式",
-                     "分数簇原位回填位置不唯一，改走整题重认兜底。",
-                     "缺字分数簇定位失败，正文保留文字直取，改走整题重认。")
-            continue
-        inline_residual = inline_total > 0 and backfilled < inline_total
-        if changed:
-            document["stem"] = stem
-            if options:
-                document["options"] = options
-            editor = dict(_editor_ext(item))
-            if inline_residual:
-                editor["formula_pending"] = True
-            else:
-                editor.pop("formula_pending", None)
-            extensions = dict(document.get("extensions") or {})
-            extensions[EDITOR_NS] = editor
-            document["extensions"] = extensions
-            if recognize_shared.save_back(item, document, batch_id, "ingest.combo_formula"):
-                filled_indexes.append(index)
-                backfilled_total += backfilled
-                if inline_residual:
-                    inline_pending_questions += 1
-                    _surface(route, "识别·行内回填",
-                             "%d 处行内公式无锚点或未认出，保留公式待核。"
-                             % (inline_total - backfilled),
-                             "本题已原位回填 %d 处，其余保留待核旗。" % backfilled)
-        else:
-            if mark_pending(item, batch_id):
-                pending_marks += 1
-            _surface(route, "识别·公式裁图",
-                     "公式转写没成功（%s），该题公式标待核，正文保留文字直取。" % (last_detail or "不可用"),
-                     last_detail)
-    return {
-        "ok": bool(filled_indexes) or (attempted == 0 and not no_coord_indexes),
-        "attempted": attempted,
-        "filled": len(filled_indexes),
-        "filled_indexes": filled_indexes,
-        "no_coord_indexes": no_coord_indexes,
-        "pending_marks": pending_marks,
-        "backfilled": backfilled_total,
-        "inline_pending": inline_pending_questions,
-        "seat_ready": seat_ready,
-        "seat_reason": seat_reason,
-        "detail": "" if not pending_marks else ("%d 道题公式标待核" % pending_marks),
-    }
+    return recognize_shared.save_back(item, document, batch_id, "review.reidentify")

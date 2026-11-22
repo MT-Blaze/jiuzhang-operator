@@ -209,7 +209,7 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         return {"route": route, "saved": saved, "recognize": recognize}
 
     async def _run_split(self, documents: list[dict]) -> dict:
-        """自动＋文字卷：走真实组合路接线，外部座全 mock（绝不触真引擎）。"""
+        """自动＋PDF（哪怕带 text_layer）：整页交本地扫描座，外部座全 mock。"""
         from app.core.ingest import registry
 
         items = [item("p_test%02d" % index, document) for index, document in enumerate(documents)]
@@ -219,45 +219,28 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
             saved.extend(rows)
             return {"saved_ids": [row.get("pending_id") for row in rows]}
 
-        def fake_local_run(batch_id, rows, pending, ready, route, on_progress):
+        def fake_local_pages(batch_id, rows, pending, ready, route, on_progress):
             capture([{"pending_id": rows[index]["id"]} for index in pending])
             return {"ok": True, "attempted": len(pending), "filled": len(pending),
                     "filled_indexes": list(pending), "detail": ""}
 
-        async def fake_combo(batch_id, rows, good, seat, route, on_progress,
-                             page_images, pdf_bytes):
-            return {"ok": True, "attempted": len(good), "filled": 0,
-                    "filled_indexes": [], "no_coord_indexes": [],
-                    "pending_marks": len(good), "seat_ready": False,
-                    "seat_reason": "专科推理通道下一卡开（D 卡）", "detail": ""}
-
-        combo = mock.AsyncMock(side_effect=fake_combo)
-        local = mock.AsyncMock(side_effect=fake_local_run)
+        local = mock.AsyncMock(side_effect=fake_local_pages)
         ready = {"ok": True, "base_url": "http://127.0.0.1:43210", "token": "tok",
                  "detail": "本地 MinerU 服务已就绪"}
         with mock.patch.object(service, "list_batch_questions",
-                               return_value={"items": items}), \
-                mock.patch.object(service, "save_draft", side_effect=capture), \
-                mock.patch.object(registry, "auto_seats", return_value={
-                    "auto_image_seat": "mineru_local",
-                    "auto_text_formula_seat": "formula_pp_m"}), \
-                mock.patch.object(registry, "entry_state", return_value={
+                               return_value={"items": items}),                 mock.patch.object(service, "save_draft", side_effect=capture),                 mock.patch.object(registry, "auto_seats", return_value={
+                    "auto_image_seat": "mineru_local"}),                 mock.patch.object(registry, "entry_state", return_value={
                     "id": "mineru_local", "name": "MinerU·本地",
-                    "state": "ready", "enabled": True}), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                                  return_value=([], None)), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo", combo), \
-                mock.patch.object(recognize_router.mineru_service, "ensure_ready",
-                                  return_value=ready), \
-                mock.patch.object(recognize_router.recognize_mineru_local, "run", local), \
-                mock.patch.object(recognize_ai.ai_recognize, "recognize") as recognize:
+                    "state": "ready", "enabled": True}),                 mock.patch.object(recognize_router.mineru_service, "ensure_ready",
+                                  return_value=ready),                 mock.patch.object(recognize_router.recognize_mineru_local, "run_pages",
+                                  local),                 mock.patch.object(recognize_ai.ai_recognize, "recognize") as recognize:
             route = await ingest_route.fill_scan_batch(
                 "B-001", recognize_router.RECOGNIZE_AUTO,
                 {"has_text_layer": True, "garbled": False})
-        return {"route": route, "saved": saved, "combo": combo,
+        return {"route": route, "saved": saved,
                 "local": local, "recognize": recognize}
 
-    async def test_auto_text_combo_fallback_only_bad_questions(self) -> None:
+    async def test_auto_text_pdf_scans_every_question(self) -> None:
         docs = [clean_doc(index) for index in range(8)] + [
             broken_doc("empty_options"), broken_doc("dropped_var")]
         with self.assertLogs("app.core.ingest.route", level="INFO") as captured:
@@ -265,31 +248,27 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         route = outcome["route"]
         self.assertIn("坏题率: 20.0%", captured.output[0])
         self.assertEqual(route["stats"]["bad"], 2)
-        self.assertEqual(outcome["combo"].await_args.args[2], list(range(8)),
-                         "好题保留文字直取，只把公式送座")
-        self.assertEqual(outcome["local"].await_args.args[2], [8, 9],
-                         "只有坏题走整题兜底")
+        self.assertEqual(outcome["local"].await_args.args[2], list(range(10)),
+                         "PDF 整页扫描：好题坏题一起送本地 OCR，不再只补坏题")
         self.assertEqual([row["pending_id"] for row in outcome["saved"]],
-                         ["p_test08", "p_test09"])
-        self.assertEqual(route["mode"], "auto_combo")
-        self.assertIn("组合路", route["note"])
-        self.assertIn("整题兜底", route["note"])
-        self.assertIn("待核", route["note"])
+                         ["p_test%02d" % index for index in range(10)])
+        self.assertEqual(route["mode"], "mineru_local")
+        self.assertIn("原卷扫描", route["note"])
         outcome["recognize"].assert_not_called()
         self.assertEqual(route["layout_engine"], "auto")
         self.assertEqual(route["recognize_engine"], "auto")
 
-    async def test_at_threshold_still_combo_not_full_ocr(self) -> None:
+    async def test_at_threshold_still_scans_all(self) -> None:
         docs = [clean_doc(index) for index in range(7)] + [
             broken_doc("empty_options"), broken_doc("dropped_var"),
             broken_doc("long_no_symbol")]
         outcome = await self._run_split(docs)
         route = outcome["route"]
         self.assertEqual(route["stats"]["rate"], 30.0)
-        self.assertEqual(route["mode"], "auto_combo",
-                         "坏题率只供统计：达到 30% 也不再切换全量 OCR（T6）")
+        self.assertEqual(route["mode"], "mineru_local",
+                         "坏题率只供统计：达到 30% 也照常整页扫描（T6）")
         self.assertNotIn("并发全量 OCR", route["note"])
-        self.assertEqual(outcome["local"].await_args.args[2], [7, 8, 9])
+        self.assertEqual(outcome["local"].await_args.args[2], list(range(10)))
 
     async def test_cloud_vision_engine_ignores_threshold(self) -> None:
         docs = [clean_doc(index) for index in range(10)]
@@ -297,14 +276,15 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome["recognize"].await_count, 10)
         self.assertEqual(outcome["route"]["mode"], "cloud_vision")
 
-    async def test_clean_batch_combo_without_whole_question_fallback(self) -> None:
+    async def test_clean_batch_also_scans_all(self) -> None:
         outcome = await self._run_split([clean_doc(index) for index in range(5)])
         route = outcome["route"]
-        self.assertEqual(route["mode"], "auto_combo")
-        self.assertIn("文字直取正文", route["note"])
-        outcome["local"].assert_not_called()
+        self.assertEqual(route["mode"], "mineru_local")
+        self.assertIn("原卷扫描", route["note"])
+        outcome["local"].assert_awaited_once()
+        self.assertEqual(outcome["local"].await_args.args[2], list(range(5)))
         outcome["recognize"].assert_not_called()
-        self.assertEqual(outcome["saved"], [])
+        self.assertEqual(len(outcome["saved"]), 5)
 
     async def test_mineru_engine_skips_ai(self) -> None:
         items = [item("p_mine%02d" % index, clean_doc(index)) for index in range(2)]

@@ -1,7 +1,7 @@
-"""MinerU 本地逐题引擎（任务卡 §3/§5）：fake 客户端，绝不起真服务不出网。
+"""MinerU 本地引擎（任务卡 §3/§5）：fake 客户端，绝不起真服务不出网。
 
 覆盖：/v1/tasks 四步回填／部分失败不级联／全失败 ok=False 显性／
-等待时限／结果包异常／逐题进度注记。
+等待时限／结果包异常／逐题进度注记／整页识别按题号拆回（#SCAN-ONLY）。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_mineru_local_run``
 """
 
@@ -240,6 +240,123 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         outcome = await self._run([ok, ok, ok], save_ok=False)
         self.assertFalse(outcome["result"]["ok"])
         self.assertEqual(outcome["result"]["filled"], 0)
+
+
+class RunPagesTest(unittest.IsolatedAsyncioTestCase):
+    """#SCAN-ONLY：PDF 一页一次整页 OCR，按题号拆回各道待审题。"""
+
+    def _items(self, numbers=("2", "1")) -> list[dict]:
+        return [{"id": "p" + number, "page_no": 1,
+                 "question": {"stem": "旧" + number,
+                              "source": {"question_no": number}}}
+                for number in numbers]
+
+    def _doc(self, number: str, stem: str | None = None) -> dict:
+        return {"type": "solution", "stem": stem or ("新" + number),
+                "source": {"question_no": number}}
+
+    async def _run(self, items, pages, docs_by_call, outcomes, *,
+                   crop: bytes = b"crop", save_ok: bool = True):
+        route: dict = {}
+        parse = mock.Mock(side_effect=outcomes)
+        saved: list[dict] = []
+
+        def save_back(_item, document, _batch, origin):
+            saved.append({"document": document, "origin": origin})
+            return save_ok
+
+        with mock.patch("app.core.ingest.recognize.formula.batch_context",
+                        return_value=(pages, b"%PDF")), \
+                mock.patch.object(mineru_local, "_page_png",
+                                  return_value=b"page-png"), \
+                mock.patch.object(mineru_local, "parse_image", parse), \
+                mock.patch("app.core.ingest.service.build_documents",
+                           side_effect=[(docs, []) for docs in docs_by_call]), \
+                mock.patch.object(recognize_shared, "item_image_bytes",
+                                  return_value=crop), \
+                mock.patch.object(recognize_shared, "merge_local",
+                                  side_effect=lambda doc, _q: dict(doc)), \
+                mock.patch.object(recognize_shared, "save_back",
+                                  side_effect=save_back):
+            result = await mineru_local.run_pages(
+                "B-001", items, list(range(len(items))), ENDPOINT, route)
+        return {"result": result, "parse": parse, "saved": saved, "route": route}
+
+    async def test_one_page_ocr_maps_documents_by_question_no(self) -> None:
+        items = self._items(("2", "1"))
+        pages = [{"page": 1, "name": "pimg_page0001.png"}]
+        outcome = await self._run(
+            items, pages,
+            docs_by_call=[[self._doc("1"), self._doc("2")]],
+            outcomes=[{"ok": True, "markdown": "# 整页 1 2"}])
+        result = outcome["result"]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["attempted"], 2)
+        self.assertEqual(result["filled"], 2)
+        self.assertEqual(result["filled_indexes"], [0, 1])
+        outcome["parse"].assert_called_once()
+        self.assertEqual(outcome["parse"].call_args.args[0], "第1页.png")
+        self.assertEqual(outcome["parse"].call_args.args[1], b"page-png")
+        self.assertEqual([row["document"]["stem"] for row in outcome["saved"]],
+                         ["新2", "新1"], "按题号回填，不按文档顺序瞎配")
+        self.assertTrue(all(row["origin"] == "ingest.mineru_local_page"
+                            for row in outcome["saved"]))
+
+    async def test_unmatched_numbers_fall_back_to_per_question_crop(self) -> None:
+        items = self._items(("1", "2"))
+        pages = [{"page": 1, "name": "pimg_page0001.png"}]
+        outcome = await self._run(
+            items, pages,
+            docs_by_call=[[self._doc("9")],
+                          [self._doc("1")], [self._doc("2")]],
+            outcomes=[{"ok": True, "markdown": "# 整页只有一题"},
+                      {"ok": True, "markdown": "# 补 1"},
+                      {"ok": True, "markdown": "# 补 2"}])
+        result = outcome["result"]
+        self.assertEqual(result["filled_indexes"], [0, 1])
+        self.assertEqual(outcome["parse"].call_count, 3,
+                         "整页对不上题号：两道各补一次单题截图")
+        self.assertEqual([row["origin"] for row in outcome["saved"]],
+                         ["ingest.mineru_local", "ingest.mineru_local"])
+
+    async def test_whole_page_failure_still_falls_back(self) -> None:
+        items = self._items(("1",))
+        pages = [{"page": 1, "name": "pimg_page0001.png"}]
+        outcome = await self._run(
+            items, pages,
+            docs_by_call=[[self._doc("1")]],
+            outcomes=[{"ok": False, "detail": "服务不可用"},
+                      {"ok": True, "markdown": "# 补识别"}])
+        self.assertEqual(outcome["result"]["filled_indexes"], [0])
+        self.assertEqual(outcome["parse"].call_count, 2)
+        self.assertIn("单题截图补识别", outcome["route"]["note"])
+
+    async def test_continuation_page_merges_into_last_question(self) -> None:
+        items = self._items(("1",))
+        pages = [{"page": 1, "name": "pimg_page0001.png"},
+                 {"page": 2, "name": "pimg_page0002.png"}]
+        outcome = await self._run(
+            items, pages,
+            docs_by_call=[[self._doc("1")],
+                          [{"stem": "(III) 求实数 $a$", "source": None}]],
+            outcomes=[{"ok": True, "markdown": "# 第 1 页"},
+                      {"ok": True, "markdown": "(III) 求实数 $a$"}])
+        saved = outcome["saved"]
+        self.assertEqual(len(saved), 2, "续页并回上一题再存一次")
+        self.assertIn("(III)", saved[-1]["document"]["stem"])
+        self.assertEqual(outcome["result"]["filled"], 1)
+
+    async def test_answer_page_is_not_merged(self) -> None:
+        items = self._items(("1",))
+        pages = [{"page": 1, "name": "pimg_page0001.png"},
+                 {"page": 2, "name": "pimg_page0002.png"}]
+        outcome = await self._run(
+            items, pages,
+            docs_by_call=[[self._doc("1")],
+                          [{"stem": "参考答案 1. A", "source": None}]],
+            outcomes=[{"ok": True, "markdown": "# 第 1 页"},
+                      {"ok": True, "markdown": "参考答案 1. A"}])
+        self.assertEqual(len(outcome["saved"]), 1, "答案页不并进题干")
 
 
 if __name__ == "__main__":

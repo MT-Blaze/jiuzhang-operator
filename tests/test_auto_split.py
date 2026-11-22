@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""自动分流（T6 §1）：按卷类型分流，不挨个试；默认座未就绪显性失败绝不偷换。
+"""自动分流（T6 §1＋#SCAN-ONLY）：自动一律走默认扫整题座，不再按卷型分流。
 
-覆盖：卷型旗标（triage text_layer）决定分支／prefs 改座真生效（真实
-catalog＋model_prefs 落盘）／默认座缺失/未就绪/已停用都显性引导／
-文字卷兜底＝坏题∪无坐标并集走整题座／具体档不受分流影响选谁只走谁。
+覆盖：旧 text_layer 旗标也走扫描座／prefs 改座真生效（真实 catalog＋model_prefs
+落盘）／默认座缺失/未就绪/已停用都显性引导且不偷换／具体档不受分流影响选谁只走谁。
 外部引擎全 mock，绝不触真服务。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_auto_split``
 """
@@ -19,7 +18,7 @@ from tests.catalog_fixture import EDITOR, CatalogIsolated
 
 READY = {"ok": True, "base_url": "http://127.0.0.1:43210", "token": "tok",
          "detail": "本地 MinerU 服务已就绪"}
-SEATS = {"auto_image_seat": "mineru_local", "auto_text_formula_seat": "formula_pp_m"}
+SEATS = {"auto_image_seat": "mineru_local"}
 
 
 def _items(count: int = 3) -> list[dict]:
@@ -43,36 +42,28 @@ def _seat_entry(state: str = "ready", enabled: bool = True) -> dict:
 
 
 class SplitDecisionTest(unittest.IsolatedAsyncioTestCase):
-    async def test_text_layer_flag_decides_the_branch(self) -> None:
-        combo = mock.AsyncMock(return_value={
-            "ok": True, "attempted": 3, "filled": 3, "filled_indexes": [0, 1, 2],
-            "no_coord_indexes": [], "pending_marks": 0, "seat_ready": True,
-            "seat_reason": "", "detail": ""})
+    async def test_auto_always_goes_to_scan_seat(self) -> None:
         local = mock.AsyncMock(return_value={
             "ok": True, "attempted": 3, "filled": 3,
             "filled_indexes": [0, 1, 2], "detail": ""})
         with mock.patch.object(registry, "auto_seats", return_value=dict(SEATS)), \
                 mock.patch.object(registry, "entry_state",
                                   return_value=_seat_entry()), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                                  return_value=([], b"")), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo", combo), \
                 mock.patch.object(recognize_router.mineru_service, "ensure_ready",
                                   return_value=READY), \
-                mock.patch.object(recognize_router.recognize_mineru_local, "run", local):
+                mock.patch.object(recognize_router.recognize_mineru_local, "run_pages", local):
             text_route = await recognize_router.fill_batch(
                 "B-001", _items(), "auto", _report([]), {"text_layer": True})
-            self.assertEqual(text_route["mode"], "auto_combo")
-            combo.assert_awaited_once()
-            local.assert_not_awaited()
             image_route = await recognize_router.fill_batch(
                 "B-001", _items(), "auto", _report([]), {})
-        self.assertEqual(image_route["mode"], "mineru_local")
-        self.assertIn("纯图卷", image_route["note"])
-        local.assert_awaited_once()
+        for route in (text_route, image_route):
+            self.assertEqual(route["mode"], "mineru_local")
+            self.assertIn("原卷扫描", route["note"])
+        self.assertEqual(local.await_count, 2,
+                         "带 text_layer 的旧路由也走扫描识别，不再进组合路")
 
     async def test_missing_default_seat_is_explicit_failure(self) -> None:
-        empty = {"auto_image_seat": "", "auto_text_formula_seat": ""}
+        empty = {"auto_image_seat": ""}
         ai = mock.AsyncMock()
         with mock.patch.object(registry, "auto_seats", return_value=empty), \
                 mock.patch.object(recognize_router.recognize_ai, "run", ai):
@@ -111,43 +102,15 @@ class SplitDecisionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("不偷换", route["note"])
         local.assert_not_called()
 
-    async def test_fallback_is_union_of_bad_and_no_coord(self) -> None:
-        combo = mock.AsyncMock(return_value={
-            "ok": False, "attempted": 1, "filled": 0, "filled_indexes": [],
-            "no_coord_indexes": [1], "pending_marks": 1, "seat_ready": False,
-            "seat_reason": "公式座未就绪", "detail": ""})
-        local = mock.AsyncMock(return_value={
-            "ok": True, "attempted": 2, "filled": 2,
-            "filled_indexes": [1, 2], "detail": ""})
-        with mock.patch.object(registry, "auto_seats", return_value=dict(SEATS)), \
-                mock.patch.object(registry, "entry_state",
-                                  return_value=_seat_entry()), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                                  return_value=([], b"")), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo", combo), \
-                mock.patch.object(recognize_router.mineru_service, "ensure_ready",
-                                  return_value=READY), \
-                mock.patch.object(recognize_router.recognize_mineru_local, "run", local):
-            route = await recognize_router.fill_batch(
-                "B-001", _items(), "auto", _report([2]), {"text_layer": True})
-        self.assertEqual(route["mode"], "auto_combo")
-        self.assertEqual(local.await_args.args[2], [1, 2],
-                         "兜底＝坏题∪无坐标并集，按序不重复")
-        self.assertIn("2 道无公式坐标或坏题", route["note"])
-        self.assertIn("整题兜底", route["note"])
-        self.assertIn("待核", route["note"])
-
     async def test_concrete_engine_ignores_the_split(self) -> None:
         ai = mock.AsyncMock(return_value={
             "ok": True, "attempted": 3, "filled": 3,
             "filled_indexes": [0, 1, 2], "detail": ""})
-        with mock.patch.object(recognize_router.recognize_ai, "run", ai), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context") as context:
+        with mock.patch.object(recognize_router.recognize_ai, "run", ai):
             route = await recognize_router.fill_batch(
                 "B-001", _items(), "cloud_vision", _report([]), {"text_layer": True})
         self.assertEqual(route["mode"], "cloud_vision")
         ai.assert_awaited_once()
-        context.assert_not_called()
 
 
 class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
@@ -191,20 +154,6 @@ class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         self.assertIn("未就绪", route["note"])
         self.assertIn("不偷换", route["note"])
         ai.assert_not_called()
-
-    async def test_prefs_override_formula_seat_reaches_combo(self) -> None:
-        model_prefs.save({"auto_text_formula_seat": "cloud_vision"},
-                         self._ids(), EDITOR)
-        combo = mock.AsyncMock(return_value={
-            "ok": True, "attempted": 0, "filled": 0, "filled_indexes": [],
-            "no_coord_indexes": [], "pending_marks": 0, "seat_ready": False,
-            "seat_reason": "", "detail": ""})
-        with mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                               return_value=([], b"")), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo", combo):
-            await recognize_router.fill_batch(
-                "B-001", _items(), "auto", _report([]), {"text_layer": True})
-        self.assertEqual(combo.await_args.args[3], "cloud_vision")
 
     async def test_override_back_to_auto_restores_catalog_default(self) -> None:
         model_prefs.save({"auto_image_seat": "cloud_vision"}, self._ids(), EDITOR)

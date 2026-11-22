@@ -45,23 +45,18 @@ class PrefsStoreTest(unittest.TestCase):
         self.assertEqual(prefs.load(PLUGIN_ID),
                          {"disabled": [], "default_layout": "auto",
                           "default_recognize": "auto",
-                          "auto_image_seat": "auto", "auto_text_formula_seat": "auto"})
+                          "auto_image_seat": "auto"})
 
     def test_auto_seat_keys_roundtrip_and_validate(self) -> None:
-        saved = prefs.save({"auto_image_seat": "mineru_local",
-                            "auto_text_formula_seat": "formula_pp_m"},
-                           ["mineru_local", "formula_pp_m"], PLUGIN_ID)
+        saved = prefs.save({"auto_image_seat": "mineru_local"},
+                           ["mineru_local", "cloud_vision"], PLUGIN_ID)
         self.assertEqual(saved["auto_image_seat"], "mineru_local")
-        self.assertEqual(saved["auto_text_formula_seat"], "formula_pp_m")
         self.assertEqual(prefs.load(PLUGIN_ID)["auto_image_seat"], "mineru_local")
         back = prefs.save({"auto_image_seat": "auto"},
-                          ["mineru_local", "formula_pp_m"], PLUGIN_ID)
+                          ["mineru_local", "cloud_vision"], PLUGIN_ID)
         self.assertEqual(back["auto_image_seat"], "auto")
-        self.assertEqual(back["auto_text_formula_seat"], "formula_pp_m")
         with self.assertRaises(prefs.PrefsError):
             prefs.save({"auto_image_seat": "乱填"}, ["mineru_local"], PLUGIN_ID)
-        with self.assertRaises(prefs.PrefsError):
-            prefs.save({"auto_text_formula_seat": "乱填"}, ["formula_pp_m"], PLUGIN_ID)
 
     def test_save_roundtrip(self) -> None:
         saved = prefs.save({"disabled": ["yolo", "mineru"],
@@ -81,14 +76,14 @@ class PrefsStoreTest(unittest.TestCase):
 
     def test_last_used_defaults_roundtrip_and_independent(self) -> None:
         """记上次（默认引擎记上次卡）：default_* 复用为「上次选择」，不新增键不迁移；
-        组合路 id 可存；版面/识别各写各的，改一个不擦另一个的记忆。"""
-        ids = ["rapidocr_fast", "yolo", "combo_pp_l", "combo_p2t", "mineru_local"]
-        saved = prefs.save({"default_recognize": "combo_pp_l"}, ids, PLUGIN_ID)
-        self.assertEqual(saved["default_recognize"], "combo_pp_l")
+        版面/识别各写各的，改一个不擦另一个的记忆。"""
+        ids = ["rapidocr_fast", "yolo", "vlm_local", "mineru_local"]
+        saved = prefs.save({"default_recognize": "vlm_local"}, ids, PLUGIN_ID)
+        self.assertEqual(saved["default_recognize"], "vlm_local")
         self.assertEqual(saved["default_layout"], "auto")
         saved = prefs.save({"default_layout": "yolo"}, ids, PLUGIN_ID)
         self.assertEqual(saved["default_layout"], "yolo")
-        self.assertEqual(saved["default_recognize"], "combo_pp_l")
+        self.assertEqual(saved["default_recognize"], "vlm_local")
         saved = prefs.save({"default_recognize": "auto"}, ids, PLUGIN_ID)
         self.assertEqual(saved["default_recognize"], "auto")
         self.assertEqual(saved["default_layout"], "yolo")

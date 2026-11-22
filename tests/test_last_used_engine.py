@@ -58,13 +58,15 @@ class ConfigPageDefaultsTest(unittest.TestCase):
 
     def test_auto_seats_renamed_and_kept(self) -> None:
         self.assertIn("function renderAutoSeats(", CONFIG_JS)
-        self.assertIn("自动设置（按卷型分流走哪座；默认座未就绪会显性提示，不偷换）", CONFIG_JS)
+        self.assertIn("自动设置（PDF 统一扫描，整页交本地 OCR；默认座未就绪会显性提示，不偷换）",
+                      CONFIG_JS)
         self.assertNotIn("自动分流默认（", CONFIG_JS)
         # 置顶组 class 不动：model_table_probe 的置顶判据靠它定位。
         self.assertIn("ep-model-config-auto-seats", CONFIG_JS)
         self.assertIn('hostCall("models.prefs_save"', CONFIG_JS)
         self.assertIn("auto_image_seat", CONFIG_JS)
-        self.assertIn("auto_text_formula_seat", CONFIG_JS)
+        self.assertNotIn("auto_text_formula_seat", CONFIG_JS,
+                         "公式专科下架后不再有文字卷公式座下拉")
 
     def test_render_no_longer_appends_defaults(self) -> None:
         render = region(CONFIG_JS, "function render()", "function refresh(")
@@ -151,61 +153,3 @@ class RecognizeGroupingTest(unittest.TestCase):
                          "静态只留自动；分组与就绪条目由 paintEngineOptions 动态注入")
 
 
-class FullComboCatalogTest(unittest.TestCase):
-    """全组合：combo_pp_l/combo_p2t 随公式座就绪（卡 §2.5，weight_present 偏离登记）。"""
-
-    def test_two_new_combos_present_with_seat(self) -> None:
-        for combo_id, seat, store in (("combo_pp_l", "formula_pp_l", "formula_l"),
-                                      ("combo_p2t", "formula_p2t", "formula_p2t")):
-            with self.subTest(combo=combo_id):
-                block = region(CATALOG, 'id = "%s"' % combo_id, "[[entry]]")
-                self.assertIn('capability = "recognize"', block)
-                self.assertIn('plan_recognize = ["combo"]', block)
-                self.assertIn('combo_seat = "%s"' % seat, block)
-                self.assertIn('rule = "weight_present"', block)
-                self.assertIn('store = "%s"' % store, block)
-
-    def test_new_combo_names_follow_card(self) -> None:
-        for name in ("PP-FormulaNet·M", "PP-FormulaNet·L", "Pix2Text·MFR", "Texify"):
-            with self.subTest(name=name):
-                self.assertIn('name = "%s"' % name, CATALOG)
-        self.assertIn('name = "云端 AI OCR"', CATALOG)
-
-    def test_vlm_combo_split_into_three_seats(self) -> None:
-        self.assertNotIn('id = "combo_vlm"', CATALOG,
-                         "旧的合体 combo_vlm 已拆三座，不得残留")
-        for combo_id, seat, name in (
-                ("combo_vlm_qwen", "vlm_qwen", "千问 Qwen2.5-VL（本地）"),
-                ("combo_vlm_intern", "vlm_intern", "书生 InternVL3-2B（本地）"),
-                ("combo_vlm_minicpm", "vlm_minicpm", "面壁 MiniCPM-V-2.6（本地）")):
-            with self.subTest(combo=combo_id):
-                block = region(CATALOG, 'id = "%s"' % combo_id, "[[entry]]")
-                self.assertNotIn("name =", block,
-                                 "组合条目名字由座继承（MODEL-NAME-INHERIT-01）")
-                seat_block = region(CATALOG, 'id = "%s"' % seat, "[[entry]]")
-                self.assertIn('name = "%s"' % name, seat_block)
-                self.assertIn('rule = "vlm_local"', block)
-                self.assertIn('combo_seat = "%s"' % seat, block)
-                self.assertIn('plan_recognize = ["combo"]', block)
-                self.assertIn("文字层取", block)
-                self.assertIn("纯图卷", block)
-
-    def test_combo_pp_m_untouched(self) -> None:
-        # 转正（COMBO-PPM-READY-01）：import_probe「能导入就恒绿」已修，
-        # combo_pp_m 与公式座 PP-M 同口径，就绪真跟权重走。
-        block = region(CATALOG, 'id = "combo_pp_m"', 'id = "combo_pp_l"')
-        self.assertIn('rule = "weight_present"', block)
-        self.assertIn('store = "formula"', block)
-        self.assertNotIn("probe =", block)
-        self.assertIn('combo_seat = "formula_pp_m"', block)
-
-    def test_texify_combo_prebuilt_with_seat(self) -> None:
-        # 旧「不预建」已被卡④（editor 2.25.0）真值取代，随插件仓转正。
-        block = region(CATALOG, 'id = "combo_texify"', "[[entry]]")
-        self.assertIn('rule = "weight_present"', block)
-        self.assertIn('store = "formula_texify"', block)
-        self.assertIn('combo_seat = "formula_texify"', block)
-
-
-if __name__ == "__main__":
-    unittest.main()

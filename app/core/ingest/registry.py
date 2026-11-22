@@ -34,7 +34,7 @@ CATALOG_FILENAME = "catalog.toml"
 RULES = ("import_probe", "weight_present", "task_assign",
          "mineru_local", "vlm_local", "vram_gate", "blocked")
 _AUTO_PREFS = {"disabled": [], "default_layout": "auto", "default_recognize": "auto",
-               "auto_image_seat": "auto", "auto_text_formula_seat": "auto"}
+               "auto_image_seat": "auto"}
 
 
 def catalog_provider() -> dict[str, Any] | None:
@@ -334,8 +334,7 @@ def status(probe_hardware: bool = True) -> dict[str, Any]:
             "auto_seats": auto_seats(plugin_id),
             "defaults": {"layout": prefs["default_layout"],
                          "recognize": prefs["default_recognize"],
-                         "auto_image_seat": prefs.get("auto_image_seat", "auto"),
-                         "auto_text_formula_seat": prefs.get("auto_text_formula_seat", "auto")}}
+                         "auto_image_seat": prefs.get("auto_image_seat", "auto")}}
 
 
 def auto_seats(plugin_id: str | None = None) -> dict[str, str]:
@@ -349,11 +348,9 @@ def auto_seats(plugin_id: str | None = None) -> dict[str, str]:
     doc = _document(plugin_id) if plugin_id else {}
     section = doc.get("auto") if isinstance(doc.get("auto"), dict) else {}
     prefs = model_prefs.load(plugin_id) if plugin_id else dict(_AUTO_PREFS)
-    seats: dict[str, str] = {}
-    for key, catalog_key in (("auto_image_seat", "image_seat"),
-                             ("auto_text_formula_seat", "text_formula_seat")):
-        value = str(prefs.get(key) or "auto")
-        seats[key] = str(section.get(catalog_key) or "") if value == "auto" else value
+    value = str(prefs.get("auto_image_seat") or "auto")
+    seats = {"auto_image_seat": str(section.get("image_seat") or "")
+             if value == "auto" else value}
     return seats
 
 

@@ -2,8 +2,8 @@
 
 不后台自动瀑布：一次点击只送一个席。坐标来源＝MinerU extensions 公式块
 （归一化 bbox）或文字层 charbox；无坐标只给题级。失败进批次失败清单
-retryable，人话成因照念；回填来源 "review.reidentify"。专科座 blocked
-时选中显性「下一卡开」，不造假按钮、不偷换。
+retryable，人话成因照念；回填来源 "review.reidentify"。公式专科已下架，
+选不到通道的席位显性报错，不造假按钮、不偷换。
 """
 
 from __future__ import annotations
@@ -46,21 +46,6 @@ async def _whole_question(entry: dict[str, Any], png: bytes,
     """整题重认：按 catalog 步骤名送席，返回契约题目或 MinerU markdown。"""
     steps = [str(step) for step in entry.get("plan_recognize") or []]
     step = steps[0] if steps else ""
-    if step == "combo":
-        return {"ok": False,
-                "detail": "组合路是整批链路（文字直取＋公式裁图），不支持单题重认；请选整题座。"}
-    if step == "formula_pp_m":
-        return {"ok": False,
-                "detail": "PP-FormulaNet·M 是公式专科座，只认公式裁图，不支持整题重认；请选整题座（MinerU/云端 AI OCR/本地VLM）。"}
-    if step == "formula_pp_l":
-        return {"ok": False,
-                "detail": "PP-FormulaNet·L 是公式专科座，只认公式裁图，不支持整题重认；请选整题座（MinerU/云端 AI OCR/本地VLM）。"}
-    if step == "formula_p2t":
-        return {"ok": False,
-                "detail": "Pix2Text·MFR 是公式专科座，只认公式裁图，不支持整题重认；请选整题座（MinerU/云端 AI OCR/本地VLM）。"}
-    if step == "formula_texify":
-        return {"ok": False,
-                "detail": "Texify 是公式专科座，只认公式裁图，不支持整题重认；请选整题座（MinerU/云端 AI OCR/本地VLM）。"}
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     if step == "ai":
         binding = ai_center.resolve_task("ocr")
@@ -103,7 +88,7 @@ async def _whole_question(entry: dict[str, Any], png: bytes,
         return {"ok": True, "markdown": str(outcome.get("markdown") or "")}
     return {"ok": False,
             "detail": str(entry.get("detail") or "")
-            or "专科推理通道下一卡开（D 卡擂台），本卡只登记；请选其他就绪座。"}
+            or "选中席位没有可用的整题重认通道，请改选 MinerU/云端 AI OCR/本地VLM。"}
 
 
 async def list_spans(pending_id: str) -> dict[str, Any]:

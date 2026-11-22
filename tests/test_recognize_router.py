@@ -1,6 +1,6 @@
-"""识别调度矩阵（T6 拍板）：自动＝按卷类型分流，具体档只走选中通道。
+"""识别调度矩阵（T6 拍板＋#SCAN-ONLY）：自动＝默认整题座扫描，具体档只走选中通道。
 
-自动不再走瀑布：纯图卷→默认整题座直转；文字卷→组合路（详见 tests.test_auto_split）。
+PDF 一律当原卷扫描，不再有文字直取/公式组合路（详见 tests.test_auto_split）。
 具体档队列与旧通道名兼容全由插件 catalog 数据声明（配置归插件卡）：
 夹具见 tests/catalog_fixture.py；目录缺失时具体档一律归自动。
 
@@ -69,10 +69,7 @@ class RecognizeFillTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
             "filled": len(policy["bad_indexes"]),
             "filled_indexes": list(policy["bad_indexes"]), "detail": "",
         })
-        with mock.patch.object(recognize_router.recognize_local, "probe",
-                               return_value={"ok": not policy["bad_indexes"],
-                                             "bad_indexes": policy["bad_indexes"]}), \
-                mock.patch.object(recognize_router.recognize_ai, "run", ai_mock), \
+        with mock.patch.object(recognize_router.recognize_ai, "run", ai_mock), \
                 mock.patch.object(recognize_router.recognize_mineru, "run", mineru_mock), \
                 mock.patch.object(recognize_router.ai_center, "find_mineru",
                                   return_value=binding() if mineru_binding else None):
@@ -90,18 +87,19 @@ class RecognizeFillTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
             "ok": True, "attempted": 3, "filled": 3,
             "filled_indexes": [0, 1, 2], "detail": ""})
         with mock.patch.object(registry, "auto_seats", return_value={
-                "auto_image_seat": "mineru_local", "auto_text_formula_seat": "formula_pp_m"}), \
+                "auto_image_seat": "mineru_local"}), \
                 mock.patch.object(registry, "entry_state", return_value={
                     "id": "mineru_local", "name": "MinerU·本地",
                     "state": "ready", "enabled": True}), \
                 mock.patch.object(recognize_router.mineru_service, "ensure_ready",
                                   return_value=ready), \
-                mock.patch.object(recognize_router.recognize_mineru_local, "run", local_mock):
+                mock.patch.object(recognize_router.recognize_mineru_local, "run_pages",
+                                  local_mock):
             result = await recognize_router.fill_batch(
                 "B-001", ITEMS, "auto", report(0.0, []), route)
         local_mock.assert_awaited_once()
         self.assertEqual(result["mode"], "mineru_local")
-        self.assertIn("自动分流（纯图卷）→默认座", result["note"])
+        self.assertIn("自动分流（原卷扫描）→默认座", result["note"])
 
     async def test_auto_image_unready_seat_is_explicit_no_swap(self) -> None:
         from app.core.ingest import registry
@@ -109,7 +107,7 @@ class RecognizeFillTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         ai_mock = mock.AsyncMock()
         mineru_mock = mock.AsyncMock()
         with mock.patch.object(registry, "auto_seats", return_value={
-                "auto_image_seat": "mineru_local", "auto_text_formula_seat": ""}), \
+                "auto_image_seat": "mineru_local"}), \
                 mock.patch.object(registry, "entry_state", return_value={
                     "id": "mineru_local", "name": "MinerU·本地",
                     "state": "degraded", "enabled": True, "detail": "未安装"}), \
@@ -125,25 +123,6 @@ class RecognizeFillTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         self.assertIn("识别·自动分流", steps)
         self.assertTrue(result["done"])
 
-    async def test_auto_text_layer_delegates_to_combo(self) -> None:
-        from app.core.ingest import registry
-        route: dict = {"text_layer": True}
-        combo_mock = mock.AsyncMock(return_value={
-            "ok": True, "attempted": 3, "filled": 3, "filled_indexes": [0, 1, 2],
-            "no_coord_indexes": [], "pending_marks": 0, "seat_ready": True,
-            "seat_reason": "", "detail": ""})
-        with mock.patch.object(registry, "auto_seats", return_value={
-                "auto_image_seat": "mineru_local", "auto_text_formula_seat": "formula_pp_m"}), \
-                mock.patch.object(recognize_router.recognize_local, "probe",
-                                  return_value={"ok": True, "bad_indexes": []}), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                                  return_value=([], None)), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo", combo_mock):
-            result = await recognize_router.fill_batch(
-                "B-001", ITEMS, "auto", report(0.0, []), route)
-        combo_mock.assert_awaited_once()
-        self.assertEqual(result["mode"], "auto_combo")
-        self.assertIn("组合路", result["note"])
 
     async def test_cloud_vision_sends_whole_batch_even_if_clean(self) -> None:
         outcome = await self._run(
@@ -209,71 +188,6 @@ class RecognizeFillTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         self.assertIs(outcome["mineru"].call_args.args[5], sentinel)
 
 
-class RecognizeComboPickTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
-    """老师点选组合路（2.20.0 卡§2）：纯图卷显性拒绝，文字卷只走声明的公式座。"""
-
-    COMBO_OK = {"ok": True, "attempted": 3, "filled": 3, "filled_indexes": [0, 1, 2],
-                "no_coord_indexes": [], "pending_marks": 0, "seat_ready": True,
-                "seat_reason": "", "detail": ""}
-
-    async def _run(self, engine: str, route: dict) -> dict:
-        combo_mock = mock.AsyncMock(return_value=dict(self.COMBO_OK))
-        ai_mock = mock.AsyncMock()
-        mineru_mock = mock.AsyncMock()
-        with mock.patch.object(recognize_router.recognize_local, "probe",
-                               return_value={"ok": True, "bad_indexes": []}), \
-                mock.patch.object(recognize_router.recognize_formula, "batch_context",
-                                  return_value=([], None)), \
-                mock.patch.object(recognize_router.recognize_formula, "run_combo",
-                                  combo_mock), \
-                mock.patch.object(recognize_router.recognize_ai, "run", ai_mock), \
-                mock.patch.object(recognize_router.recognize_mineru, "run", mineru_mock):
-            result = await recognize_router.fill_batch(
-                "B-001", ITEMS, engine, report(0.0, []), route)
-        return {"route": result, "combo": combo_mock, "ai": ai_mock,
-                "mineru": mineru_mock}
-
-    def test_combo_plan_comes_from_catalog(self) -> None:
-        for engine in ("combo_cloud", "combo_vlm_qwen", "combo_pp_m"):
-            with self.subTest(engine=engine):
-                self.assertEqual(recognize_router.normalize_engine(engine), engine)
-                self.assertEqual(recognize_router.plan(engine), ("combo",))
-
-    async def test_pure_image_pick_is_explicit_no_engine_runs(self) -> None:
-        outcome = await self._run("combo_cloud", {"text_layer": False})
-        outcome["combo"].assert_not_called()
-        outcome["ai"].assert_not_called()
-        outcome["mineru"].assert_not_called()
-        route = outcome["route"]
-        self.assertEqual(route["mode"], "combo_cloud")
-        self.assertIn("纯图卷", route["note"])
-        self.assertIn("不偷换", route["note"])
-        self.assertTrue(route["done"])
-        steps = [entry["step"] for entry in route.get("failures") or []]
-        self.assertIn("识别·组合路", steps)
-
-    async def test_untriaged_route_also_refuses_combo(self) -> None:
-        outcome = await self._run("combo_vlm_qwen", {})
-        outcome["combo"].assert_not_called()
-        self.assertIn("纯图卷", outcome["route"]["note"])
-
-    async def test_text_layer_pick_runs_declared_seat_only(self) -> None:
-        for engine, seat in (("combo_cloud", "cloud_vision"),
-                             ("combo_vlm_qwen", "vlm_qwen"),
-                             ("combo_vlm_intern", "vlm_intern"),
-                             ("combo_pp_m", "formula_pp_m")):
-            with self.subTest(engine=engine):
-                outcome = await self._run(engine, {"text_layer": True})
-                outcome["combo"].assert_awaited_once()
-                self.assertEqual(outcome["combo"].call_args.args[3], seat)
-                outcome["ai"].assert_not_called()
-                outcome["mineru"].assert_not_called()
-                route = outcome["route"]
-                self.assertEqual(route["mode"], engine)
-                self.assertIn("组合路", route["note"])
-                self.assertIn(seat, route["note"])
-                self.assertTrue(route["done"])
-
 
 class RecognizeNoCatalogTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
     """目录缺失/未接线通道：归自动或诚实失败，底座不猜模型。"""
@@ -316,7 +230,7 @@ class RecognizeMineruLocalTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase
         mineru_mock = mock.AsyncMock()
         with mock.patch.object(recognize_router.mineru_service, "ensure_ready",
                                return_value=ready), \
-                mock.patch.object(recognize_router.recognize_mineru_local, "run",
+                mock.patch.object(recognize_router.recognize_mineru_local, "run_pages",
                                   local_mock), \
                 mock.patch.object(recognize_router.recognize_ai, "run", ai_mock), \
                 mock.patch.object(recognize_router.recognize_mineru, "run", mineru_mock):

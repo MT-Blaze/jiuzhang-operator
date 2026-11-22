@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""公式裁图通道（T6 §2 组合路＋§4 重认裁块）：坐标→同张题图裁块→送席→原位替换。
+"""公式块重认（T6 §4）：坐标→同张题图裁块→送整题座→原位替换。
 
 覆盖：裁块像素边界（太小/越界/坏图不编图）／MinerU 归一化 bbox→像素／
-无坐标＝空交整题兜底／席位按 catalog 步骤名分派（云 VLM/本地 VLM/MinerU/
-PP-M 专科真跑＋未装引导，其余专科 blocked 显性）／原位替换两条匹配／
-组合路：公式座未就绪→标待核＋失败清单，正文不动不整题降级。
+无坐标＝空交整题兜底／席位按 catalog 步骤名分派（云 VLM/本地 VLM/MinerU）／
+原位替换两条匹配。PDF 自动解析不走这里；公式专科与组合路已下架。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_formula_route``
 """
 
@@ -114,14 +113,13 @@ class DispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(outcome["ok"])
         self.assertIn("裁不出来", outcome["detail"])
 
-    async def test_specialty_seat_says_next_card_not_fake_button(self) -> None:
-        entry = {"plan_recognize": ["pp_formulanet"],
-                 "detail": "专科推理通道下一卡开（D 卡：安装＋推理＋擂台同在）。"}
+    async def test_unknown_seat_is_explicit_not_fake_button(self) -> None:
+        entry = {"plan_recognize": ["unknown_seat"], "detail": "该席位暂不支持公式重认。"}
         outcome = await formula.dispatch(entry, b"png", _item())
         self.assertFalse(outcome["ok"])
-        self.assertIn("下一卡开", outcome["detail"])
+        self.assertIn("暂不支持", outcome["detail"])
         bare = await formula.dispatch({}, b"png", _item())
-        self.assertIn("下一卡开", bare["detail"])
+        self.assertIn("没有可用的公式重认通道", bare["detail"])
 
     async def test_cloud_vlm_without_assignment_is_explicit(self) -> None:
         with mock.patch.object(formula.ai_center, "resolve_task",
@@ -188,109 +186,6 @@ class DispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(outcome["ok"])
         self.assertEqual(outcome["latex"], "x^2")
 
-    async def test_pp_m_success_passes_engine_contract_through(self) -> None:
-        recognize = mock.Mock(return_value={"ok": True, "latex": r"\frac{1}{2}",
-                                            "detail": "PP-FormulaNet·M 公式已转写"})
-        with mock.patch.object(formula.formula_pp_m, "recognize", recognize):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_pp_m"]},
-                                             b"png", _item())
-        self.assertTrue(outcome["ok"])
-        self.assertEqual(outcome["latex"], r"\frac{1}{2}")
-        self.assertEqual(outcome["detail"], "PP-FormulaNet·M 公式已转写")
-        recognize.assert_called_once_with(b"png")
-
-    async def test_pp_m_uninstalled_guides_to_install_button(self) -> None:
-        formula.formula_pp_m.reset()
-        with mock.patch.object(formula.formula_pp_m.formula_setup, "weights_ready",
-                               return_value=False):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_pp_m"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("权重未安装", outcome["detail"])
-        self.assertIn("安装", outcome["detail"])
-
-    async def test_pp_m_engine_failure_is_explicit(self) -> None:
-        with mock.patch.object(formula.formula_pp_m, "recognize",
-                               return_value={"ok": False, "latex": "",
-                                             "detail": "PP-FormulaNet·M 推理失败：会话崩了"}):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_pp_m"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("推理失败", outcome["detail"])
-
-    async def test_pp_l_success_passes_engine_contract_through(self) -> None:
-        recognize = mock.Mock(return_value={"ok": True, "latex": r"\frac{1}{2}",
-                                            "detail": "PP-FormulaNet·L 公式已转写"})
-        with mock.patch.object(formula.formula_pp_l, "recognize", recognize):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_pp_l"]},
-                                             b"png", _item())
-        self.assertTrue(outcome["ok"])
-        self.assertEqual(outcome["latex"], r"\frac{1}{2}")
-        self.assertEqual(outcome["detail"], "PP-FormulaNet·L 公式已转写")
-        recognize.assert_called_once_with(b"png")
-
-    async def test_pp_l_uninstalled_guides_to_install_button(self) -> None:
-        formula.formula_pp_l.reset()
-        with mock.patch.object(formula.formula_pp_l.formula_setup, "weights_ready",
-                               return_value=False):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_pp_l"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("权重未安装", outcome["detail"])
-        self.assertIn("安装", outcome["detail"])
-
-    async def test_p2t_success_passes_engine_contract_through(self) -> None:
-        recognize = mock.Mock(return_value={"ok": True, "latex": r"\frac{1}{2}",
-                                            "detail": "Pix2Text·MFR 公式已转写"})
-        with mock.patch.object(formula.formula_p2t, "recognize", recognize):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_p2t"]},
-                                             b"png", _item())
-        self.assertTrue(outcome["ok"])
-        self.assertEqual(outcome["latex"], r"\frac{1}{2}")
-        self.assertEqual(outcome["detail"], "Pix2Text·MFR 公式已转写")
-        recognize.assert_called_once_with(b"png")
-
-    async def test_p2t_uninstalled_guides_to_install_button(self) -> None:
-        formula.formula_p2t.reset()
-        with mock.patch.object(formula.formula_p2t.formula_setup, "weights_ready",
-                               return_value=False):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_p2t"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("权重未安装", outcome["detail"])
-        self.assertIn("安装", outcome["detail"])
-
-    async def test_texify_success_passes_engine_contract_through(self) -> None:
-        recognize = mock.Mock(return_value={"ok": True, "latex": r"\frac{1}{2}",
-                                            "detail": "Texify 公式已转写"})
-        with mock.patch.object(formula.formula_texify, "recognize", recognize):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_texify"]},
-                                             b"png", _item())
-        self.assertTrue(outcome["ok"])
-        self.assertEqual(outcome["latex"], r"\frac{1}{2}")
-        self.assertEqual(outcome["detail"], "Texify 公式已转写")
-        recognize.assert_called_once_with(b"png")
-
-    async def test_texify_uninstalled_guides_to_install_button(self) -> None:
-        formula.formula_texify.reset()
-        with mock.patch.object(formula.formula_texify.formula_setup, "weights_ready",
-                               return_value=False):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_texify"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("权重未安装", outcome["detail"])
-        self.assertIn("安装", outcome["detail"])
-
-    async def test_texify_engine_failure_is_explicit(self) -> None:
-        with mock.patch.object(formula.formula_texify, "recognize",
-                               return_value={"ok": False, "latex": "",
-                                             "detail": "Texify 推理失败：会话崩了"}):
-            outcome = await formula.dispatch({"plan_recognize": ["formula_texify"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("推理失败", outcome["detail"])
-
-
 class ReplaceTest(unittest.TestCase):
     def test_textlayer_replaces_original_run_in_place(self) -> None:
         span = {"text": "x+1=2", "latex": "", "origin": "textlayer"}
@@ -322,146 +217,6 @@ class ReplaceTest(unittest.TestCase):
     def test_textlayer_mismatch_still_returns_none(self) -> None:
         span = {"text": "y+2", "latex": "", "origin": "textlayer"}
         self.assertIsNone(formula.replace_fragment("已知 $x^2$，求值。", span, "x^3"))
-
-
-class ComboTest(unittest.IsolatedAsyncioTestCase):
-    async def test_unready_seat_marks_pending_and_surfaces_failure(self) -> None:
-        item = _item(pending=False)
-        entry = {"id": "formula_pp_m", "name": "PP-FormulaNet·M",
-                 "state": "blocked", "enabled": True,
-                 "detail": "专科推理通道下一卡开（D 卡）。"}
-        span = {"bbox": [10, 10, 40, 20], "text": "x+1=2", "latex": "",
-                "origin": "textlayer"}
-        with mock.patch.object(registry, "entry_state", return_value=entry), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans",
-                                  side_effect=[[span], []]), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  return_value=True) as save_back:
-            route: dict = {}
-            result = await formula.run_combo(
-                "B-001", [item, _item()], [0, 1], "formula_pp_m", route, None, [], b"")
-        self.assertFalse(result["seat_ready"])
-        self.assertIn("未就绪", result["seat_reason"])
-        self.assertEqual(result["attempted"], 1)
-        self.assertEqual(result["no_coord_indexes"], [1])
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(save_back.call_args.args[3], "ingest.combo_formula")
-        marked = save_back.call_args.args[1]
-        self.assertTrue(marked["extensions"][formula.EDITOR_NS]["formula_pending"])
-        self.assertEqual(marked["stem"], item["question"]["stem"],
-                         "正文保留文字直取，不整题降级")
-        failures = route["failures"]
-        self.assertEqual(failures[0]["step"], "识别·公式裁图")
-        self.assertTrue(failures[0]["retryable"])
-
-    async def test_missing_seat_says_go_pick_another(self) -> None:
-        with mock.patch.object(registry, "entry_state", return_value=None), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans", return_value=[]):
-            result = await formula.run_combo(
-                "B-001", [_item()], [0], "", {}, None, [], b"")
-        self.assertIn("不在模型目录", result["seat_reason"])
-        self.assertEqual(result["no_coord_indexes"], [0])
-
-    async def test_ready_seat_replaces_in_place_and_clears_pending(self) -> None:
-        item = _item(pending=True)
-        entry = {"id": "cloud_vision", "name": "云端 AI OCR", "state": "ready",
-                 "enabled": True, "plan_recognize": ["ai"]}
-        span = {"bbox": [10, 10, 40, 20], "text": "x+1=2", "latex": "",
-                "origin": "textlayer"}
-        with mock.patch.object(registry, "entry_state", return_value=entry), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans", return_value=[span]), \
-                mock.patch.object(formula, "dispatch",
-                                  mock.AsyncMock(return_value={"ok": True, "latex": "x^3"})), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  return_value=True) as save_back:
-            route: dict = {}
-            result = await formula.run_combo(
-                "B-001", [item], [0], "cloud_vision", route, None, [], b"")
-        self.assertEqual(result["filled_indexes"], [0])
-        self.assertEqual(result["pending_marks"], 0)
-        document = save_back.call_args.args[1]
-        self.assertEqual(document["stem"], "已知 $x^3$，求值。")
-        editor = document["extensions"][formula.EDITOR_NS]
-        self.assertFalse(editor.get("formula_pending"))
-        self.assertNotIn("failures", route)
-
-    async def test_dispatch_failure_marks_pending_not_whole_downgrade(self) -> None:
-        item = _item()
-        entry = {"id": "cloud_vision", "name": "云端 AI OCR", "state": "ready",
-                 "enabled": True, "plan_recognize": ["ai"]}
-        span = {"bbox": [10, 10, 40, 20], "text": "x+1=2", "latex": "",
-                "origin": "textlayer"}
-        with mock.patch.object(registry, "entry_state", return_value=entry), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans", return_value=[span]), \
-                mock.patch.object(formula, "dispatch",
-                                  mock.AsyncMock(return_value={"ok": False, "detail": "超时"})), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  return_value=True) as save_back:
-            route: dict = {}
-            result = await formula.run_combo(
-                "B-001", [item], [0], "cloud_vision", route, None, [], b"")
-        self.assertEqual(result["filled_indexes"], [])
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(save_back.call_args.args[1]["stem"], item["question"]["stem"])
-        self.assertIn("超时", route["failures"][0]["reason"])
-
-    async def test_pp_m_seat_ready_runs_real_dispatch_and_replaces(self) -> None:
-        item = _item(pending=True)
-        entry = {"id": "formula_pp_m", "name": "PP-FormulaNet·M", "state": "ready",
-                 "enabled": True, "plan_recognize": ["formula_pp_m"]}
-        span = {"bbox": [10, 10, 40, 20], "text": "x+1=2", "latex": "",
-                "origin": "textlayer"}
-        recognize = mock.Mock(return_value={"ok": True, "latex": "x^3",
-                                            "detail": "PP-FormulaNet·M 公式已转写"})
-        with mock.patch.object(registry, "entry_state", return_value=entry), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans", return_value=[span]), \
-                mock.patch.object(formula.formula_pp_m, "recognize", recognize), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  return_value=True) as save_back:
-            route: dict = {}
-            result = await formula.run_combo(
-                "B-001", [item], [0], "formula_pp_m", route, None, [], b"")
-        self.assertTrue(result["seat_ready"])
-        self.assertEqual(result["filled_indexes"], [0])
-        self.assertEqual(result["pending_marks"], 0)
-        recognize.assert_called_once()
-        document = save_back.call_args.args[1]
-        self.assertEqual(document["stem"], "已知 $x^3$，求值。")
-        self.assertFalse(document["extensions"][formula.EDITOR_NS].get("formula_pending"))
-        self.assertNotIn("failures", route)
-
-    async def test_pp_m_seat_uninstalled_marks_pending_with_install_guide(self) -> None:
-        item = _item()
-        entry = {"id": "formula_pp_m", "name": "PP-FormulaNet·M", "state": "degraded",
-                 "enabled": True,
-                 "detail": "权重未安装（约 596MB，国内镜像），点【安装】一键下。"}
-        span = {"bbox": [10, 10, 40, 20], "text": "x+1=2", "latex": "",
-                "origin": "textlayer"}
-        with mock.patch.object(registry, "entry_state", return_value=entry), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=_png()), \
-                mock.patch.object(formula, "discover_spans", return_value=[span]), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  return_value=True) as save_back:
-            route: dict = {}
-            result = await formula.run_combo(
-                "B-001", [item], [0], "formula_pp_m", route, None, [], b"")
-        self.assertFalse(result["seat_ready"])
-        self.assertIn("权重未安装", result["seat_reason"])
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(save_back.call_args.args[1]["stem"], item["question"]["stem"],
-                         "正文保留文字直取，不整题降级")
-        self.assertIn("权重未安装", route["failures"][0]["reason"])
 
 
 if __name__ == "__main__":

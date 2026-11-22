@@ -307,35 +307,20 @@ def scan_route(layout_engine: str = layout_router.LAYOUT_AUTO,
     health = health or {}
     picked_layout = layout_router.normalize_engine(layout_engine)
     picked_recognize = recognize_router.normalize_engine(recognize_engine)
-    text_layer = bool(health.get("has_text_layer"))
-    math_loss = bool(health.get("math_loss"))
-    # 数学缺字闸：文本层读得出普通字，但数学字形大面积丢失时，原文直取
-    # 只会产出残缺题干。此时按无文本层处理，交给已有切图识别路径。
-    direct_text = text_layer and not math_loss
-    route = route_payload("text" if direct_text else "scan_image", health,
-                          text_layer=direct_text)
+    # PDF 一律当原卷扫描：文本层只用来定位题块，绝不直取正文。
+    # 路由固定为 scan_image、text_layer=False，自动分流不会落回组合路。
+    route = route_payload("scan_image", health, text_layer=False)
     route["layout_engine"] = picked_layout
     route["recognize_engine"] = picked_recognize
     route["phase"] = "parsing"
     route["done"] = False
     route["note"] = (
         _engine_note(picked_layout, "layout",
-                     "版面：自动，图片卷先本地 OCR 切题，不达标退回文本层 → 本机 YOLO → 云端。")
+                     "版面：自动，原卷页图用文本层/本机 YOLO 定位题块，不达标才退回云端。")
         + _engine_note(picked_recognize, "recognize",
-                       "识别：自动按卷型分流——纯图卷走默认整题座；文字卷文字直取＋公式裁图送默认公式座，失败显性不偷换。"))
-    if not text_layer:
-        route["note"] += " 本卷没有文本层，本地切题可能留下占位题。"
-    if math_loss:
-        total = int(health.get("text_chars") or 0) + int(health.get("missing_chars") or 0)
-        ratio = int(health.get("missing_chars") or 0) / total if total else 0.0
-        route["note"] += (" 文本层缺数学字形 %d 个（%d 行，占 %.1f%%）：原文直取已停用，"
-                          "改走切图识别，不会静默输出残缺题干。" % (
-                              int(health.get("missing_chars") or 0),
-                              int(health.get("missing_lines") or 0),
-                              ratio * 100.0))
-    if health.get("garbled"):
-        route["note"] += (" 文本层有 %d 个字形读不出，已标记待人工核对。"
-                          % int(health.get("missing_chars") or 0))
+                       "识别：PDF 统一按原卷扫描，整页交本地 OCR 转写，不取文本层、不裁公式块、不猜公式。"))
+    if health.get("has_text_layer"):
+        route["note"] += " 本卷有文本层，只用于定位题块，正文仍由本地 OCR 转写。"
     append_notes(route, [gate_note])
     return route
 

@@ -72,16 +72,16 @@ class ScanRouteNoteTest(CatalogIsolated):
         self.assertEqual(route["phase"], "parsing")
         self.assertFalse(route["done"])
 
-    def test_auto_layout_fallbacks_and_recognize_split(self) -> None:
+    def test_auto_layout_fallbacks_and_recognize_scans(self) -> None:
         route = ingest_route.scan_route("auto", "auto",
                                         {"has_text_layer": False, "garbled": False})
         self.assertIn("本机 YOLO", route["note"])
-        self.assertIn("云端", route["note"])
-        # T6：识别自动＝按卷型分流，不再是坏题率阈值瀑布。
-        self.assertIn("按卷型分流", route["note"])
-        self.assertIn("默认整题座", route["note"])
-        self.assertIn("不偷换", route["note"])
-        self.assertIn("没有文本层", route["note"])
+        # #SCAN-ONLY：PDF 一律整页交本地 OCR，不再按卷型分流走组合路。
+        self.assertIn("统一按原卷扫描", route["note"])
+        self.assertIn("不取文本层", route["note"])
+        self.assertIn("不裁公式块", route["note"])
+        self.assertFalse(route["text_layer"])
+        self.assertEqual(route["channel"], "scan_image")
 
 
 

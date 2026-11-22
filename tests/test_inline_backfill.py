@@ -6,18 +6,18 @@
 识别失败与空 latex 回退／开关回退旧行为／_pdf_text_lines 同源字符框／
 anchor_spans 坐标往返／ledger_stats 回填摘要／选项行回填（#BACKFILL-OPTIONS：
 跨 stem＋options 唯一命中、串选项拒、标号变体、开关回退）。
+PDF 自动解析不再走组合路；本模块只保留纯逻辑单测。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_inline_backfill``
 """
 
 from __future__ import annotations
 
-import asyncio
 import unittest
 from unittest import mock
 
 from app.core.content import scan_text
 from app.core.ingest import route
-from app.core.ingest.recognize import formula, inline_backfill as ib
+from app.core.ingest.recognize import inline_backfill as ib
 from app.core.ingest.render import regions
 
 PAGE_W, PAGE_H = 600.0, 800.0
@@ -348,138 +348,6 @@ class AnchorSpansTest(unittest.TestCase):
         pages = [{"page": 1, "width": PIXEL_W, "height": PIXEL_H, "regions": []}]
         span = self._span((179.5, 701.0, 189.5, 711.0))
         self.assertEqual(ib.anchor_spans({"id": "p1"}, pages, b"%PDF", [span]), [None])
-
-
-class RunComboTest(unittest.TestCase):
-    def _run(self, spans, outcomes, anchors, enable=True, options=None,
-             stem="夹角为 ，则"):
-        item = {"id": "p1", "page_no": 1,
-                "question": {"stem": stem, "extensions": {}}}
-        if options is not None:
-            item["question"]["options"] = options
-        saved = []
-
-        def save_back(_item, document, _batch, _origin):
-            saved.append(document)
-            return True
-
-        entry = {"state": "ready", "enabled": True, "name": "PP-M",
-                 "plan_recognize": ["formula_pp_m"]}
-        route_dict = {}
-        dispatch = mock.AsyncMock(side_effect=outcomes)
-        with mock.patch("app.core.ingest.registry.entry_state", return_value=entry), \
-                mock.patch.object(formula, "discover_spans", return_value=spans), \
-                mock.patch.object(formula, "dispatch", dispatch), \
-                mock.patch.object(formula, "crop_png", return_value=b"crop"), \
-                mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                  return_value=b"png"), \
-                mock.patch.object(formula.recognize_shared, "save_back",
-                                  side_effect=save_back), \
-                mock.patch.object(ib, "anchor_spans", return_value=anchors), \
-                mock.patch.object(ib, "ENABLE_INLINE_BACKFILL", enable):
-            result = asyncio.run(formula.run_combo(
-                "b1", [item], [0], "formula_pp_m", route_dict, None, [], b"%PDF"))
-        return result, saved, route_dict
-
-    def _span(self, x=0.0):
-        return {"bbox": [x, 0.0, 20.0, 20.0], "text": "", "latex": "",
-                "origin": "inline_bitmap"}
-
-    def test_backfill_success(self) -> None:
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
-            [{"line_text": "夹角为 ，则", "start": 3, "end": 4}])
-        self.assertEqual(result["backfilled"], 1)
-        self.assertEqual(result["filled"], 1)
-        self.assertEqual(saved[0]["stem"], "夹角为 $30^\\circ$ ，则")
-        self.assertNotIn("formula_pending",
-                         saved[0]["extensions"].get(formula.EDITOR_NS, {}))
-
-    def test_partial_backfill_keeps_pending_flag(self) -> None:
-        result, saved, route_dict = self._run(
-            [self._span(), self._span(30.0)],
-            [{"ok": True, "latex": "a"}, {"ok": True, "latex": "b"}],
-            [{"line_text": "夹角为 ，则", "start": 3, "end": 4}, None])
-        self.assertEqual(result["backfilled"], 1)
-        self.assertEqual(result["inline_pending"], 1)
-        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
-        self.assertIn("识别·行内回填",
-                      [entry["step"] for entry in route_dict.get("failures", [])])
-
-    def test_recognition_failure_keeps_old_pending(self) -> None:
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": False, "detail": "没认出"}], [None])
-        self.assertEqual(result["backfilled"], 0)
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(saved[0]["stem"], "夹角为 ，则")
-        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
-
-    def test_empty_latex_keeps_old_pending(self) -> None:
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": ""}], [None])
-        self.assertEqual(result["backfilled"], 0)
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(saved[0]["stem"], "夹角为 ，则")
-
-    def test_switch_off_restores_old_behavior(self) -> None:
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
-            [{"line_text": "夹角为 ，则", "start": 3, "end": 4}], enable=False)
-        self.assertEqual(result["backfilled"], 0)
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(saved[0]["stem"], "夹角为 ，则")
-        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
-
-    def test_no_anchor_keeps_old_pending(self) -> None:
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": "x"}], [None])
-        self.assertEqual(result["backfilled"], 0)
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(saved[0]["stem"], "夹角为 ，则")
-
-    def test_option_backfill_success(self) -> None:
-        options = [{"key": "A", "content": "夹角为 ，则"},
-                   {"key": "B", "content": "直角"}]
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
-            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}],
-            options=options, stem="求夹角")
-        self.assertEqual(result["backfilled"], 1)
-        self.assertEqual(result["filled"], 1)
-        self.assertEqual(saved[0]["stem"], "求夹角")
-        self.assertEqual(saved[0]["options"][0]["content"],
-                         "夹角为 $30^\\circ$ ，则")
-        self.assertEqual(saved[0]["options"][1]["content"], "直角")
-        self.assertNotIn("formula_pending",
-                         saved[0]["extensions"].get(formula.EDITOR_NS, {}))
-
-    def test_option_partial_backfill_keeps_pending(self) -> None:
-        options = [{"key": "A", "content": "夹角为 ，则"},
-                   {"key": "B", "content": "直角"}]
-        result, saved, route_dict = self._run(
-            [self._span(), self._span(30.0)],
-            [{"ok": True, "latex": "a"}, {"ok": True, "latex": "b"}],
-            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}, None],
-            options=options, stem="求夹角")
-        self.assertEqual(result["backfilled"], 1)
-        self.assertEqual(result["inline_pending"], 1)
-        self.assertEqual(saved[0]["options"][0]["content"], "夹角为 $a$ ，则")
-        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
-        self.assertIn("识别·行内回填",
-                      [entry["step"] for entry in route_dict.get("failures", [])])
-
-    def test_switch_off_options_untouched(self) -> None:
-        options = [{"key": "A", "content": "夹角为 ，则"},
-                   {"key": "B", "content": "直角"}]
-        result, saved, _route = self._run(
-            [self._span()], [{"ok": True, "latex": r"30^\circ"}],
-            [{"line_text": "A. 夹角为 ，则", "start": 6, "end": 7}],
-            enable=False, options=options, stem="求夹角")
-        self.assertEqual(result["backfilled"], 0)
-        self.assertEqual(result["pending_marks"], 1)
-        self.assertEqual(saved[0]["stem"], "求夹角")
-        self.assertEqual(saved[0]["options"], options)
-        self.assertTrue(saved[0]["extensions"][formula.EDITOR_NS]["formula_pending"])
 
 
 class LedgerStatsTest(unittest.TestCase):

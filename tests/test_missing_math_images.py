@@ -2,22 +2,17 @@
 """缺字公式图检测与回填（#PDF-MATH-LOSS-01 刀 B）。
 
 覆盖：缺字框记录与纯缺字行、同行连续缺字合并、上下分数簇配对与拒绝、
-分数簇整簇替换、单行缺字走行内回填、discover_spans 并单、run_combo
-整簇成功/定位失败转整题兜底。
+分数簇整簇替换、单行缺字走行内回填。PDF 自动解析不再走组合路；
+本模块只保留纯逻辑单测。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_missing_math_images``
 """
 
 from __future__ import annotations
 
-import asyncio
 import unittest
-from contextlib import ExitStack
-from unittest import mock
 
 from app.core.content import scan_text
-from app.core.ingest.recognize import (
-    formula, inline_backfill as ib, missing_math_images as mm,
-)
+from app.core.ingest.recognize import inline_backfill as ib, missing_math_images as mm
 from app.core.ingest.render import regions
 
 PAGE_W, PAGE_H = 600.0, 800.0
@@ -226,87 +221,6 @@ class ReplaceFractionTest(unittest.TestCase):
             stem,
             "已知 $x$ $\\in (0, 1)$，则 $\\frac{1}{x}$\n$+$\n$\\frac{2}{1-x}$\n"
             "的最小值为（ ）")
-
-
-class DiscoverSpansMergeTest(unittest.TestCase):
-    def test_missing_merged_after_inline(self) -> None:
-        text_span = {"bbox": [0.0, 0.0, 10.0, 10.0], "text": "x", "latex": "",
-                     "origin": "textlayer"}
-        inline_span = {"bbox": [0.0, 20.0, 10.0, 10.0], "text": "", "latex": "",
-                       "origin": "inline_bitmap"}
-        missing_span = {"bbox": [0.0, 40.0, 10.0, 10.0], "text": "", "latex": "",
-                        "origin": "missing_math"}
-        pages = [{"page": 1, "width": 1200.0, "height": 1600.0, "regions": []}]
-        with mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                               return_value=b"png"), \
-                mock.patch.object(formula, "_mineru_spans", return_value=[]), \
-                mock.patch.object(formula, "_textlayer_spans", return_value=[text_span]), \
-                mock.patch.object(formula.inline_formula_images, "discover",
-                                  return_value=[inline_span]), \
-                mock.patch.object(formula.missing_math_images, "discover",
-                                  return_value=[missing_span]) as discovered:
-            spans = formula.discover_spans({"id": "p1"}, pages, b"%PDF")
-        discovered.assert_called_once()
-        self.assertEqual(spans, [text_span, inline_span, missing_span])
-
-
-class RunComboFractionTest(unittest.TestCase):
-    STEM = "4. 已知 ∈ (0, 1)，则 1\n+\n2\n1 −\n的最小值为（ ）"
-
-    def _run(self, spans, latex_by_order, replace=None):
-        item = {"id": "p1", "question": {"stem": self.STEM, "extensions": {}}}
-        saved = []
-        outcomes = [{"ok": bool(latex), "latex": latex} for latex in latex_by_order]
-
-        def save_back(_item, document, _batch, _origin):
-            saved.append(document)
-            return True
-
-        entry = {"state": "ready", "enabled": True, "name": "PP-M",
-                 "plan_recognize": ["formula_pp_m"]}
-        route_dict = {}
-        patches = [
-            mock.patch("app.core.ingest.registry.entry_state", return_value=entry),
-            mock.patch.object(formula, "discover_spans", return_value=spans),
-            mock.patch.object(formula, "dispatch", mock.AsyncMock(side_effect=outcomes)),
-            mock.patch.object(formula, "crop_png", return_value=b"crop"),
-            mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                              return_value=b"png"),
-            mock.patch.object(formula.recognize_shared, "save_back", side_effect=save_back),
-            mock.patch.object(
-                formula.inline_backfill, "apply",
-                side_effect=lambda stem, options, pairs, *_args: (stem, options, len(pairs))),
-        ]
-        if replace is not None:
-            patches.append(mock.patch.object(mm, "replace_fraction", side_effect=replace))
-        with ExitStack() as stack:
-            for patcher in patches:
-                stack.enter_context(patcher)
-            result = asyncio.run(formula.run_combo(
-                "b1", [item], [0], "formula_pp_m", route_dict, None, [], b"%PDF"))
-        return result, saved, route_dict
-
-    def test_fractions_backfilled(self) -> None:
-        first, second, single = _detect()
-        result, saved, route_dict = self._run(
-            [first, second, single],
-            [r"\frac{1}{x}", r"\frac{2}{1-x}", "x"])
-        self.assertEqual(result["backfilled"], 3)
-        self.assertEqual(result["filled"], 1)
-        self.assertFalse(route_dict.get("failures"))
-        self.assertEqual(
-            saved[0]["stem"],
-            "4. 已知 ∈ (0, 1)，则 $\\frac{1}{x}$\n+\n$\\frac{2}{1-x}$\n的最小值为（ ）")
-
-    def test_fraction_position_failure_falls_back_whole_question(self) -> None:
-        first, second, single = _detect()
-        result, saved, route_dict = self._run(
-            [first, second, single],
-            [r"\frac{1}{x}", r"\frac{2}{1-x}", "x"], replace=lambda *_: None)
-        self.assertEqual(saved, [])
-        self.assertEqual(result["no_coord_indexes"], [0])
-        self.assertIn("识别·缺字公式",
-                      [entry["step"] for entry in route_dict.get("failures", [])])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 import urllib.error
 import urllib.request
@@ -172,6 +173,177 @@ def parse_image(name: str, data: bytes, endpoint: dict[str, str], *,
         return {"ok": False, "detail": "本地 MinerU 结果包里没有 Markdown"}
     return {"ok": True, "markdown": markdown[:MAX_MARKDOWN_CHARS],
             "formula_boxes": boxes, "detail": "本地 MinerU 已识别"}
+
+
+def _page_png(entry: dict[str, Any]) -> bytes:
+    """批次页图 → 原始 PNG；页图资产读不到返回空，绝不拿缩略图凑。"""
+    from app.core.pending import assets
+
+    name = str(entry.get("name") or "")
+    if not name:
+        return b""
+    try:
+        return assets.asset_path(name).read_bytes()
+    except (OSError, ValueError):
+        return b""
+
+
+def _docs_by_number(documents: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    mapping: dict[str, list[dict[str, Any]]] = {}
+    for document in documents:
+        number = str((document.get("source") or {}).get("question_no") or "").strip()
+        if number:
+            mapping.setdefault(number, []).append(document)
+    return mapping
+
+
+def _take_document(mapping: dict[str, list[dict[str, Any]]],
+                   item: dict[str, Any],
+                   documents: list[dict[str, Any]],
+                   used: set[int],
+                   fallback_position: int,
+                   expected: int) -> dict[str, Any] | None:
+    """按原卷题号取整页拆出的那一道；只有整页题数与题块数相同才按顺序兜底。"""
+    number = str(((item.get("question") or {}).get("source") or {})
+                 .get("question_no") or "").strip()
+    for document in mapping.get(number) or []:
+        if id(document) not in used:
+            used.add(id(document))
+            return document
+    if len(documents) == expected and fallback_position < len(documents):
+        document = documents[fallback_position]
+        if id(document) not in used:
+            used.add(id(document))
+            return document
+    return None
+
+
+def _continuation_text(markdown: str) -> str:
+    """续页正文：去掉页码页脚；答案/解析页不并进上一题。"""
+    lines = [line.strip() for line in str(markdown or "").splitlines()]
+    text = "\n".join(line for line in lines
+                     if line and not re.search(r"第\s*\d+\s*页", line))
+    if not text or any(word in text for word in ("参考答案", "答案", "解析", "评分标准")):
+        return ""
+    return text[:2000]
+
+
+async def run_pages(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
+                    endpoint: dict[str, str], route: dict[str, Any],
+                    on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """整页交本地 MinerU：一页一次识别，按题号拆回各道待审题。
+
+    整页 OCR 覆盖公式与文字；题号对不上或整页失败才退回该题截图单题识别，
+    只补缺，不重复、不猜公式。
+    """
+    if not indexes:
+        return {"ok": True, "attempted": 0, "filled": 0, "filled_indexes": [],
+                "detail": "没有需要交给本地 MinerU 的题"}
+    from app.core.ingest.recognize import formula as recognize_formula
+    from app.core.ingest.service import build_documents
+
+    page_images, _pdf_bytes = await asyncio.to_thread(
+        recognize_formula.batch_context, batch_id)
+    pages = {}
+    for entry in page_images:
+        try:
+            pages[int(entry.get("page") or 0)] = entry
+        except (TypeError, ValueError):
+            continue
+    by_page: dict[int, list[int]] = {}
+    for index in indexes:
+        try:
+            page_no = int(items[index].get("page_no") or 1)
+        except (TypeError, ValueError):
+            page_no = 1
+        by_page.setdefault(page_no, []).append(index)
+    filled_indexes: list[int] = []
+    total = len(indexes)
+    fallback: list[int] = []
+    applied: dict[int, tuple[int, dict[str, Any]]] = {}
+    for page_no in sorted(by_page):
+        page_indexes = by_page[page_no]
+        route["note"] = "正在按页交本地 MinerU 整页识别（第 %d 页）..." % page_no
+        _progress(on_progress, route)
+        png = _page_png(pages.get(page_no) or {})
+        documents: list[dict[str, Any]] = []
+        if png:
+            outcome = await asyncio.to_thread(
+                parse_image, "第%d页.png" % page_no, png, endpoint,
+                wait=MINERU_LOCAL_WAIT_SECONDS)
+            if outcome.get("ok"):
+                documents, _notes = build_documents(str(outcome.get("markdown") or ""))
+            else:
+                route["note"] = "第 %d 页整页识别没成功（%s），改逐题补识别。" % (
+                    page_no, str(outcome.get("detail") or "")[:120])
+                _progress(on_progress, route)
+        mapping = _docs_by_number(documents)
+        used: set[int] = set()
+        for position, index in enumerate(page_indexes):
+            item = items[index]
+            document = _take_document(mapping, item, documents, used, position,
+                                      len(page_indexes))
+            if document is None:
+                fallback.append(index)
+                continue
+            document = recognize_shared.merge_local(document, item.get("question") or {})
+            if recognize_shared.save_back(item, document, batch_id,
+                                          "ingest.mineru_local_page"):
+                filled_indexes.append(index)
+                applied[page_no] = (index, document)
+    for page_no in sorted(applied):
+        follow = page_no + 1
+        if follow in by_page or follow not in pages:
+            continue
+        png = _page_png(pages[follow])
+        if not png:
+            continue
+        route["note"] = "第 %d 页没有新题号，按上一页续段补识别..." % follow
+        _progress(on_progress, route)
+        outcome = await asyncio.to_thread(
+            parse_image, "第%d页.png" % follow, png, endpoint,
+            wait=MINERU_LOCAL_WAIT_SECONDS)
+        if not outcome.get("ok"):
+            continue
+        documents, _notes = build_documents(str(outcome.get("markdown") or ""))
+        if any(str((document.get("source") or {}).get("question_no") or "").strip()
+               for document in documents):
+            continue
+        tail = _continuation_text(documents[0].get("stem") if documents else "")
+        if not tail:
+            continue
+        index, document = applied[page_no]
+        document["stem"] = (str(document.get("stem") or "").rstrip()
+                            + "\n\n" + tail).strip()
+        recognize_shared.save_back(items[index], document, batch_id,
+                                   "ingest.mineru_local_page")
+    for position, index in enumerate(fallback, start=1):
+        item = items[index]
+        data = recognize_shared.item_image_bytes(item)
+        if not data:
+            continue
+        route["note"] = ("第 %d/%d 道整页对不上题号，改单题截图补识别..." %
+                         (position, len(fallback)))
+        _progress(on_progress, route)
+        outcome = await asyncio.to_thread(
+            parse_image, "补识别第%d道.png" % position, data, endpoint,
+            wait=MINERU_LOCAL_WAIT_SECONDS)
+        if not outcome.get("ok"):
+            continue
+        documents, _notes = build_documents(str(outcome.get("markdown") or ""))
+        if not documents:
+            continue
+        document = recognize_shared.merge_local(documents[0], item.get("question") or {})
+        if recognize_shared.save_back(item, document, batch_id, "ingest.mineru_local"):
+            filled_indexes.append(index)
+    filled = len(filled_indexes)
+    return {
+        "ok": filled > 0,
+        "attempted": total,
+        "filled": filled,
+        "filled_indexes": filled_indexes,
+        "detail": "" if filled == total else ("只有 %d/%d 道回来了" % (filled, total)),
+    }
 
 
 async def run(batch_id: str, items: list[dict[str, Any]], indexes: list[int],
