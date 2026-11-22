@@ -60,10 +60,58 @@ class SplitOptionsTest(unittest.TestCase):
         self.assertEqual(result["options"][2]["text"], "3")
 
     def test_02_inline_options_are_split_off(self) -> None:
-        result = split_options("选一个：A. 甲  B. 乙  C. 丙")
+        result = split_options("选一个：A. 甲  B. 乙  C. 丙  D. 丁")
         self.assertTrue(result["split"])
         self.assertEqual(result["stem"], "选一个：")
-        self.assertEqual([item["text"] for item in result["options"]], ["甲", "乙", "丙"])
+        self.assertEqual([item["text"] for item in result["options"]], ["甲", "乙", "丙", "丁"])
+
+    def test_02b_inline_after_closing_paren_is_split(self) -> None:
+        text = ("4. 已知 $x \\in (0,1)$，则 $\\frac{1}{x} + \\frac{2}{1 - x}$ 的最小值为（ ）"
+                "A. 6 B. $3 + 2\\sqrt{2}$ C. $2 + 2\\sqrt{3}$ D. 4")
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual(result["stem"],
+                         "4. 已知 $x \\in (0,1)$，则 $\\frac{1}{x} + \\frac{2}{1 - x}$ 的最小值为（ ）")
+        self.assertEqual([item["label"] for item in result["options"]], ["A", "B", "C", "D"])
+        self.assertEqual([item["text"] for item in result["options"]],
+                         ["6", "$3 + 2\\sqrt{2}$", "$2 + 2\\sqrt{3}$", "4"])
+
+    def test_02c_inline_two_or_three_options_stay_in_stem(self) -> None:
+        for text in ("题干 A. 甲 B. 乙", "题干 A. 甲 B. 乙 C. 丙"):
+            with self.subTest(text=text):
+                result = split_options(text)
+                self.assertFalse(result["split"], "行内不足四连号不硬拆")
+                self.assertIn("A. 甲", result["stem"])
+
+    def test_02d_stem_letters_and_letter_lists_are_not_options(self) -> None:
+        for text in ("已知集合 A、B、C、D 的关系，求 A 的元素个数",
+                     "设 $A = \\{1,2,3\\}$，$B = \\{2,3\\}$，求 $A \\cap B$"):
+            with self.subTest(text=text):
+                self.assertFalse(split_options(text)["split"])
+
+    def test_02e_inline_tail_after_options_is_not_swallowed(self) -> None:
+        text = "题干（ ）A. 甲 B. 乙 C. 丙 D. 丁 解析：因为甲对"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual(result["options"][-1]["text"], "丁")
+        self.assertIn("解析", result["tail"])
+
+    def test_02f_dunhao_and_paren_inline_separators_are_recognized(self) -> None:
+        dunhao = split_options("题干（ ）A、甲 B、乙 C、丙 D、丁")
+        self.assertTrue(dunhao["split"])
+        self.assertEqual([item["text"] for item in dunhao["options"]],
+                         ["甲", "乙", "丙", "丁"])
+        paren = split_options("题干（ ）(A) 甲 (B) 乙 (C) 丙 (D) 丁")
+        self.assertTrue(paren["split"])
+        self.assertEqual([item["label"] for item in paren["options"]],
+                         ["A", "B", "C", "D"])
+
+    def test_02g_markdown_section_heading_is_cut_from_last_option(self) -> None:
+        text = "题干（ ）A. 4 B. 8 C. 16 D. 32\n\n## 二、多选题:本题共3小题"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual(result["options"][-1]["text"], "32")
+        self.assertIn("二、多选题", result["tail"])
 
     def test_03_full_width_labels_and_parens_are_recognized(self) -> None:
         text = "题干\nＡ．甲\nＢ．乙\nＣ．丙"

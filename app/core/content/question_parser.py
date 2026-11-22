@@ -36,7 +36,12 @@ __all__ = [
 _OPTION_LINE = re.compile(
     r"^\s*(?:[（(]\s*([A-HＡ-Ｈ])\s*[)）]|([A-HＡ-Ｈ])\s*[.．、:：)）])\s*(.*)$"
 )
-_OPTION_INLINE = re.compile(r"(?:^|[\s；;：:（(])([A-HＡ-Ｈ])\s*[.．、:：)）]\s*")
+# 行内选项：边界含空白与右括号（「（ ）A.」这种紧贴写法），`A=`/`A =` 不算标记。
+_OPTION_INLINE = re.compile(
+    r"(?:^|[\s；;：:（(）)】\]\}，,、])([A-HＡ-Ｈ])\s*[.．、:：)）]\s*")
+# 行内选项至少凑齐 A–D 四连号才拆；只写两三个的当正文，不硬拆。
+_INLINE_MIN_OPTIONS = 4
+_LONE_LETTER = re.compile(r"^[A-HＡ-Ｈ]$")
 
 _ANSWER_PATTERNS = (
     re.compile(r"【\s*答\s*案\s*】\s*([^\n]*)"),
@@ -45,6 +50,9 @@ _ANSWER_PATTERNS = (
 )
 _ANSWER_TAIL = re.compile(r"【\s*(?:解析|分析|详解|点睛|点评)\s*】|(?:解析|分析)\s*[：:]")
 _SECTION_START = re.compile(r"^\s*(?:【|解析|分析|详解|点睛|点评|答案|答\s*[：:])")
+_INLINE_SECTION = re.compile(
+    r"(?:^|\s)(?:【[^】]*】|(?:解析|分析|详解|点睛|点评|答案|答)\s*[：:])"
+    r"|^[ \t]*(?:#{1,6}[ \t]|[一二三四五六七八九十]+、)", re.M)
 _HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _IMAGE_REF = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|!\[[^\]]*\]\([^)]*\)")
 _BLANK = re.compile(r"_{2,}|＿{2,}|\\underline\{\s*\}")
@@ -321,15 +329,40 @@ def split_options(text: str) -> dict[str, Any]:
         if start < len(math_state) and math_state[start]:
             continue
         matches.append(match)
-    labels = [_label(match.group(1)) for match in matches]
-    if len(matches) >= 2 and _consecutive(labels):
+    runs: list[list[re.Match[str]]] = []
+    current: list[re.Match[str]] = []
+    for match in matches:
+        label = _label(match.group(1))
+        if label == "A":
+            if current:
+                runs.append(current)
+            current = [match]
+        elif current and label == chr(ord("A") + len(current)):
+            current.append(match)
+        else:
+            if current:
+                runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    run = next((item for item in runs if len(item) >= _INLINE_MIN_OPTIONS), [])
+    if run:
         options = []
-        for index, match in enumerate(matches):
-            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-            options.append({"label": labels[index], "text": text[match.end():end].strip(" \t；;，,")})
-        if all(option["text"] for option in options):
-            stem = text[: matches[0].start(1)].strip()
-            return {"stem": stem, "options": options, "split": True, "tail": ""}
+        for index, match in enumerate(run):
+            end = run[index + 1].start() if index + 1 < len(run) else len(text)
+            options.append({"label": _label(match.group(1)),
+                            "text": text[match.end():end].strip(" \t；;，,")})
+        tail = ""
+        section = _INLINE_SECTION.search(options[-1]["text"])
+        if section:
+            tail = options[-1]["text"][section.start():].strip()
+            options[-1]["text"] = options[-1]["text"][:section.start()].strip(" \t\r\n；;，,")
+        # 题干里的「集合 A、B、C、D」这类字母枚举不是选项：内容只剩单个字母就不拆。
+        lone_letters = any(_LONE_LETTER.match(option["text"].strip("、，,。."))
+                           for option in options)
+        if all(option["text"] for option in options) and not lone_letters:
+            stem = text[: run[0].start(1)].strip()
+            return {"stem": stem, "options": options, "split": True, "tail": tail}
 
     return {"stem": text.strip(), "options": [], "split": False, "tail": ""}
 
