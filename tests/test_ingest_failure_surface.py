@@ -29,7 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.core import config  # noqa: E402
-from app.core.bank import questions  # noqa: E402
+from app.core import question_store as questions  # noqa: E402
 from app.core.ingest import route as ingest_route  # noqa: E402
 from app.core.ingest import service as ingest  # noqa: E402
 from app.core.pending import service  # noqa: E402

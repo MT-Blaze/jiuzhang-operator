@@ -18,8 +18,8 @@ from pydantic import BaseModel, Field
 from app.core.workspace.startup import host_restart
 from app.core import state_store
 from app.core.workspace.lifecycle import removal as workspace_removal
-from app.core.bank import provider as bank_provider
-from app.core.bank import service as core_bank
+from app.core import bank_provider
+from app.core import bank_client as core_bank
 from app.core.config import (
     default_database_path,
     root_data_dir,
@@ -42,10 +42,15 @@ def _provider_id() -> str:
 
 
 def _bank_db_for(workspace_id: str | None) -> Path:
-    """按工作区推导活跃题库的物理库路径，不改全局 settings，供只读计数。"""
+    """按工作区推导活跃题库的物理库路径，不改全局 settings，供只读计数。
+
+    v2 引擎库文件名带 ``.v2``；旧 17 表库沿用 ``<id>.db``，两种都认。
+    """
     base = root_data_dir()
     data_dir = base / "workspaces" / workspace_id if workspace_id else base
-    return data_dir / "banks" / f"{_provider_id()}.db"
+    banks = data_dir / "banks"
+    engine = banks / f"{_provider_id()}.v2.db"
+    return engine if engine.is_file() else banks / f"{_provider_id()}.db"
 
 
 def _bank_question_count(workspace_id: str | None) -> int:
@@ -70,9 +75,14 @@ def _bank_question_count(workspace_id: str | None) -> int:
     except sqlite3.Error:
         return 0
     try:
-        return int(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0])
+        return int(con.execute(
+            "SELECT COUNT(*) FROM questions WHERE deleted_at IS NULL"
+        ).fetchone()[0])
     except sqlite3.Error:
-        return 0
+        try:
+            return int(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0])
+        except sqlite3.Error:
+            return 0
     finally:
         con.close()
 

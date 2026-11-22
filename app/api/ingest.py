@@ -20,7 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 
 from app.core.ingest import service as ingest
 from app.core.pending import service
-from app.core.bank import questions
+from app.core import question_store as questions
 from app.core.ingest.layout import router as layout_router
 from app.core.ingest.recognize import router as recognize_router
 from app.core.security import require_write_token

@@ -25,9 +25,9 @@ from pathlib import Path
 from typing import Any
 
 from app.core import wire
-from app.core.bank import service as bank
-from app.core.bank.engine import dedupe as bank_dedupe
-from app.core.bank.engine.codec import answer_from_storage
+from app.core import bank_client as bank
+from jzo_plugin_sdk import dedupe as bank_dedupe
+from app.core.bank_client import answer_from_storage
 from app.core.config import settings
 from app.core.pending.db import (
     PENDING_ASSET_URI_PREFIX,
@@ -139,15 +139,9 @@ def find_duplicate(provider_id: str, document: dict[str, Any],
     text_key = _text_key(document.get("type"), document.get("stem"), document.get("options"))
     target = _fingerprint(text_key, _pending_image_hashes(document, assets))
     try:
-        con = bank.connect(provider_id)
+        rows = bank.bank_rows_snapshot(provider_id)
     except bank.BankError:
         return ""
-    try:
-        rows = con.execute(
-            "SELECT id, type, stem, options, extensions FROM questions"
-        ).fetchall()
-    finally:
-        con.close()
     for row in rows:
         row_key = _text_key(row["type"], row["stem"], row["options"])
         if row_key != text_key:
@@ -341,15 +335,9 @@ def similarity_report(provider_id: str, document: dict[str, Any],
         "tier": str(tier or bank_dedupe.DEFAULT_TIER),
     }
     try:
-        con = bank.connect(provider_id)
+        rows = bank.bank_rows_snapshot(provider_id)
     except bank.BankError:
         return report
-    try:
-        rows = con.execute(
-            "SELECT id, type, stem, options, extensions, answer FROM questions"
-        ).fetchall()
-    finally:
-        con.close()
 
     report["scanned"] = len(rows)
     surface = bank_dedupe.surface_text(document.get("stem"), document.get("options"))

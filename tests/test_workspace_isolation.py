@@ -33,7 +33,7 @@ from unittest import mock
 from app.api import workspaces as workspaces_api
 from app.core.workspace.startup import startup_prefs
 from app.core import toml_io, wire
-from app.core.bank import provider as bank_provider
+from app.core import bank_provider
 from app.core.plugins import state as plugin_state
 from app.core.plugins.lifecycle import update as plugin_update
 from app.core import config, workspace_paths

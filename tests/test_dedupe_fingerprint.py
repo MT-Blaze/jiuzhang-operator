@@ -19,7 +19,7 @@ from __future__ import annotations
 import unittest
 
 from app.core.pending.dedupe import engine as dedupe
-from app.core.bank.engine import dedupe as bank_dedupe
+from jzo_plugin_sdk import dedupe as bank_dedupe
 
 PLACEHOLDER = bank_dedupe.SKELETON_PLACEHOLDER
 

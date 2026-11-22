@@ -96,15 +96,16 @@ def select_bank_db(stage: Path) -> Path | None:
     """挑出当前工作区的题库库：活跃 provider 优先，其次任意 banks/*.db。"""
     wanted = ""
     try:
-        from app.core.bank import provider as bank_provider
+        from app.core import bank_provider
 
         wanted = bank_provider.resolve().get("plugin_id") or ""
     except Exception:  # noqa: BLE001 - 发现层异常不该阻断备份
         wanted = ""
     if wanted:
-        candidate = stage / "banks" / f"{wanted}.db"
-        if candidate.is_file():
-            return candidate
+        for filename in (f"{wanted}.v2.db", f"{wanted}.db"):
+            candidate = stage / "banks" / filename
+            if candidate.is_file():
+                return candidate
     for candidate in sorted((stage / "banks").glob("*.db")):
         if candidate.is_file():
             return candidate
@@ -233,7 +234,7 @@ def build_manifest(workspace_id: str, stage_dir: Path) -> dict[str, Any]:
         question_count, hashes, user_version = question_hashes(bank)
         rel_bank = bank.relative_to(stage).as_posix()
         library = {
-            "plugin_id": bank.stem,
+            "plugin_id": bank.name.removesuffix(".db").removesuffix(".v2"),
             "path": rel_bank,
             "sha256": sha256_file(bank),
             "user_version": user_version,

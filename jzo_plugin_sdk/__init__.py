@@ -10,19 +10,32 @@ import importlib
 from typing import Any
 
 from .context import PluginContext
-from .errors import BackendUnavailable, EntryRejected
+from .errors import (
+    BackendUnavailable,
+    BankConflict,
+    BankError,
+    BankImportError,
+    BankNotFound,
+    EntryRejected,
+)
 
 __all__ = [
     "BackendUnavailable",
+    "BankConflict",
+    "BankError",
+    "BankImportError",
+    "BankNotFound",
     "EntryRejected",
     "PluginContext",
     "contract",
+    "documents",
     "media",
     "naming",
+    "questions",
     "require_write_token",
 ]
 
-_LAZY_MODULES = {"contract", "media", "naming", "security"}
+_LAZY_MODULES = {"contract", "documents", "media", "naming", "questions", "security"}
 
 
 def __getattr__(name: str) -> Any:

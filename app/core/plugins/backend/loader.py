@@ -24,6 +24,7 @@ from app.core.config import (
     current_workspace_id,
     load_current_workspace,
     plugins_dir,
+    root_data_dir,
     settings,
 )
 from app.core.plugins.registry import discover_plugins
@@ -165,6 +166,7 @@ class BackendRuntime:
             workspace_data_dir=Path(settings.data_dir),
             workspace_id=current_workspace_id(),
             host_version=__version__,
+            root_data_dir=Path(root_data_dir()),
             logger=logging.getLogger(f"jzo.plugin.{plugin_id}"),
         )
         service = factory(context)

@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from app.core import wire
-from app.core.bank import questions
-from app.core.bank import service as bank
+from app.core import question_store as questions
+from app.core import bank_client as bank
 from app.core.config import settings
 from app.core.content import pinyin
 

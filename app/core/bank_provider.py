@@ -1,4 +1,4 @@
-"""题库 provider 路由：底座认「当前活跃的题库插件」，不认死某个 ID。
+"""题库 provider 解析：底座认「当前活跃的题库插件」，不认死某个 ID。
 
 官方 ``org.jiuzhang.bank-engine`` 是**默认** provider（军令 #20 把数据引擎与
 视图插件拆开后，provider 只认无界面的引擎）。第三方只要装一个声明
@@ -12,7 +12,7 @@
    「插件坏了，底座还能用」（AGENTS §2），绝不静默换成别的插件。
 
 这里不解释题目结构、不碰数据库：题目读写仍由 ``app/core/bank/service.py`` 与
-``app/api/bank.py`` 按传入的 plugin_id 完成。
+``backend_client`` 按传入的 plugin_id 完成。
 """
 
 from __future__ import annotations

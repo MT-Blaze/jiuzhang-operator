@@ -22,9 +22,9 @@ import sqlite3
 from typing import Any
 
 from app.core import wire
-from app.core.bank import questions
-from app.core.bank import service as bank
-from app.core.bank.exam_name import compose_exam_name
+from app.core import question_store as questions
+from app.core import bank_client as bank
+from jzo_plugin_sdk.naming import compose_exam_name
 from app.core.pending.db import (
     GROUP_ITEM_SEP,
     GROUP_SEP,
@@ -341,7 +341,7 @@ def sync_approved_sources(batch_id: str, meta: dict[str, Any]) -> tuple[int, lis
     这一步是尽力而为：主库写不进去时如实报出来，绝不假装同步成功，
     也绝不因为主库暂时不可用就把池子里的同步一起回滚。
     """
-    from app.core.bank import provider as bank_provider
+    from app.core import bank_provider
 
     con = connect()
     try:

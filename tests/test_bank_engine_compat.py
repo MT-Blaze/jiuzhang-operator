@@ -1,0 +1,322 @@
+"""题库引擎 v2 兼容面契约：旧 ``/api/bank/*`` 与 ``/api/basket`` 落到插件引擎。
+
+钉六条：
+- v15 结构幂等：重复 ``ensure_bank`` 不改版本、不丢字典计数；
+- 契约 2.0 扩展字段（含 ``unit_pending`` / ``formula_pending``）逐字节往返；
+- 状态与修订号随题保存，删题是墓碑而非物理删除；
+- 看板、热力图、导入导出与大纲教材都从同一座库读，空库如实报 0；
+- HTTP 题篮与待审入库都走活跃 provider；
+- 插件缺席时底座照常起，题库读接口回 503 而不是 500。
+
+运行：``.venv/Scripts/python.exe -m unittest tests.test_bank_engine_compat``
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from app.core import bank_client as bank
+from app.core.config import settings
+from tests import bank_v2_support
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ID = bank_v2_support.PLUGIN_ID
+TOKEN = "bank-engine-compat-token"
+
+
+def _doc(stem: str = "兼容面探针题：已知 $x+1=2$，求 $x$。") -> dict:
+    return {
+        "type": "single_choice",
+        "stem": stem,
+        "difficulty": "L2",
+        "options": [
+            {"key": "A", "content": "$1$"},
+            {"key": "B", "content": "$2$"},
+            {"key": "C", "content": "$3$"},
+            {"key": "D", "content": "$4$"},
+        ],
+        "answer": {"kind": "choice", "choice_keys": ["A"], "final": "A"},
+        "solution": "移项得 $x=1$。",
+    }
+
+
+class _EngineCase(unittest.TestCase):
+    """一套临时工作区 + 一支真插件引擎；每条用例结束清掉登记能力。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self._saved = (settings.workspace_id, os.environ.get("JZO_DATA_DIR"),
+                       os.environ.get("JZO_PLUGINS_DIR"))
+        os.environ["JZO_DATA_DIR"] = self.tmp.name
+        os.environ["JZO_PLUGINS_DIR"] = str(bank_v2_support.plugin_source_dir())
+        settings.workspace_id = None
+        self.addCleanup(self._restore)
+        self.service = bank_v2_support.install()
+        self.addCleanup(bank_v2_support.uninstall)
+        self.db_path = bank_v2_support.engine_db_path()
+
+    def _restore(self) -> None:
+        workspace_id, data_dir, plugins = self._saved
+        settings.workspace_id = workspace_id
+        for key, value in (("JZO_DATA_DIR", data_dir), ("JZO_PLUGINS_DIR", plugins)):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def _create(self, document: dict | None = None, **kwargs):
+        return bank.create_question(PLUGIN_ID, document or _doc(), **kwargs)
+
+
+class SchemaVersionTest(_EngineCase):
+    def test_v15_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
+        first = bank.ensure_bank(PLUGIN_ID)
+        con = sqlite3.connect(self.db_path)
+        try:
+            version = int(con.execute("PRAGMA user_version").fetchone()[0])
+            counts = {
+                table: int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                for table in ("dim_knowledge_points", "dim_textbook_chapters",
+                              "dim_exam_directions", "dim_textbooks", "dim_schools")
+            }
+        finally:
+            con.close()
+        self.assertEqual(15, version)
+        self.assertFalse(first["created"])
+        self.assertGreater(counts["dim_textbooks"], 0)
+
+        second = bank.ensure_bank(PLUGIN_ID)
+        self.assertFalse(second["created"])
+        con = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(15, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            for table, expected in counts.items():
+                actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                self.assertEqual(expected, actual, table)
+        finally:
+            con.close()
+
+
+class ExtensionRoundTripTest(_EngineCase):
+    def test_editor_pending_extensions_round_trip_without_json_columns(self) -> None:
+        document = _doc("扩展字段往返题：$a^2+b^2=c^2$。")
+        document["extensions"] = {
+            "org.jiuzhang.editor": {
+                "formula_pending": True,
+                "unit_pending": [
+                    {"unit": "cm", "raw": "厘米"},
+                    {"unit": "m^2", "raw": "平方米"},
+                ],
+            },
+            "com.example.deep": {"flag": False, "items": [1, "二", None]},
+        }
+        created = self._create(document)
+        loaded = bank.get_question(PLUGIN_ID, created["id"])
+        self.assertEqual(document["extensions"], loaded["extensions"])
+        # 同一题再写一次普通字段，扩展必须原样保留
+        updated = bank.update_question(PLUGIN_ID, created["id"],
+                                       {"stem": document["stem"] + "（改）"})
+        self.assertEqual(document["extensions"], updated["extensions"])
+
+
+class StatusRevisionTombstoneTest(_EngineCase):
+    def test_revision_bumps_and_delete_is_a_tombstone(self) -> None:
+        created = self._create(_doc("墓碑题：$2x=4$。"))
+        self.assertEqual("published", created["meta"]["status"])
+        self.assertEqual(1, created["meta"]["revision"])
+
+        updated = bank.update_question(PLUGIN_ID, created["id"],
+                                       {"stem": "墓碑题改：$2x=4$，求 $x$。"})
+        self.assertEqual(2, updated["meta"]["revision"])
+
+        bank.delete_question(PLUGIN_ID, created["id"])
+        with self.assertRaises(bank.BankNotFound):
+            bank.get_question(PLUGIN_ID, created["id"])
+        items, total = bank.list_questions(PLUGIN_ID)
+        self.assertEqual(0, total)
+        self.assertEqual([], items)
+
+        con = sqlite3.connect(self.db_path)
+        try:
+            row = con.execute(
+                "SELECT deleted_at, revision FROM questions WHERE id = ?",
+                (created["id"],),
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row, "删题留行，ID 不许复用")
+        self.assertTrue(str(row[0] or ""))
+        self.assertEqual(2, int(row[1]))
+
+
+class DashboardAndTransferTest(_EngineCase):
+    def test_dashboard_and_heatmap_share_the_engine_counts(self) -> None:
+        self._create(_doc("看板题一：$1+1=2$。"))
+        self._create(_doc("看板题二：$2+2=4$。"))
+        stats = bank.dashboard_stats(PLUGIN_ID)
+        self.assertEqual(2, stats["total_questions"])
+        self.assertEqual(2, stats["today_added"])
+        heat = bank.daily_counts(PLUGIN_ID, days=7)
+        self.assertEqual(7, len(heat))
+        self.assertEqual(2, sum(item["count"] for item in heat))
+
+    def test_export_and_import_round_trip(self) -> None:
+        document = _doc("导入导出题：$\\frac12+\\frac12=1$。")
+        created = self._create(document)
+        exported = bank.export_documents(PLUGIN_ID)
+        self.assertEqual([created["id"]], [item["id"] for item in exported])
+        self.assertEqual(document["stem"], exported[0]["stem"])
+
+        report = bank.import_questions(PLUGIN_ID, exported, mode="skip")
+        self.assertEqual(1, report["total"])
+        self.assertEqual(0, report["imported"])
+        self.assertEqual(1, report["skipped"])
+        self.assertEqual(0, report["dropped_topics"])
+
+    def test_textbooks_and_outline_are_not_empty(self) -> None:
+        books = bank.textbooks(PLUGIN_ID)
+        self.assertTrue(books)
+        self.assertTrue(any(item.get("is_default") for item in books))
+        topics = bank.topics(PLUGIN_ID)
+        self.assertIsInstance(topics, list)
+        self.assertTrue(topics)
+
+
+class _HttpCase(unittest.TestCase):
+    plugin = True
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.data_dir = root / "data"
+        cls.plugins_dir = root / "plugins"
+        cls.data_dir.mkdir(parents=True, exist_ok=True)
+        cls.plugins_dir.mkdir(parents=True, exist_ok=True)
+        if cls.plugin:
+            source = bank_v2_support.plugin_source_dir() / PLUGIN_ID
+            if not source.is_dir():
+                raise unittest.SkipTest(f"找不到插件源码：{source}")
+            shutil.copytree(source, cls.plugins_dir / PLUGIN_ID,
+                            ignore=shutil.ignore_patterns("__pycache__", "dev", "*.pyc"))
+        cls.port = _free_port()
+        env = os.environ.copy()
+        env["JZO_DATA_DIR"] = str(cls.data_dir)
+        env["JZO_PLUGINS_DIR"] = str(cls.plugins_dir)
+        env["JZO_LOCAL_TOKEN"] = TOKEN
+        env["JZO_POOL_ADMIT_DISABLED"] = "1"
+        cls.process = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
+             "--port", str(cls.port), "--log-level", "warning"],
+            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if cls.process.poll() is not None:
+                output = cls.process.stdout.read() if cls.process.stdout else ""
+                raise RuntimeError("服务提前退出：\n" + output)
+            try:
+                with urllib.request.urlopen(cls.base + "/healthz", timeout=0.5) as response:
+                    if response.status == 200:
+                        return
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                time.sleep(0.1)
+        raise RuntimeError("服务未在 30 秒内就绪")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.process.terminate()
+        try:
+            cls.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            cls.process.kill()
+        if cls.process.stdout is not None:
+            cls.process.stdout.close()
+        cls.tmp.cleanup()
+
+    def _request(self, path: str, method: str = "GET",
+                 body: dict | None = None) -> tuple[int, object]:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        request = urllib.request.Request(self.base + path, data=data, method=method)
+        request.add_header("Accept", "application/json")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+            request.add_header("X-JZO-Token", TOKEN)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                raw = response.read()
+                return response.status, (json.loads(raw.decode("utf-8")) if raw else None)
+        except urllib.error.HTTPError as error:
+            raw = error.read()
+            return error.code, (json.loads(raw.decode("utf-8")) if raw else None)
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+class InstalledHttpTest(_HttpCase):
+    def test_bank_routes_and_basket_use_the_engine(self) -> None:
+        status, books = self._request("/api/bank/textbooks")
+        self.assertEqual(200, status, books)
+        self.assertTrue(books["items"])
+        status, stats = self._request("/api/bank/dashboard/stats")
+        self.assertEqual(200, status, stats)
+        self.assertEqual(0, stats["total_questions"])
+
+        status, basket = self._request("/api/basket", "POST", {"plugin_id": PLUGIN_ID, "ids": []})
+        self.assertEqual(400, status, "空 ids 必须 400，不能 500")
+        status, basket = self._request("/api/basket")
+        self.assertEqual(200, status, basket)
+        self.assertEqual(0, basket["total"])
+
+    def test_pending_approve_writes_through_the_provider(self) -> None:
+        status, created = self._request(
+            "/api/pending/batches", "POST",
+            {"questions": [{"question": _doc("待审入库探针：$3x=9$。")}],
+             "origin": "bank-engine-compat"},
+        )
+        self.assertEqual(201, status, created)
+        pending_id = created["saved_ids"][0]
+        status, approved = self._request(f"/api/pending/items/{pending_id}/approve", "POST", {})
+        self.assertEqual(200, status, approved)
+
+        status, listing = self._request(f"/api/bank/plugins/{PLUGIN_ID}/questions")
+        self.assertEqual(200, status, listing)
+        self.assertEqual(1, listing["total"])
+        self.assertEqual("待审入库探针：$3x=9$。", listing["items"][0]["stem"])
+
+
+class MissingPluginHttpTest(_HttpCase):
+    plugin = False
+
+    def test_bank_reads_are_503_not_500(self) -> None:
+        self.assertEqual(200, self._request("/healthz")[0])
+        for path in ("/api/bank/textbooks", "/api/bank/dashboard/stats",
+                     f"/api/bank/plugins/{PLUGIN_ID}/questions"):
+            status, body = self._request(path)
+            self.assertEqual(503, status, (path, body))
+        provider = self._request("/api/bank/provider")[1]
+        self.assertFalse(provider["installed"])
+        self.assertEqual(200, self._request("/api/basket")[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

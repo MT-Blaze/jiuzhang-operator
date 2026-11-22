@@ -30,9 +30,9 @@ from app.core import wire
 from app.core.pending import assets
 from app.core.pending.batch import batches
 from app.core.pending.dedupe import engine as dedupe
-from app.core.bank import questions
-from app.core.bank import service as bank
-from app.core.bank.engine import dedupe as bank_dedupe
+from app.core import question_store as questions
+from app.core import bank_client as bank
+from jzo_plugin_sdk import dedupe as bank_dedupe
 from app.core.pending.db import (
     PENDING_ASSET_URI_PREFIX,
     POOL_ID_RE,

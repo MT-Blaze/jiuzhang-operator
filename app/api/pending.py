@@ -19,8 +19,9 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from app.core.pending import service
 from app.core.pending.dedupe import engine as dedupe
 from app.core.pending.pool import service as pool
-from app.core.bank import provider, questions
-from app.core.bank import service as bank
+from app.core import bank_provider as provider
+from app.core import bank_client as bank
+from app.core import question_store as questions
 from app.core.pending.db import BATCH_ID_RE
 from app.core.security import require_write_token
 from jzo_plugin_sdk import BackendUnavailable, EntryRejected

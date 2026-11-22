@@ -30,10 +30,11 @@ def approve_engine(
     except BaseException:
         restore_assets(mapping)
         raise
-    finished = finish_pending(item, pending_id, created.id)
+    question_id = str(created["id"])
+    finished = finish_pending(item, pending_id, question_id)
     return {
         "pending_id": pending_id,
-        "question_id": created.id,
+        "question_id": question_id,
         "created": True,
         "overwritten": False,
         "merged_solution": False,

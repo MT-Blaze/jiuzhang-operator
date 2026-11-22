@@ -7,12 +7,12 @@
 
 from __future__ import annotations
 
-from app.core import wire  # noqa: E402
 import io
+import json
 import zipfile
 from typing import Any
 
-from app.core.contract import CONTRACT_VERSION
+from jzo_plugin_sdk.contract import CONTRACT_VERSION
 
 BUNDLE_FORMAT = "jiuzhang.question.bundle"
 BUNDLE_FORMAT_VERSION = "1.0"
@@ -55,10 +55,10 @@ def parse_bundle(raw: bytes, filename: str = "") -> list[dict[str, Any]]:
     documents: list[dict[str, Any]] = []
     for name, blob in members:
         try:
-            payload = wire.loads(blob.decode("utf-8-sig"))
+            payload = json.loads(blob.decode("utf-8-sig"))
         except UnicodeDecodeError as exc:
             raise TransferError(f"{name} 不是 UTF-8 文本") from exc
-        except wire.JSONDecodeError as exc:
+        except ValueError as exc:
             raise TransferError(f"{name} 不是合法的 JSON：{exc}") from exc
         documents.extend(_extract_documents(payload, name))
     if not documents:

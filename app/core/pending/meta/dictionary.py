@@ -21,7 +21,7 @@ from typing import Any
 
 from app.core import wire
 from app.core.pending import db
-from app.core.bank import questions
+from app.core import question_store as questions
 from app.core.ai.platform import client as ai_client
 from app.core.content import pinyin
 

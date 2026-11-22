@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core import wire
-from app.core.bank import questions
+from app.core import question_store as questions
 from app.core.pending.db import (
     BATCH_ID_RE,
     PENDING_ID_RE,

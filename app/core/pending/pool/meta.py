@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.bank import service as bank
+from app.core import bank_client as bank
 from app.core.pending.db import PendingError
 
 SOURCE_TITLE_FIELD = "paper_title"

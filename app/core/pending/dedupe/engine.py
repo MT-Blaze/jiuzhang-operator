@@ -18,9 +18,9 @@ import threading
 from typing import Any
 
 from app.core import wire
-from app.core.bank import questions
-from app.core.bank import service as bank
-from app.core.bank.engine import dedupe as bank_dedupe
+from app.core import question_store as questions
+from app.core import bank_client as bank
+from jzo_plugin_sdk import dedupe as bank_dedupe
 from app.core.pending.batch.batches import batch_row
 from app.core.pending.db import PendingNotFound, connect
 
@@ -84,14 +84,7 @@ def bank_rows_snapshot(provider_id: str) -> list[Any]:
     这与 :func:`find_duplicate` 的单条实时判定口径不同——那边吞异常只是「这次没比出同题」，
     这边吞异常是「清单少了一整类」，性质不同。
     """
-    con = bank.connect(provider_id)
-    try:
-        rows = con.execute(
-            "SELECT id, type, stem, options, extensions, answer FROM questions"
-        ).fetchall()
-    finally:
-        con.close()
-    return list(rows)
+    return list(bank.bank_rows_snapshot(provider_id))
 
 
 def batch_duplicate_groups(batch_id: str, provider_id: str, *,
@@ -614,13 +607,7 @@ def bank_rows_for_candidates(provider_id: str) -> list[Any]:
     连接异常**原样往上抛**（与 :func:`bank_rows_snapshot` 同一纪律）：主库读不通
     时调用方要落 ``failed``「初查失败、可重试」，绝不能把它当成「主库没有重复」。
     """
-    con = bank.connect(provider_id)
-    try:
-        return con.execute(
-            "SELECT id, type, stem, options, extensions, answer FROM questions"
-        ).fetchall()
-    finally:
-        con.close()
+    return list(bank.bank_rows_for_candidates(provider_id))
 
 
 def pooled_counts(con: Any = None) -> dict[str, int]:
@@ -729,7 +716,7 @@ def warm_dedupe_scan(batch_id: str, *, admit: bool = True) -> None:
     """
     provider_id = ""
     try:
-        from app.core.bank import provider as bank_provider
+        from app.core import bank_provider
 
         provider_id = str(bank_provider.resolve().get("plugin_id") or "")
     except Exception as error:  # 只作降级：取不到题库就把空 id 交给下游的 failed 分支

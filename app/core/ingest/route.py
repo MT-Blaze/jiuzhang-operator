@@ -68,7 +68,7 @@ def ledger_progress(ledger: dict[str, Any], text: str, level: str = "info") -> N
 
 def failure_reason(error: BaseException, fallback: str) -> str:
     """成因翻成人话：质检拒收有固定口径，其余异常按步骤给兜底句。"""
-    from app.core.bank import questions
+    from app.core import question_store as questions
 
     if isinstance(error, questions.QuestionValidationError):
         return "识别结果没通过题目质检（缺必填字段），已留占位，可对着原卷补录"
@@ -79,7 +79,7 @@ def failure_detail(error: BaseException) -> str:
     """完整现场：质检拒收给 ValidationError 原文，其余给异常原文＋堆栈尾段。"""
     import traceback
 
-    from app.core.bank import questions
+    from app.core import question_store as questions
 
     if isinstance(error, questions.QuestionValidationError):
         return "QuestionValidationError: " + "；".join(error.errors)

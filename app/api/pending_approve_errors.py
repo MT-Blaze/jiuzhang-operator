@@ -6,8 +6,8 @@ from fastapi import HTTPException
 
 from jzo_plugin_sdk import BackendUnavailable, EntryRejected
 from app.core.pending import service
-from app.core.bank import questions
-from app.core.bank import service as bank
+from app.core import question_store as questions
+from app.core import bank_client as bank
 
 
 def approve_error(exc: Exception) -> HTTPException:

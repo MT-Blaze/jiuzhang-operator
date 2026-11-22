@@ -15,3 +15,4 @@ class PluginContext:
     workspace_id: str
     host_version: str
     logger: logging.Logger
+    root_data_dir: Path | None = None

@@ -16,23 +16,19 @@ _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 
 import os
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from app.api import workspaces
+from app.core import bank_client as bank
 from app.core import toml_io
-from app.core.bank import service as bank
 from app.core.config import settings
+from tests import bank_v2_support
 
 ROOT = Path(__file__).resolve().parents[1]
-from app.core.config import plugin_source_root  # noqa: E402
-
-PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
-PLUGIN_ID = "org.jiuzhang.bank-engine"
-TB_A = "tb_aaaaaaaa"
-TB_B = "tb_bbbbbbbb"
+PLUGIN_SOURCE_DIR = bank_v2_support.plugin_source_dir()
+PLUGIN_ID = bank_v2_support.PLUGIN_ID
 
 
 class ActiveTextbookTest(unittest.TestCase):
@@ -46,19 +42,12 @@ class ActiveTextbookTest(unittest.TestCase):
         settings.workspace_id = "ws_probe"
         self.addCleanup(self._restore)
 
-        bank.init_bank(PLUGIN_ID)
-        now = "2026-10-24T00:00:00+08:00"
-        con = sqlite3.connect(Path(self.tmp.name) / "workspaces" / "ws_probe"
-                              / "banks" / f"{PLUGIN_ID}.db")
-        try:
-            con.executemany(
-                "INSERT INTO textbooks (id, name, publisher, edition, is_default, created_at, updated_at)"
-                " VALUES (?, ?, '', '', ?, ?, ?)",
-                [(TB_A, "人教A版", 1, now, now), (TB_B, "苏教版", 0, now, now)],
-            )
-            con.commit()
-        finally:
-            con.close()
+        bank_v2_support.install()
+        self.addCleanup(bank_v2_support.uninstall)
+        items = bank.textbooks(PLUGIN_ID)
+        self.default_id = next(item["id"] for item in items if item["is_default"])
+        self.other_id = next(item["id"] for item in items
+                             if item["id"] != self.default_id)
         self.registry = Path(self.tmp.name) / "workspaces.toml"
         self._write_registry("")
 
@@ -79,16 +68,16 @@ class ActiveTextbookTest(unittest.TestCase):
         ]})
 
     def test_01_workspace_choice_wins(self) -> None:
-        self._write_registry(TB_B)
-        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), TB_B)
+        self._write_registry(self.other_id)
+        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), self.other_id)
 
     def test_02_missing_choice_falls_back_to_library_default(self) -> None:
         self._write_registry("")
-        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), TB_A)
+        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), self.default_id)
 
     def test_03_stale_choice_falls_back_to_library_default(self) -> None:
         self._write_registry("tb_ffffffff")
-        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), TB_A,
+        self.assertEqual(workspaces.active_textbook_id(PLUGIN_ID), self.default_id,
                          "登记了库里不存在的版本时必须回落默认，不能把树清空")
 
 

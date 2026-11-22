@@ -21,7 +21,6 @@ import zipfile
 from pathlib import Path
 
 from app.core import toml_io
-from app.core.bank.engine import query as bank_query
 from app.core.plugins.contract import suite as plugin_suite
 from app.core.plugins.lifecycle import install as plugin_install
 from app.core.plugins.registry import discover_plugins
@@ -147,10 +146,6 @@ class SuiteInstallTest(SuiteCase):
         ]
         self.assertEqual([], visible, "纯引擎不再在左栏占位")
         self.assertEqual([], report["dependency_blocked"])
-
-        items, total = bank_query.list_questions(ENGINE)
-        self.assertEqual([], items, "干净环境题库应为空，但引擎必须能正常读")
-        self.assertEqual(0, total)
 
     def test_suite_member_missing_from_payload_is_rejected_without_residue(self) -> None:
         data = self._suite_zip([ENGINE], payload_members=[])
