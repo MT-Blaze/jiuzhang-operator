@@ -221,20 +221,19 @@
                 <section class="pl-pull st-block" id="index" aria-labelledby="pl-pull-title">
                   <h2 id="pl-pull-title">在线插件索引</h2>
                   <p class="st-note">
-                    默认预填官方插件仓库 <code>jiuzhang-plugins</code> 索引的国内可达镜像（gh-proxy 反代）。
-                    主源失败时会自动切换 ghfast / jsDelivr 等备用镜像；改成第三方地址后，底座只访问那一个，不替你换源。
+                    输入框默认留空，填入你信任的 TOML 或 JSON 索引地址后再点【拉取清单】。
+                    底座只访问你填的那一个地址，不预填、不内置官方地址，也不替你换源。
                   </p>
                   <form class="pl-form" id="plIndexForm">
                     <label class="q-field pl-url-field">
-                      <span>索引地址（http/https，默认官方国内镜像，可改）</span>
+                      <span>索引地址（http/https）</span>
                       <input
                         id="plIndexUrl"
                         type="url"
                         inputmode="url"
                         autocomplete="off"
                         spellcheck="false"
-                        value="https://gh-proxy.com/https://raw.githubusercontent.com/MT-Blaze/jiuzhang-plugins/main/plugins.json"
-                        placeholder="https://你的国内镜像或自建静态托管/plugins.json"
+                        placeholder="https://你的索引地址/plugins.json"
                       >
                     </label>
                     <div class="pl-form-actions">

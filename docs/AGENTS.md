@@ -27,7 +27,7 @@
 - 前端插件必须运行在沙箱 iframe 中；宿主负责 HTML 净化、资源解析、公式渲染与降级。插件不得假设自己与宿主同源。
 - 底座必须做到“插件坏了，底座还能用”：加载失败、渲染超时、连续报错都要有兜底渲染与隔离记录，不得让单个插件拖垮整个界面。
 - 插件契约的唯一事实来源是 [PLUGIN_SPEC.md](PLUGIN_SPEC.md)；实现与契约不一致时，以契约为准并修正实现。
-- **白嫖不可撤销**：个人版永久开源免费，底座与所有插件一律免注册、免卡密、无签名/摘要校验、无联网回连校验、无远程禁用（PLUGIN_SPEC §1.1）。插件格式统一为主流**纯 zip，解压即用**，禁止 `.jzo` 之类专属后缀（PLUGIN_SPEC §1.2）。底座也不得新增授权校验类 Host API。**出网铁律（2026-10-23 主公裁决，逐字生效）：底座严禁后台静默自动拉取。但允许用户手动点击【一键更新全部】按钮后，触发单次批量下载。** 换言之：任何一次出网都必须由界面上的当场点击发起，绝不做定时器轮询、绝不在启动时顺手拉、绝不跨条目批量抓取（「一键」只覆盖用户勾选/清单上明示有更新的条目）。允许的出网口子只有三个，且都必须由用户当场点击发起：①「插件索引」页（`static/plugins.html`）的索引拉取——输入框默认预填官方插件仓库 `jiuzhang-plugins` 的 `plugins.json` 的 gh-proxy 国内可达镜像直链，该次拉取失败时按 ghfast → jsDelivr → fastly.jsDelivr → Raw 的官方序列自动换源重试（仅限官方地址，用户改过的自定义地址不自动换源）；用户可当场改掉，点【拉取清单】才发只读 GET，不解压、不执行（PLUGIN_SPEC §1.3）；② 用户点某条目【在线安装】时，按该条目 `zip_url`（失败时按该条目 `mirrors`）只下载那一个 zip，走与本机拖装完全同款的校验落地，失败零残留（PLUGIN_SPEC §1.4）；③ 更新双轨（PLUGIN_SPEC §1.5）——用户点【检查更新】才拉清单比对版本号，用户点【更新】/【一键更新全部插件】才下载对应 zip；插件更新只解压覆盖 `plugins/<id>/` 代码目录，**严禁触碰 `data/` 目录**（工作区的物理题库是老师的财产），底座自更新走 `update.bat` 临时脚本（结束自身 → 覆盖文件并保护 `data/`、`.venv/`、`.git/` → 重启），重启后若仍有待更新插件则接着自动补齐（此续更只消费本机状态文件里用户上一轮亲手点选的清单，不再新增出网口子以外的下载源）。
+- **白嫖不可撤销**：个人版永久开源免费，底座与所有插件一律免注册、免卡密、无签名/摘要校验、无联网回连校验、无远程禁用（PLUGIN_SPEC §1.1）。插件格式统一为主流**纯 zip，解压即用**，禁止 `.jzo` 之类专属后缀（PLUGIN_SPEC §1.2）。底座也不得新增授权校验类 Host API。**出网铁律（2026-10-23 主公裁决，逐字生效）：底座严禁后台静默自动拉取。但允许用户手动点击【一键更新全部】按钮后，触发单次批量下载。** 换言之：任何一次出网都必须由界面上的当场点击发起，绝不做定时器轮询、绝不在启动时顺手拉、绝不跨条目批量抓取（「一键」只覆盖用户勾选/清单上明示有更新的条目）。允许的出网口子只有三个，且都必须由用户当场点击发起：①「插件索引」页（`static/plugins.html`）的索引拉取——输入框默认留空，由用户当场填入 TOML/JSON 索引地址；底座不预填、不内置任何官方地址或镜像，也只访问用户填的那一个地址（不自动换源），点【拉取清单】才发只读 GET，不解压、不执行（PLUGIN_SPEC §1.3）；② 用户点某条目【在线安装】时，按该条目 `zip_url`（失败时按该条目 `mirrors`）只下载那一个 zip，走与本机拖装完全同款的校验落地，失败零残留（PLUGIN_SPEC §1.4）；③ 更新双轨（PLUGIN_SPEC §1.5）——用户点【检查更新】才拉清单比对版本号，用户点【更新】/【一键更新全部插件】才下载对应 zip；插件更新只解压覆盖 `plugins/<id>/` 代码目录，**严禁触碰 `data/` 目录**（工作区的物理题库是老师的财产），底座自更新走 `update.bat` 临时脚本（结束自身 → 覆盖文件并保护 `data/`、`.venv/`、`.git/` → 重启），重启后若仍有待更新插件则接着自动补齐（此续更只消费本机状态文件里用户上一轮亲手点选的清单，不再新增出网口子以外的下载源）。
 
 ## 3. 数据契约
 
@@ -152,7 +152,7 @@
 1. 铁律一干净房间：diff 中不得有任何来自旧项目的逐字内容。
 2. 铁律二插件化：插件侧 `fetch(` / `parent.document` / `localStorage` 命中必须为 0；插件不得直连数据库、文件系统、环境变量；插件间不得直接调用。
 3. 出网铁律：任何出网必须由界面当场点击发起，禁止定时器轮询与启动时顺手拉。
-4. 本地 `plugins.toml` 与兄弟仓库 `E:/jiuzhang/jiuzhang-plugins/plugins.json` 的条目集合、版本号、镜像描述必须语义一致（`tools/sync_plugin_index.py` 同步、`scripts/check_plugin_index_parity.py` 校验）；官方插件清单以 `tools/sync_plugin_index.py` 的 `PLUGIN_DIRS` 为准。
+4. 底座不随包发布插件索引：仓库与发行包都不得含 `plugins.toml`，代码/页面里不得内置官方索引地址、镜像或插件 zip 地址。插件清单只由插件仓库发布，底座只认用户当场填入的地址。
 5. 版本单一事实源 `app/__init__.py`；`plugin.toml` 顶层 `id` == 目录名、无 `backend`、必带 Apache-2.0 `LICENSE`。
 6. `data/` 是用户财产，底座可写范围仅 `data/update_state.toml` 与 `data/workspaces/<id>/*.toml`。
 7. 测试只能用 `.venv` 解释器逐模块跑；禁止 pytest、禁止 `unittest discover`（零用例假通过）。
@@ -177,9 +177,8 @@
 | `.venv\Scripts\python.exe tools\audit_code.py` | 静态红线（基线 ERROR 0 / WARN 34 / INFO 3） |
 | `.venv\Scripts\python.exe tools\<名>_probe.py` | 真机探针，产物 `.system_generated/<探针名>/<tag>/probe.toml` + 截图 |
 | `.venv\Scripts\python.exe tools\build_plugin.py --all` | 打插件 zip（写 `dist/`） |
-| `build_release.bat` | 打底座纯净包（写 `dist/`，同时产出稳定名 `jiuzhang-operator.zip`；不含 `plugins/`、`data/`、`tests`/`tools`/`.qoder`） |
+| `build_release.bat` | 打底座纯净包（写 `dist/`，同时产出稳定名 `jiuzhang-operator.zip`；不含 `plugins/`、`plugins.toml`、`data/`、`tests`/`tools`/`.qoder`） |
 | `.venv\Scripts\python.exe tools\clean_for_release.py --dry-run` | 发版前大扫除预演；**不带 `--dry-run` 会真删并跑 `git gc`，须主公当场授权** |
-| `.venv\Scripts\python.exe tools\sync_plugin_index.py` | 同步两份插件索引（需兄弟仓库 `E:/jiuzhang/jiuzhang-plugins` 存在） |
 
 环境坑（每条都有过返工）：① `unittest discover` 零用例假通过；② `.bat` 非 ASCII 或非 CRLF 会哑弹；③ Git Bash 的 `find.exe` 抢占 PATH 会中断批处理；④ 无控制台时 `timeout`/`echo` 不可靠；⑤ `tools/verify_bank_empty.py` 曾写死 `E:\jiuzhang-operator` 盘符（已改为按 `__file__` 推导）；⑥ 探针需 playwright + chromium；`playwright` 已于 2026-11-18 主公拍板补入 `requirements.txt`（不钉版，首次安装时钉版）；⑦ 4 支探针手依 8765/8777（console_panel/fold/split/tab_group，2026-11-18 实测）、2 支写死 `dev-token-2026`，而底座令牌是一次性轮换——新探针禁止写死端口与令牌；⑧ 禁止 `taskkill /F /IM python.exe`；⑨ `JZO_LOCAL_TOKEN` 非空即令整套轮换失效；⑩ 工作树里他人的在途改动不得 stage/恢复。
 

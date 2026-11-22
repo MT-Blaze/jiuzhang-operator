@@ -118,11 +118,10 @@ def load_index_cache() -> dict[str, Any] | None:
         )
     except (plugin_index.IndexRejected, ValueError):
         return None
-    merged = plugin_index.merge_bundled_entries(parsed)
     return {
-        "entries": merged["entries"],
-        "host": merged.get("host"),
-        "host_rejected": merged.get("host_rejected", ""),
+        "entries": parsed["entries"],
+        "host": parsed.get("host"),
+        "host_rejected": parsed.get("host_rejected", ""),
         "source_host": str(payload.get("source_host") or ""),
         "source_url": str(payload.get("source_url") or ""),
         "saved_at": str(payload.get("saved_at") or ""),

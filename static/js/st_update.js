@@ -186,7 +186,7 @@
     var url = upIndexUrl && upIndexUrl.value ? upIndexUrl.value.trim() : "";
     upBusy(true, url ? "正在按索引地址检查更新…" : "正在用本机索引缓存检查更新…");
     upLine(url ? "检查更新：拉取索引 " + url : "检查更新：使用本机索引缓存（未出网）");
-    apiCall("/api/plugins/update/check", "POST", url ? { url: url, allow_mirrors: true } : {})
+    apiCall("/api/plugins/update/check", "POST", url ? { url: url } : {})
       .then(function (body) {
         upRows = (body && body.plugins) || [];
         upHostRow = (body && body.host) || null;

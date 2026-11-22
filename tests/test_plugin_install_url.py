@@ -34,8 +34,6 @@ sys.path.insert(0, str(ROOT))
 
 from app.core import toml_io  # noqa: E402
 from app.core.plugins.contract import manifests  # noqa: E402
-from app.core.plugins.index import catalog as plugin_index  # noqa: E402
-from app.core.plugins.index import sources as plugin_sources  # noqa: E402
 from app.core.plugins.lifecycle.download import (  # noqa: E402
     download_plugin_zip,
     download_plugin_zip_sources,
@@ -48,7 +46,6 @@ TOKEN = "install-url-test-token"
 ONLINE_PROBE_ID = "org.jiuzhang.online-probe"
 DEMO_ID = "org.jiuzhang.demo-bank"
 TEMPLATE_ID = "org.example.template"
-OFFICIAL_PRIMARY = plugin_sources.OFFICIAL_INDEX_PRIMARY
 
 
 def _write_online_probe_zip(target: Path) -> None:
@@ -80,30 +77,8 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-class OfficialIndexFileTest(unittest.TestCase):
-    """主仓库根 plugins.toml 是官方索引的本地镜像，必须与插件仓库口径一致且不夹带 zip。"""
-
-    def test_01_root_plugins_json_parses_with_zero_rejections(self) -> None:
-        payload = toml_io.load(ROOT / "plugins.toml", {})
-        parsed = plugin_index.parse_index(payload)
-        self.assertEqual(parsed["rejected"], [])
-        ids = [entry["id"] for entry in parsed["entries"]]
-        self.assertNotIn("org.jiuzhang.placeholder", ids)
-        self.assertIn("org.jiuzhang.editor", ids)
-        # v0.8.0 清理历史包袱：示例题库 demo-bank 不再进官方索引
-        self.assertNotIn(DEMO_ID, ids)
-
-    def test_02_official_entries_use_plugin_repo_mirrors(self) -> None:
-        """v0.5.2：索引与 zip 全部指向独立插件仓库，主地址走 gh-proxy。"""
-        payload = toml_io.load(ROOT / "plugins.toml", {})
-        self.assertTrue(payload["entries"], "官方索引不应为空")
-        for entry in payload["entries"]:
-            self.assertTrue(entry["zip_url"].startswith("https://gh-proxy.com/"))
-            self.assertIn("MT-Blaze/jiuzhang-plugins/main/plugins/", entry["zip_url"])
-            self.assertTrue(entry["zip_url"].endswith(".zip"))
-            self.assertGreaterEqual(len(entry["mirrors"]), 2)
-            self.assertTrue(any("ghfast.top" in item for item in entry["mirrors"]))
-            self.assertTrue(any("cdn.jsdelivr.net" in item for item in entry["mirrors"]))
+class ExamplePluginContractTest(unittest.TestCase):
+    """示例插件包必须开箱过契约；底座不再随包发布任何官方索引。"""
 
     def test_03b_demo_plugin_zip_passes_full_plugin_contract(self) -> None:
         """示例题库包也要能过全套契约——它是插件仓库里第一个真实可装条目。"""
@@ -153,13 +128,6 @@ class OfficialIndexFileTest(unittest.TestCase):
         id_re = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
         for sample in ("p1_m0k3x9", "p12_zzzz"):
             self.assertTrue(id_re.match(sample), sample)
-
-    def test_04_index_page_prefills_official_primary(self) -> None:
-        html = (ROOT / "static" / "plugins.html").read_text(encoding="utf-8")
-        self.assertIn('value="%s"' % OFFICIAL_PRIMARY, html)
-        self.assertIn("拉取清单", html)
-        self.assertIn("在线安装", html)
-        self.assertIn("备用镜像", html)
 
     def test_05_frontend_install_wiring(self) -> None:
         js = (ROOT / "static" / "js" / "plugins.js").read_text(encoding="utf-8")

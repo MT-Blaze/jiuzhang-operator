@@ -54,7 +54,7 @@ description: 九章算子测试、探针、像素证据与提交流程约束。�
 
 | 档 | 命令 | 何时跑 | 内容 |
 |---|---|---|---|
-| 快门禁 | `bash scripts/check-quick-gate.sh` | **每个阶段收尾** | 命名 + 插件三查 + 插件包结构只读校验 + 两份索引语义一致与契约校验 + `audit_code` + `test_version_consistency` |
+| 快门禁 | `bash scripts/check-quick-gate.sh` | **每个阶段收尾** | 命名 + 插件三查 + 插件包结构只读校验 + `audit_code` + `test_version_consistency` |
 | 收尾门禁 | `bash scripts/check-release-gate.sh` | **发版收口前** | 快门禁全部 + `tools/run_all_tests.py` 全模块 + `scripts/check-probe-reports.sh` |
 
 - **[L0] 门禁不绿 = 未完成**，不许用"应该能过"的描述代替 rc。

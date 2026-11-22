@@ -18,7 +18,7 @@ description: 九章算子的全量回归与证据采集动线：快门禁 → �
 ## 步骤
 
 1. **先看在途状态**：`git status --short`——分清「已完成未提交」与真欠账；他人的在途改动不 stage、不恢复、不修，以当次实测快照为准（不照抄旧快照）。
-2. **快门禁**：`bash scripts/check-quick-gate.sh`，记录 6 项里哪项红。
+2. **快门禁**：`bash scripts/check-quick-gate.sh`，记录 5 项里哪项红。
 3. **逐模块单测**：
    - **默认只跑改动沾到的测试模块（逐个 unittest）＋快门禁；全量仅在大面积/契约级改动、发版收口、或主公点名时跑。不绿不 commit 不变（绿＝定向＋门禁绿）。2026-11-18 主公拍板。**
    - 单模块：`.venv/Scripts/python.exe -m unittest tests.<模块名>`

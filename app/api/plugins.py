@@ -203,20 +203,18 @@ def install_plugin_from_url(payload: dict[str, Any] = Body(...)) -> PluginInstal
     dependencies=[Depends(require_write_token)],
 )
 def read_plugin_index(payload: dict[str, Any] = Body(...)) -> dict:
-    """索引地址来自前端输入框（默认预填官方国内镜像，用户可当场改掉）。
+    """索引地址只来自前端输入框，底座不预填、不内置任何官方地址。
 
-    官方地址拉取失败时按 ``plugin_sources`` 的备用镜像自动回退；用户填第三方
-    地址时只访问那一个地址，不擅自换源。带写令牌不是为了「改数据」，而是因为
-    它会替用户发起外部请求，不能让浏览器里另一个页面的脚本随手驱动。
+    只访问用户当场填入的那一个地址，不自动换源。带写令牌不是为了「改数据」，
+    而是因为它会替用户发起外部请求，不能让浏览器里另一个页面的脚本随手驱动。
 
     同步函数不是省事：FastAPI 会把它放进线程池执行。写成 ``async def`` 会让
     阻塞的 urllib 卡住事件循环——用户填一个指向本底座自己的地址就直接自锁死。
     """
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
-    allow_mirrors = payload.get("allow_mirrors", True) is not False
     try:
-        index = plugin_index.fetch_index(str(payload.get("url", "")), allow_mirrors=allow_mirrors)
+        index = plugin_index.fetch_index(str(payload.get("url", "")))
     except plugin_index.IndexRejected as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # 只缓存用户亲手拉取成功的清单，供对话里的插件搜索离线使用；
@@ -303,26 +301,21 @@ def _index_for_check(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """取本次检查用的索引：给了 url 就当场拉一次，否则复用用户上一轮亲手拉回的缓存。"""
     url = payload.get("url")
     if isinstance(url, str) and url.strip():
-        allow_mirrors = payload.get("allow_mirrors", True) is not False
         try:
-            index = plugin_index.fetch_index(url.strip(), allow_mirrors=allow_mirrors)
+            index = plugin_index.fetch_index(url.strip())
         except plugin_index.IndexRejected as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        index = plugin_index.merge_bundled_entries(index)
         plugin_search.save_index_cache(index)
         return index, "fetched"
 
     cached = plugin_search.load_index_cache()
     if cached is None:
-        bundled = plugin_index.load_bundled_index()
-        if bundled is None:
-            raise HTTPException(
-                status_code=409,
-                detail="本机还没有插件索引缓存。请先在「插件索引」页点【拉取清单】，"
-                       "或在本次请求里给出 url（底座不会自己出网）。",
-            )
-        return bundled, "bundled"
-    return plugin_index.merge_bundled_entries(cached), "cache"
+        raise HTTPException(
+            status_code=409,
+            detail="本机还没有插件索引缓存。请先在「插件索引」页点【拉取清单】，"
+                   "或在本次请求里给出 url（底座不会自己出网）。",
+        )
+    return cached, "cache"
 
 
 @router.post(

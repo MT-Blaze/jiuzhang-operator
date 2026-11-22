@@ -21,7 +21,6 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.api.agents import CleanLatexRequest, agent_clean_latex
-from app.core import toml_io
 from app.core.content.dollar_number import unwrap_bare_number_dollars
 from app.core.content.question_parser import clean_dirty_latex
 from app.core.plugins import registry as plugins
@@ -139,15 +138,6 @@ class EditorAiCleanerTest(unittest.TestCase):
         self.assertIn('node.setAttribute("aria-busy", "true")', block)
         self.assertIn('node.removeAttribute("aria-busy")', block)
         self.assertIn("panelAiSendEl, panelAiCleanEl, panelAiApplyEl", block)
-
-    def test_04_manifest_and_index_agree(self) -> None:
-        """清单与官方索引的版本号、描述必须逐字相同——不写死数字，插件一升号就假红。"""
-        manifest = manifests.load_manifest(EDITOR_DIR)
-        index = toml_io.load(ROOT / "plugins.toml", {})
-        entries = [item for item in index["entries"] if item["id"] == "org.jiuzhang.editor"]
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["version"], manifest["version"])
-        self.assertEqual(entries[0]["description"], manifest["description"])
 
     def test_05_host_grants_both_clean_review_channels(self) -> None:
         """清单声明了就得真通：Python 白名单与 core_bus 发布白名单都要认这两条。

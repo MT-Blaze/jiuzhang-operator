@@ -1,6 +1,6 @@
 ---
 name: build-release
-description: 九章算子的发版动线：版本号单源、发版前大扫除 dry-run、底座包与插件包产出、两份索引同步、包结构自检。当用户要求"出包/发版/打插件 zip/封版"或要核对发行包结构时使用。
+description: 九章算子的发版动线：版本号单源、发版前大扫除 dry-run、底座包与插件包产出、纯净包结构自检。当用户要求"出包/发版/打插件 zip/封版"或要核对发行包结构时使用。
 ---
 
 # build-release：出包与封版
@@ -22,7 +22,7 @@ description: 九章算子的发版动线：版本号单源、发版前大扫除 
 2. **插件包**：`.venv/Scripts/python.exe tools/build_plugin.py --all`（逐目录处理兄弟仓 `src/<id>`；内部先 `validate_plugin`，不过校验就不产出；排除 `.db/.zip/.pyc/dev/`，拒符号链接）→ 产物 `dist/plugins/<id>.zip`，顶层目录名 == `plugin.toml` 的 `id`。
 3. **底座包**：`build_release.bat`（robocopy 白/黑名单排除 `.venv/data/.git/dist/*.scratch*`/demo-bank/core-bank/v063*.db/bank.db；把冻结空基线 `v063.db` 复制成空 `bank.db`，缺则 rc=1）→ `dist/jiuzhang-operator-v<VER>.zip`。
    - **[L0] 包内绝不能有 `data/`、不能有真实题库**：包内 `bank.db` 是 0 题空基线；真实题库只留本机（ADR-003 纯净发版；「456 题」为历史示例口径，2026-11-18 实测现网空库）。
-4. **索引同步**：`.venv/Scripts/python.exe tools/sync_plugin_index.py`（需兄弟仓库 `E:/jiuzhang/jiuzhang-plugins` 存在；只改写主仓 `plugins.toml`，远端 `plugins.json` 只比对不代写）→ rc=0 代表两份语义一致。
+4. **索引不在底座**：插件索引由插件仓库发布；本仓不产出、不随包 `plugins.toml`。`build_release.bat` 已把根目录 `plugins.toml` 排除并在打包后校验包内不存在。
 5. **开发套件**（按需）：`tools/build_dev_kit.py` 出 `dist/jiuzhang-dev-kit.zip`，自带禁名正则与密钥形态扫描，违令删包并 rc=1。
 6. **包结构自检**（回传单第 2 项）：顶层目录名 == id、无 `backend` 字段、有 Apache-2.0 `LICENSE` 全文、`min_host_version`/`[engine] host_version` 与当前底座版本关系写明。
 7. **三查**（回传单第 3 项）：`bash scripts/check-plugin-boundary.sh` 三项 0 命中 + 请求 id 全部合规。
@@ -36,5 +36,5 @@ description: 九章算子的发版动线：版本号单源、发版前大扫除 
 
 - [ ] 发版前大扫除是以 `--dry-run` 起步、真删经用户授权
 - [ ] 包内无 `data/`、无真题库、无 `.venv/`、无 `.git/`
-- [ ] `dist/plugins/*.zip` 与索引条目版本一致，两份索引语义一致
+- [ ] 发行包与仓库根都不含 `plugins.toml`，运行时代码/页面无官方索引或镜像地址
 - [ ] 回传单【包结构自检】【三查结果】两项数字来自当次实跑

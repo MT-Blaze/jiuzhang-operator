@@ -22,7 +22,7 @@ description: 九章算子模块结构、依赖与构建发布约束。改动 app
 1. **[L0] 底座版本唯一源**：`app/__init__.py:8` `__version__ = "1.2.0"`；消费点 `app/main.py`、`app/core/plugins/lifecycle/update.py`；`/healthz` 回同一个值（`app/api/health.py`，含 `boot_id`）。前端与文档只许盖章，不许写死（`tests/test_version_consistency.py`）。
 2. **[L0] 插件版本三处取更严**：`plugin.toml` 顶层 `version` + `min_host_version` + `[engine]` 节 `host_version`（现仅兄弟仓 `org.jiuzhang.dashboard/plugin.toml:30`），拦截逻辑 `app/core/plugins/lifecycle/update.py`。
 3. **[L1] 探针与测试禁止写死插件版本**（`tests/test_version_consistency.py` 会抓），插件升级不得让存量测试变红。
-4. **[L0] 两份索引必须语义一致**：主仓 `plugins.toml` 与兄弟仓库 `E:/jiuzhang/jiuzhang-plugins/plugins.json` 逐条语义一致；`tools/sync_plugin_index.py` 只改写主仓 toml，远端 json 只比对不代写。改索引必跑 sync，不许手改其中一份（口径出处 `docs/AGENTS.md` §9.1 L0 第 4 条）。
+4. **[L0] 底座不随包发布插件索引**：仓库与发行包都不得含 `plugins.toml`；代码与页面不得内置官方索引地址、镜像或插件 zip 地址。索引只由插件仓库发布，底座只认用户当场填入的地址（口径出处 `docs/AGENTS.md` §9.1 L0 第 4 条）。
 
 ## 3. 构建与发布命令（L1）
 
@@ -32,7 +32,6 @@ description: 九章算子模块结构、依赖与构建发布约束。改动 app
 | 底座发版包 | `build_release.bat` | **写 `dist/`** | 版本名取 `app/__init__.py`；robocopy 排除 `.venv/data/.git/dist/*.scratch*`/demo-bank/core-bank/v063*.db/bank.db；把 `v063.db` 复制成空 `bank.db`（缺则 rc=1） |
 | 插件打包 | `.venv/Scripts/python.exe tools/build_plugin.py <目录>` 或 `--all` | **写 `dist/plugins/`** | 打包前调 `validate_plugin`（`app/core/plugins/registry.py:411`），拒符号链接与 `.db/.zip/.pyc/dev/` |
 | 开发套件 | `tools/build_dev_kit.py` | **写 `dist/`** | 打包后自审红线：禁名正则 + 密钥形态扫描，违令删包并 rc=1 |
-| 插件索引同步 | `tools/sync_plugin_index.py` | **写主仓 `plugins.toml`** | 需兄弟仓库存在；远端 `plugins.json` 只比对不代写；新插件必须进 `PLUGIN_DIRS` |
 | 发版前大扫除 | `tools/clean_for_release.py` | **破坏性 + 跑 `git gc --prune=now`（`:166`）** | 门禁只允许 `--dry-run`，真删须主公当场授权 |
 
 - **[L1] 打包只读校验现状**：`build_release.bat` 只判 `errorlevel 8` 与 zip 是否存在，不校验包内 LICENSE；真正的红线校验在装载路径 `app/core/plugins/registry.py`（`validate_plugin`:411、禁 `backend` 字段 :452：id 反向域名格式、目录名==id、license 必须 Apache-2.0、缺 LICENSE 拒装、`min_host_version` 语义化）。所以**插件红线靠 `scripts/check-plugin-package.sh` 前置拦截，不能指望打包脚本**。
@@ -50,7 +49,7 @@ description: 九章算子模块结构、依赖与构建发布约束。改动 app
 
 ## 5. 自检清单
 
-- [ ] `bash scripts/check-quick-gate.sh` 绿（含两份索引语义一致、插件包结构只读校验、插件三查）
+- [ ] `bash scripts/check-quick-gate.sh` 绿（含插件包结构只读校验、插件三查）
 - [ ] 新增依赖已写入 `requirements.txt` 并钉版；未引入 Node/打包器
 - [ ] 版本字段只改单一事实源，前端与测试没有写死版本
 - [ ] 破坏性脚本（`clean_for_release.py`、`build_*`、`migrate_*`）没有被当成只读门禁偷偷跑

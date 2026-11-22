@@ -52,9 +52,13 @@ class IndexSectionTest(unittest.TestCase):
             self.assertIn(f'id="{element_id}"', HTML, f"索引区缺少 {element_id}，无法复用 plugins.js")
         self.assertIn('/static/js/plugins.js', HTML)
 
-    def test_02_default_index_is_official_mirror(self) -> None:
-        self.assertIn("MT-Blaze/jiuzhang-plugins/main/plugins.json", HTML)
-        self.assertIn("gh-proxy.com", HTML)
+    def test_02_index_input_starts_empty(self) -> None:
+        """底座不预填官方地址：设置页的索引输入框必须为空。"""
+        block = re.search(r'<input[^>]*id="plIndexUrl"[^>]*>', HTML, re.S)
+        self.assertIsNotNone(block)
+        self.assertNotIn("value=", block.group(0))
+        self.assertNotIn("gh-proxy", HTML)
+        self.assertNotIn("jiuzhang-plugins/main/plugins.json", HTML)
 
     def test_03_no_automatic_index_pull_on_load(self) -> None:
         """索引只在用户点【拉取清单】时请求；设置页脚本不主动拉清单。"""

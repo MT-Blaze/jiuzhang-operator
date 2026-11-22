@@ -30,7 +30,6 @@ fi
 run_step "命名规约 R00"        bash scripts/check-naming.sh
 run_step "插件三查与依赖方向"  bash scripts/check-plugin-boundary.sh
 run_step "插件包结构红线"      "$PY" scripts/check_plugin_package.py
-run_step "索引全等与 Schema"   "$PY" scripts/check_plugin_index_parity.py
 run_step "静态红线审计"        "$PY" tools/audit_code.py
 run_step "版本单源与 bat 编码" "$PY" -m unittest tests.test_version_consistency
 

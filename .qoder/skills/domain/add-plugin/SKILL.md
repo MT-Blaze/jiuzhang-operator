@@ -1,6 +1,6 @@
 ---
 name: add-plugin
-description: 在九章算子新增一支官方插件（沙箱 iframe UI 插件或 headless 工具插件）的标准动线：建目录、写 plugin.toml 契约、装能力、进官方清单、同步两份索引、补测试。当需要新增插件族或复制模板插件起步时使用。
+description: 在九章算子新增一支插件（沙箱 iframe UI 插件或 headless 工具插件）的标准动线：建目录、写 plugin.toml 契约、装能力、在插件仓登记清单与索引、补测试。当需要新增插件族或复制模板插件起步时使用。
 ---
 
 # add-plugin：新增一支官方插件
@@ -23,14 +23,12 @@ description: 在九章算子新增一支官方插件（沙箱 iframe UI 插件�
    - **[L0] 三查必须 0 命中**：`fetch(` / `parent.document` / `localStorage`；私有数据写 `extensions`（反向域名前缀键）
    - 命令面在 `[contributes]` 的 commands 声明，派发由宿主 `static/js/stage.js` → `stage_command.js`
 5. **接宿主白名单**（若需要新请求族）：改 `static/js/stage.js` 白名单 + 新建/扩展 `static/js/stage_relay_*.js`，错误码走宿主大写蛇形（见 R02 §2）。这属于底座改动，必须单独在 [PLAN] 里说明理由。
-6. **进官方清单**：把目录名加进 `tools/sync_plugin_index.py` 的 `PLUGIN_DIRS`（**漏这一步 = 索引永远不含它**，先例：数据看板作为第七支就踩过）。
-7. **同步索引**：`.venv/Scripts/python.exe tools/sync_plugin_index.py`（只改写主仓 `plugins.toml`；兄弟仓 `E:/jiuzhang/jiuzhang-plugins/plugins.json` 只比对不代写，rc=0 代表语义一致）。
-8. **补测试**：`tests/test_<name>_plugin.py`，按 R04 只用 unittest、`.venv` 解释器；起服务的用例设 `JZO_RESTART_DISABLED=1`。
-9. **打包**：`.venv/Scripts/python.exe tools/build_plugin.py <插件目录>`（插件目录在兄弟仓 `src/` 下；内部调 `validate_plugin`，不过校验就不产出）。
+6. **索引归插件仓库**：插件清单与索引由兄弟仓 `E:/jiuzhang/jiuzhang-plugins` 的 `plugins.json` 维护；**底座不随包索引、不内置任何插件条目或官方地址**，不要在本仓写 `plugins.toml` 或同步脚本。
+7. **补测试**：`tests/test_<name>_plugin.py`，按 R04 只用 unittest、`.venv` 解释器；起服务的用例设 `JZO_RESTART_DISABLED=1`。
+8. **打包**：`.venv/Scripts/python.exe tools/build_plugin.py <插件目录>`（插件目录在兄弟仓 `src/` 下；内部调 `validate_plugin`，不过校验就不产出）。
 
 ## 自检
 
 - [ ] `bash scripts/check-plugin-package.sh` 绿（目录名==id、字段齐、无 backend、LICENSE 是 Apache-2.0）
 - [ ] `bash scripts/check-plugin-boundary.sh` 绿（三查 0、插件内无 .py）
-- [ ] `bash scripts/check-plugin-index-parity.sh` 绿（两份索引语义一致 + 条目版本一致 + 已在 PLUGIN_DIRS）
 - [ ] 新插件在底座画布里真能打开、报错时页签不拖垮宿主（`stage_frame.js` 30s 激活超时）

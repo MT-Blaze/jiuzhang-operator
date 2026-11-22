@@ -1,14 +1,12 @@
-"""插件索引（本地 plugins.toml / 远端 TOML 或 JSON）的解析与按需拉取。
+"""插件索引（远端 TOML 或 JSON）的解析与按需拉取。
 
-索引地址来自用户在「插件索引」页的输入框（默认预填官方国内镜像，可当场改掉，
-点【拉取清单】才发请求，PLUGIN_SPEC §1.3）。主源失败时按 ``plugin_sources``
-登记的顺序自动切换备用镜像——只在用户填的是官方地址时成立，用户改成第三方
-索引后底座只访问那一个地址。本模块只做「取回一份清单并校验其结构」，
+底座不随包发布索引，也不内置任何官方地址：索引地址只来自用户在「插件索引」
+页当场填入的输入框，点【拉取清单】才发请求（PLUGIN_SPEC §1.3）。底座只访问
+用户给的那一个地址，不自动换源。本模块只做「取回一份清单并校验其结构」，
 **不解压、不安装、不执行**，也不做任何签名/摘要/授权校验——
 索引里的地址是不是官方，由用户自己判断。
 
-远端官方仓库目前仍发布 JSON，这是外部协议的只读兼容口；本仓库自己的索引
-镜像一律是 TOML。
+JSON 只经 ``app.core.wire`` 读入内存对象，这是外部协议的只读兼容口。
 """
 
 from __future__ import annotations
@@ -17,21 +15,16 @@ import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from app.core import toml_io, wire
-from app.core.config import PROJECT_ROOT
-from app.core.plugins.index import sources as plugin_sources
 
 INDEX_VERSION = "1.0"
 MAX_INDEX_BYTES = 512 * 1024
 FETCH_TIMEOUT_SECONDS = 6.0
-MIRROR_TIMEOUT_SECONDS = 5.0
 MAX_ENTRIES = 200
 CHANGELOG_MAX_CHARS = 2000
-BUNDLED_INDEX_FILENAME = "plugins.toml"
 # 已并入 bank-engine 的旧视图插件：任何索引/缓存里残留都不再单列。
 RETIRED_INDEX_IDS = frozenset({"org.jiuzhang.bank-ui"})
 
@@ -228,82 +221,6 @@ def parse_index(payload: Any) -> dict[str, Any]:
     }
 
 
-def _version_key(value: Any) -> tuple[int, int, int]:
-    parsed = str(value or "").strip().split("-", 1)[0].split("+", 1)[0]
-    parts = parsed.split(".")
-    if len(parts) != 3 or not all(part.isdigit() for part in parts):
-        return (0, 0, 0)
-    return int(parts[0]), int(parts[1]), int(parts[2])
-
-
-def load_bundled_index() -> dict[str, Any] | None:
-    """读随底座发布的 ``plugins.toml``；不存在或解析失败返回 None。
-
-    这是本机自带的主注册表，不联网。远端索引可能滞后于本仓发版，合并它
-    才能保证合并后的新包在「检查更新」里始终有一席之地。
-    """
-    path = Path(PROJECT_ROOT) / BUNDLED_INDEX_FILENAME
-    try:
-        payload = toml_io.load(path, None)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    try:
-        index = parse_index(payload)
-    except IndexRejected:
-        return None
-    index.update({
-        "source_url": "",
-        "source_host": "",
-        "fetched_at": "",
-        "requested_host": "",
-        "fallback_used": False,
-        "attempts": [],
-    })
-    return index
-
-
-def merge_bundled_entries(index: dict[str, Any]) -> dict[str, Any]:
-    """把本仓 ``plugins.toml`` 并进远端/缓存索引：同 id 取较新版本，缺条补齐。
-
-    远端镜像或本机缓存可能落后于底座自身发版（尤其刚合并/改名的新包），
-    只按远端索引对账会让本仓已登记的插件看起来「失踪」。合并只读本机文件，
-    不改变「检查更新必须由用户点击才出网」的铁律。
-
-    顶层 ``host`` 块同样参与合并：远端索引还没补上底座版本声明时，本仓
-    自带的声明必须能顶上去，否则【检查更新】会误报「索引未声明底座版本」。
-    """
-    bundled = load_bundled_index()
-    if bundled is None:
-        return index
-    merged: dict[str, dict[str, Any]] = {}
-    for entry in index.get("entries") or []:
-        if isinstance(entry, dict) and entry.get("id"):
-            merged[str(entry["id"])] = entry
-    for entry in bundled["entries"]:
-        current = merged.get(entry["id"])
-        if current is None or _version_key(entry["version"]) > _version_key(current.get("version")):
-            merged[entry["id"]] = entry
-    result = dict(index)
-    result["entries"] = list(merged.values())
-    result["entry_count"] = len(result["entries"])
-
-    remote_host = index.get("host") if isinstance(index.get("host"), dict) else None
-    bundled_host = bundled.get("host") if isinstance(bundled.get("host"), dict) else None
-    use_bundled_host = bundled_host is not None and (
-        remote_host is None
-        or _version_key(bundled_host.get("version")) > _version_key(remote_host.get("version"))
-    )
-    if use_bundled_host:
-        result["host"] = bundled_host
-        result["host_rejected"] = ""
-    else:
-        result["host"] = remote_host
-        result["host_rejected"] = str(index.get("host_rejected") or "")
-    return result
-
-
 def _fetch_once(target: str, timeout: float) -> dict[str, Any]:
     """向一个具体地址发一次只读 GET，返回解析后的索引（不含来源元数据）。"""
     request = urllib.request.Request(
@@ -335,45 +252,19 @@ def _fetch_once(target: str, timeout: float) -> dict[str, Any]:
     return parse_index(payload)
 
 
-def fetch_index(url: str, allow_mirrors: bool = True) -> dict[str, Any]:
-    """按用户填入的地址取回并解析索引；主源失败时自动切换官方备用镜像。
+def fetch_index(url: str) -> dict[str, Any]:
+    """按用户填入的那一个地址取回并解析索引；不自动换源。
 
-    失败一律抛 ``IndexRejected`` 并带上可行动的原因；若全部镜像都失败，
-    原因里逐条列出每个主机与失败原因，用户不必猜是哪一层挂了。
+    失败抛 ``IndexRejected`` 并带上可行动的原因。只有用户点【拉取清单】
+    才会走到这里，底座不会自行出网。
     """
     requested = validate_index_url(url)
-    candidates = [
-        validate_index_url(item)
-        for item in plugin_sources.index_candidates(requested, allow_mirrors)
-    ]
-
-    attempts: list[dict[str, Any]] = []
-    for position, target in enumerate(candidates):
-        timeout = FETCH_TIMEOUT_SECONDS if position == 0 else MIRROR_TIMEOUT_SECONDS
-        try:
-            index = _fetch_once(target, timeout)
-        except IndexRejected as exc:
-            attempts.append(
-                {
-                    "host": describe_public_url(target),
-                    "ok": False,
-                    "reason": str(exc),
-                }
-            )
-            continue
-
-        attempts.append({"host": describe_public_url(target), "ok": True, "reason": ""})
-        index["source_url"] = target
-        index["source_host"] = describe_public_url(target)
-        index["fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        index["requested_host"] = describe_public_url(requested)
-        index["fallback_used"] = target != requested
-        index["attempts"] = attempts
-        return index
-
-    detail = "；".join(
-        "%s（%s）" % (item["host"], item["reason"]) for item in attempts
-    )
-    raise IndexRejected(
-        "所有索引地址均不可用：%s。可在上方输入框手动填写其他索引地址后重试" % detail
-    )
+    index = _fetch_once(requested, FETCH_TIMEOUT_SECONDS)
+    source_host = describe_public_url(requested)
+    index["source_url"] = requested
+    index["source_host"] = source_host
+    index["fetched_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    index["requested_host"] = source_host
+    index["fallback_used"] = False
+    index["attempts"] = [{"host": source_host, "ok": True, "reason": ""}]
+    return index

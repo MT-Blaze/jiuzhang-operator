@@ -18,7 +18,7 @@ description: 在九章算子新增表/新增一类持久化数据或做一次 SQ
 4. **不变量自检**：迁移后核行数/结构（`db.py`、`bank/engine/schema.py`），失败即回滚。
 5. **路由 + 挂载**：`app/api/<域>.py`（写接口 `Depends(require_write_token)`）→ `app/main.py` include。
 6. **测试**：`tests/test_<域>_api.py` + `tests/test_db_transaction_atomicity.py` 风格的事务用例。
-7. **题目结构相关**：以 `app/core/question_contract.py` 的 dataclass 契约为准（无独立 Schema 文件），改契约必须升 `app/core/contract.py` 的 `CONTRACT_VERSION` + 同步 examples + 写迁移说明 + 补校验测试（`docs/AGENTS.md` §3），然后跑 `bash scripts/check-plugin-index-parity.sh`（它会按 dataclass 契约自校验每个 example，`tools/check_plugin_index_parity.py:7`）。
+7. **题目结构相关**：以 `app/core/question_contract.py` 的 dataclass 契约为准（无独立 Schema 文件），改契约必须升 `app/core/contract.py` 的 `CONTRACT_VERSION` + 同步 examples + 写迁移说明 + 补校验测试（`docs/AGENTS.md` §3），并跑 `.venv/Scripts/python.exe -m unittest tests.test_question_contract`（dataclass 契约的模块级校验）。
 
 ## 特别坑（逐条踩过，别再踩）
 

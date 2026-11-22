@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """插件包结构只读校验（L0 门禁）。
 
-范围取自 tools/sync_plugin_index.py 的 PLUGIN_DIRS（官方七支的唯一清单），
-外加反向核对：plugins/ 下任何含 plugin.toml 的目录都必须已在 PLUGIN_DIRS 登记。
+逐个检查插件源码根下所有含 plugin.toml 的目录：目录名 == 清单 id、字段齐全、
+无 backend、LICENSE 为 Apache-2.0。底座不内置官方插件清单，检查范围来自磁盘。
 
 用法：.venv/Scripts/python.exe scripts/check_plugin_package.py
 只读，不写任何文件；违反 L0 即 rc=1。
@@ -22,7 +22,6 @@ from app.core.config import plugin_source_root  # noqa: E402
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 from app.core.plugins.contract import manifests  # noqa: E402
 
-PLUGIN_DIRS_RE = re.compile(r"PLUGIN_DIRS\s*=\s*\((.*?)\)", re.S)
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*){2,}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 REQUIRED_FIELDS = (
@@ -37,15 +36,6 @@ notes: list[str] = []
 
 def fail(msg: str) -> None:
     failures.append(msg)
-
-
-def declared_official_plugins() -> list[str]:
-    text = (ROOT / "tools" / "sync_plugin_index.py").read_text(encoding="utf-8")
-    match = PLUGIN_DIRS_RE.search(text)
-    if not match:
-        fail("无法从 tools/sync_plugin_index.py 解析 PLUGIN_DIRS")
-        return []
-    return [item.strip().strip("\"'") for item in match.group(1).split(",") if item.strip()]
 
 
 def check_manifest(plugin_dir: Path) -> None:
@@ -96,24 +86,15 @@ def check_manifest(plugin_dir: Path) -> None:
 
 
 def main() -> int:
-    official = declared_official_plugins()
     if not PLUGIN_SOURCE_DIR.is_dir():
         fail(f"找不到插件源码根 {PLUGIN_SOURCE_DIR}：设置 JZO_PLUGIN_SOURCE_DIR 或检出同级 jiuzhang-plugins")
         return 1
-    on_disk = sorted(
-        path.name for path in PLUGIN_SOURCE_DIR.iterdir()
+    plugin_dirs = sorted(
+        path for path in PLUGIN_SOURCE_DIR.iterdir()
         if path.is_dir() and manifests.manifest_path(path) is not None
     )
-    for name in official:
-        path = PLUGIN_SOURCE_DIR / name
-        if not path.is_dir():
-            fail(f"PLUGIN_DIRS 登记了 {name}，但 plugins/{name} 不存在")
-            continue
+    for path in plugin_dirs:
         check_manifest(path)
-
-    unregistered = [name for name in on_disk if name not in official]
-    if unregistered:
-        fail(f"plugins/ 下存在未登记进 PLUGIN_DIRS 的插件目录：{', '.join(unregistered)}")
 
     seed = PLUGIN_SOURCE_DIR / "org.jiuzhang.core-bank"
     if seed.is_dir() and manifests.manifest_path(seed) is not None:
@@ -126,7 +107,7 @@ def main() -> int:
             print(f"[FAIL] {item}")
         print(f"check-plugin-package: {len(failures)} 项违反 L0")
         return 1
-    print(f"check-plugin-package: PASS（官方插件 {len(official)} 支，结构红线全部通过）")
+    print(f"check-plugin-package: PASS（插件 {len(plugin_dirs)} 支，结构红线全部通过）")
     return 0
 
 

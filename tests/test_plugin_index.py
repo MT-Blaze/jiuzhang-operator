@@ -13,6 +13,7 @@ _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 from app.core import wire  # noqa: E402
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -27,11 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app import __version__  # noqa: E402
 from app.core import toml_io  # noqa: E402
 from app.core.plugins.index import catalog as plugin_index  # noqa: E402
 from app.core.plugins.index import search as plugin_search  # noqa: E402
-from app.core.plugins.index import sources as plugin_sources  # noqa: E402
 
 TOKEN = "index-test-token"
 
@@ -120,7 +119,7 @@ class IndexParsingTest(unittest.TestCase):
         self.assertEqual(by_id["cn.example.bad"]["changelog"], "")
 
 
-class BundledIndexMergeTest(unittest.TestCase):
+class RetiredIndexTest(unittest.TestCase):
     def test_retired_view_plugin_is_never_listed(self) -> None:
         parsed = plugin_index.parse_index({
             "index_version": "1.0",
@@ -129,62 +128,18 @@ class BundledIndexMergeTest(unittest.TestCase):
         self.assertEqual(parsed["entry_count"], 0)
         self.assertIn("已并入", parsed["rejected"][0]["reason"])
 
-    def test_bundled_registry_fills_stale_remote_entry(self) -> None:
-        """远端/缓存还停在旧版本时，本仓主注册表的合并包必须顶上去。"""
-        stale = {
-            "index_version": "1.0",
-            "entries": [good_entry(id="org.jiuzhang.bank-engine", name="题库引擎", version="1.0.1")],
-        }
-        merged = plugin_index.merge_bundled_entries(plugin_index.parse_index(stale))
-        by_id = {row["id"]: row for row in merged["entries"]}
-        self.assertEqual(by_id["org.jiuzhang.bank-engine"]["version"], "3.0.0")
-        self.assertEqual(by_id["org.jiuzhang.bank-engine"]["name"], "九章题库")
-        self.assertIn("org.jiuzhang.paper-gen", by_id, "本仓登记的条目要补齐")
-
-    def test_newer_remote_entry_is_not_downgraded(self) -> None:
-        ahead = {
-            "index_version": "1.0",
-            "entries": [good_entry(id="org.jiuzhang.bank-engine", name="九章题库", version="3.0.1")],
-        }
-        merged = plugin_index.merge_bundled_entries(plugin_index.parse_index(ahead))
-        by_id = {row["id"]: row for row in merged["entries"]}
-        self.assertEqual(by_id["org.jiuzhang.bank-engine"]["version"], "3.0.1")
-
-    def test_bundled_host_block_is_shipped_and_matches_version(self) -> None:
-        """本仓索引必须带 host 块，且版本跟 app.__version__ 同源。"""
-        bundled = plugin_index.load_bundled_index()
-        self.assertIsNotNone(bundled)
-        host = bundled.get("host")
-        self.assertIsNotNone(host, "本仓 plugins.toml 必须声明顶层 host 块")
-        self.assertEqual(host["version"], __version__, "host.version 必须等于底座单源版本")
-        self.assertTrue(host.get("zip_url"), "host 块必须给出底座 zip 地址")
-
-    def test_bundled_host_block_fills_remote_index_without_one(self) -> None:
-        """远端索引还没补 host 块时，本仓声明要顶上去。"""
-        stale = plugin_index.parse_index({"index_version": "1.0", "entries": []})
-        merged = plugin_index.merge_bundled_entries(stale)
-        self.assertIsNotNone(merged["host"])
-        self.assertEqual(merged["host"]["version"], __version__)
-
-    def test_newer_remote_host_block_wins(self) -> None:
-        ahead = plugin_index.parse_index({
-            "index_version": "1.0",
-            "entries": [],
-            "host": {"version": "99.0.0", "zip_url": "https://example.invalid/host.zip"},
-        })
-        merged = plugin_index.merge_bundled_entries(ahead)
-        self.assertEqual(merged["host"]["version"], "99.0.0")
-
-    def test_cache_load_restores_bundled_host_block(self) -> None:
-        """缓存文件里没有 host 时，加载路径也必须补上本仓声明。"""
+    def test_cache_round_trip_keeps_user_fetched_host_block(self) -> None:
+        """缓存只存用户亲手拉回的那份清单，不补任何随包内容。"""
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "plugin_index_cache.toml"
             with mock.patch.object(plugin_search, "cache_path", return_value=path):
-                plugin_search.save_index_cache({"entries": [], "host": None})
+                plugin_search.save_index_cache({
+                    "entries": [],
+                    "host": {"version": "9.9.9", "zip_url": "https://example.invalid/host.zip"},
+                })
                 loaded = plugin_search.load_index_cache()
         self.assertIsNotNone(loaded)
-        self.assertIsNotNone(loaded.get("host"))
-        self.assertEqual(loaded["host"]["version"], __version__)
+        self.assertEqual(loaded["host"]["version"], "9.9.9")
 
 
 class UrlGuardTest(unittest.TestCase):
@@ -316,93 +271,55 @@ class PluginIndexApiTest(unittest.TestCase):
         self.assertEqual(status, 400, body)
         self.assertTrue(str(body.get("detail", "")).strip())
 
-    def test_05_official_mirrors_are_registered_in_one_place(self) -> None:
-        """v0.5.2 出网口径：官方索引主源 + 至少两套备用镜像，只在 plugin_sources 登记。
+    def test_05_pages_leave_the_index_input_empty(self) -> None:
+        """底座不预填任何官方地址：两处索引输入框都必须没有 value。"""
+        for name in ("plugins.html", "settings.html"):
+            html = (ROOT / "static" / name).read_text(encoding="utf-8")
+            inputs = re.findall(r'<input[^>]*id="plIndexUrl"[^>]*>', html, re.S)
+            self.assertEqual(len(inputs), 1, f"{name} 的索引输入框应当唯一")
+            self.assertNotIn("value=", inputs[0], f"{name} 仍预填了索引地址")
 
-        与 v0.5.1 的区别：官方索引迁到独立仓库 ``MT-Blaze/jiuzhang-plugins``，
-        主源仍是 gh-proxy 反代（jsDelivr 的 @main 分支缓存会滞后），主源失败时
-        自动回退。底座依然不自动拉取、不自动更新，备用源只在本机用户点击
-        【拉取清单】后按序尝试。
-        """
-        sources = plugin_sources.OFFICIAL_INDEX_SOURCES
-        self.assertGreaterEqual(len(sources), 3, "主源之外至少要有两套备用镜像")
-        self.assertEqual(sources[0], plugin_sources.OFFICIAL_INDEX_PRIMARY)
-        self.assertIn("gh-proxy.com", sources[0])
-        self.assertFalse(sources[0].startswith("https://raw.githubusercontent.com"))
-        self.assertIn("jiuzhang-plugins/main/plugins.json", sources[0])
-        for url in sources:
-            self.assertIn("MT-Blaze/jiuzhang-plugins", url, "官方源必须全部指向插件仓库")
-        self.assertIn("ghfast.top", " ".join(sources))
-        self.assertIn("cdn.jsdelivr.net", " ".join(sources))
-        self.assertEqual(len(sources), len(set(sources)), "镜像地址不得重复")
-
-        # 拉取入口仍然只读请求体里的 url，不偷偷塞默认值
-        router_source = (ROOT / "app" / "api" / "plugins.py").read_text(encoding="utf-8")
-        self.assertIn('payload.get("url"', router_source)
-        self.assertNotIn("OFFICIAL_INDEX_PRIMARY", router_source)
-
-        # 页面默认预填必须与后端主源逐字一致，且只出现一处
-        html = (ROOT / "static" / "plugins.html").read_text(encoding="utf-8")
-        official = plugin_sources.OFFICIAL_INDEX_PRIMARY
-        self.assertIn('value="%s"' % official, html)
-        self.assertEqual(html.count(official), 1, "官方主源只允许预填一处")
-
-        js = (ROOT / "static" / "js" / "plugins.js").read_text(encoding="utf-8")
-        self.assertIn("allow_mirrors", js, "前端必须把「是否官方地址」告诉后端")
-        self.assertIn("mirrors", js, "在线安装必须把条目镜像列表交给后端")
+        runtime_files = list((ROOT / "app").rglob("*.py")) + list((ROOT / "static" / "js").glob("*.js"))
+        runtime_files += [ROOT / "static" / "plugins.html", ROOT / "static" / "settings.html"]
+        banned = ("gh-proxy", "ghfast", "jsdelivr", "MT-Blaze/jiuzhang-plugins")
+        hits = []
+        for path in runtime_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            hits.extend(f"{path.relative_to(ROOT)}: {word}" for word in banned if word in text)
+        self.assertEqual(hits, [], "运行时代码里仍残留官方索引/镜像地址")
 
 
-class IndexFallbackTest(unittest.TestCase):
-    """主源失败自动切备用源；第三方地址只在用户填的那一个上访问。"""
+class SingleSourceFetchTest(unittest.TestCase):
+    """只访问用户填的那一个地址：不预填、不内置、不自动换源。"""
 
-    def test_official_candidates_follow_registered_order(self) -> None:
-        candidates = plugin_sources.index_candidates(
-            plugin_sources.OFFICIAL_INDEX_PRIMARY, True
-        )
-        self.assertEqual(candidates[0], plugin_sources.OFFICIAL_INDEX_PRIMARY)
-        self.assertEqual(candidates, list(plugin_sources.OFFICIAL_INDEX_SOURCES))
-        for url in candidates:
-            self.assertTrue(plugin_sources.is_official_index_url(url))
-
-    def test_custom_url_never_switches_source(self) -> None:
-        custom = "https://my.school.example.cn/plugins.json"
-        self.assertEqual(plugin_sources.index_candidates(custom, True), [custom])
-        self.assertEqual(
-            plugin_sources.index_candidates(plugin_sources.OFFICIAL_INDEX_PRIMARY, False),
-            [plugin_sources.OFFICIAL_INDEX_PRIMARY],
-        )
-
-    def test_fetch_falls_back_when_primary_fails(self) -> None:
+    def test_fetch_uses_exactly_the_given_url(self) -> None:
         payload = {"index_version": "1.0", "entries": [good_entry()]}
+        custom = "https://my.school.example.cn/plugins.json"
         seen: list[str] = []
 
         def fake_fetch(target: str, timeout: float) -> dict:
             seen.append(target)
-            if len(seen) == 1:
-                raise plugin_index.IndexRejected("模拟主源超时")
             return plugin_index.parse_index(payload)
 
         with mock.patch.object(plugin_index, "_fetch_once", side_effect=fake_fetch):
-            index = plugin_index.fetch_index(plugin_sources.OFFICIAL_INDEX_PRIMARY)
+            index = plugin_index.fetch_index(custom)
 
-        self.assertTrue(index["fallback_used"])
-        self.assertEqual(index["source_url"], plugin_sources.OFFICIAL_INDEX_SOURCES[1])
-        self.assertEqual(len(index["attempts"]), 2)
-        self.assertFalse(index["attempts"][0]["ok"])
-        self.assertTrue(index["attempts"][1]["ok"])
+        self.assertEqual(seen, [custom], "底座只该访问用户给的这一个地址")
+        self.assertFalse(index["fallback_used"])
+        self.assertEqual(index["source_url"], custom)
         self.assertEqual(index["entry_count"], 1)
 
-    def test_all_sources_failing_lists_every_host(self) -> None:
+    def test_failure_is_reported_without_trying_another_source(self) -> None:
+        seen: list[str] = []
+
         def fake_fetch(target: str, timeout: float) -> dict:
+            seen.append(target)
             raise plugin_index.IndexRejected("模拟断网")
 
         with mock.patch.object(plugin_index, "_fetch_once", side_effect=fake_fetch):
-            with self.assertRaises(plugin_index.IndexRejected) as ctx:
-                plugin_index.fetch_index(plugin_sources.OFFICIAL_INDEX_PRIMARY)
-        message = str(ctx.exception)
-        for url in plugin_sources.OFFICIAL_INDEX_SOURCES:
-            self.assertIn(plugin_index.describe_public_url(url), message)
-        self.assertIn("手动", message, "全部失败时必须提示用户可以手改索引地址")
+            with self.assertRaises(plugin_index.IndexRejected):
+                plugin_index.fetch_index("https://only.example.cn/plugins.json")
+        self.assertEqual(seen, ["https://only.example.cn/plugins.json"])
 
 
 if __name__ == "__main__":

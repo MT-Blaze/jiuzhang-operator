@@ -18,7 +18,7 @@ rem    scripts, examples, docs, .qoder, caches, logs, root notes,
 rem    installer scripts, any *.db and backup sidecars.
 rem
 rem  Keeps everything a receiver needs to run:
-rem    app, static, start.bat, requirements.txt, plugins.toml,
+rem    app, static, start.bat, requirements.txt,
 rem    README, LICENSE, .env.example and the static showcase page.
 rem
 rem  Output:
@@ -57,7 +57,7 @@ rem ---------- Step 2: copy runtime tree, excluding dev / heavy / generated ----
 echo [1/4] Copying runtime files...
 robocopy "%~dp0." "%STAGE%" /E /NFL /NDL /NJH /NJS /NP ^
   /XD .venv venv engines .git .github .pytest_cache .system_generated __pycache__ node_modules .ruff_cache .mypy_cache .idea .vscode .scratch* "%~dp0dist" "%~dp0data" "%~dp0plugins" "%~dp0tests" "%~dp0tools" "%~dp0scripts" "%~dp0examples" "%~dp0docs" "%~dp0.qoder" ^
-  /XF .env *.log *.pyc *.pyo Thumbs.db .DS_Store *.db *.db-shm *.db-wal *.db-journal *.bak backup_*.zst manifest_*.json "%~dp0examples\template-plugin.zip" install.bat build_release.bat .gitignore .gitattributes
+  /XF "%~dp0plugins.toml" .env *.log *.pyc *.pyo Thumbs.db .DS_Store *.db *.db-shm *.db-wal *.db-journal *.bak backup_*.zst manifest_*.json "%~dp0examples\template-plugin.zip" install.bat build_release.bat .gitignore .gitattributes
 if errorlevel 8 (
     echo.
     echo [ERROR] File copy failed. Nothing was packaged.
@@ -88,6 +88,7 @@ if exist "%STAGE%\tools" goto impure
 if exist "%STAGE%\scripts" goto impure
 if exist "%STAGE%\plugins" goto impure
 if exist "%STAGE%\data" goto impure
+if exist "%STAGE%\plugins.toml" goto impure
 if exist "%STAGE%\.qoder" goto impure
 
 rem ---------- Step 4: zip the staging folder (single top-level dir) ----------

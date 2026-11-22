@@ -65,7 +65,7 @@ TOKEN = "jzo-self-update-probe-token"
 
 # 复制进沙箱发行版的程序文件（够跑起来即可，不搬测试与工具目录）
 COPY_ITEMS = ("app", "static", "schemas", "examples", "docs", "index.html", "LICENSE",
-              "README.md", "plugins.toml", "requirements.txt", "start.bat",
+              "README.md", "requirements.txt", "start.bat",
               "build_release.bat")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
 
