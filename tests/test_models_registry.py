@@ -17,7 +17,7 @@ from unittest import mock
 
 from app.api import models as models_api
 from app.core.ai.platform import center as ai_center
-from app.core.ingest import formula_setup, ocr_setup, registry
+from app.core.ingest import ocr_setup, registry
 from tests.catalog_fixture import CATALOG_CAPABILITY, EDITOR, CatalogIsolated
 
 _HW_16G = {"vram_gb": 16.0, "vram_label": "16.0G", "gpu_name": "测试卡",
@@ -58,12 +58,7 @@ def _runtime(ocr: bool = True, yolo: bool = False,
              vlm_weights: bool = False,
              vlm_weights_by_seat: dict | None = None,
              ocr_weights: bool = False,
-             ocr_install: dict | None = None,
-             formula_weights: bool = False,
-             formula_l_weights: bool = False,
-             formula_p2t_weights: bool = False,
-             formula_texify_weights: bool = False,
-             formula_install: dict | None = None):
+             ocr_install: dict | None = None):
     with mock.patch.object(registry, "_import_ok", return_value=ocr), \
             mock.patch.object(registry.model_store, "present", return_value=yolo), \
             mock.patch.object(registry.ai_center, "resolve_task",
@@ -85,13 +80,6 @@ def _runtime(ocr: bool = True, yolo: bool = False,
             mock.patch.object(ocr_setup, "weights_ready", return_value=ocr_weights), \
             mock.patch.object(ocr_setup, "status",
                               return_value=ocr_install if ocr_install is not None else {"state": "idle"}), \
-            mock.patch.object(formula_setup, "weights_ready",
-                              side_effect=lambda variant="m": (
-                                  {"l": formula_l_weights,
-                                   "p2t": formula_p2t_weights,
-                                   "texify": formula_texify_weights}.get(variant, formula_weights))), \
-            mock.patch.object(formula_setup, "status",
-                              return_value=formula_install if formula_install is not None else {"state": "idle"}), \
             mock.patch.object(registry.model_prefs, "load",
                               return_value=prefs if prefs is not None else dict(_PREFS_EMPTY)):
         yield
@@ -560,18 +548,6 @@ class RegistryApiTest(CatalogIsolated):
         self.assertIn("/api/models/ocr/install", paths)
         self.assertIn("/api/models/ocr/status", paths)
         self.assertIn("/api/models/ocr/uninstall", paths)
-        self.assertIn("/api/models/formula/install", paths)
-        self.assertIn("/api/models/formula/status", paths)
-        self.assertIn("/api/models/formula/uninstall", paths)
-        self.assertIn("/api/models/formula_l/install", paths)
-        self.assertIn("/api/models/formula_l/status", paths)
-        self.assertIn("/api/models/formula_l/uninstall", paths)
-        self.assertIn("/api/models/formula_p2t/install", paths)
-        self.assertIn("/api/models/formula_p2t/status", paths)
-        self.assertIn("/api/models/formula_p2t/uninstall", paths)
-        self.assertIn("/api/models/formula_texify/install", paths)
-        self.assertIn("/api/models/formula_texify/status", paths)
-        self.assertIn("/api/models/formula_texify/uninstall", paths)
         self.assertIn("/api/pending/reidentify", paths)
         self.assertIn("/api/pending/reidentify/spans", paths)
         self.assertIn("/api/pending/return_batch", paths)
@@ -580,52 +556,10 @@ class RegistryApiTest(CatalogIsolated):
         from app.core.security import require_write_token
         writes = [route for route in models_api.router.routes
                   if getattr(route, "methods", set()) & {"POST"}]
-        self.assertEqual(len(writes), 19)
+        self.assertEqual(len(writes), 11)
         for route in writes:
             self.assertIn(require_write_token,
                           [dep.dependency for dep in route.dependencies])
-
-    def test_formula_l_endpoints_pass_variant_through(self) -> None:
-        with mock.patch.object(formula_setup, "status",
-                               return_value={"state": "idle"}) as status, \
-                mock.patch.object(formula_setup, "start_install",
-                                  return_value={"state": "installing"}) as install, \
-                mock.patch.object(formula_setup, "uninstall",
-                                  return_value={"ok": True}) as uninstall:
-            models_api.formula_l_status()
-            models_api.formula_l_install()
-            models_api.formula_l_uninstall()
-        status.assert_called_once_with("l")
-        install.assert_called_once_with("l")
-        uninstall.assert_called_once_with("l")
-
-    def test_formula_p2t_endpoints_pass_variant_through(self) -> None:
-        with mock.patch.object(formula_setup, "status",
-                               return_value={"state": "idle"}) as status, \
-                mock.patch.object(formula_setup, "start_install",
-                                  return_value={"state": "installing"}) as install, \
-                mock.patch.object(formula_setup, "uninstall",
-                                  return_value={"ok": True}) as uninstall:
-            models_api.formula_p2t_status()
-            models_api.formula_p2t_install()
-            models_api.formula_p2t_uninstall()
-        status.assert_called_once_with("p2t")
-        install.assert_called_once_with("p2t")
-        uninstall.assert_called_once_with("p2t")
-
-    def test_formula_texify_endpoints_pass_variant_through(self) -> None:
-        with mock.patch.object(formula_setup, "status",
-                               return_value={"state": "idle"}) as status, \
-                mock.patch.object(formula_setup, "start_install",
-                                  return_value={"state": "installing"}) as install, \
-                mock.patch.object(formula_setup, "uninstall",
-                                  return_value={"ok": True}) as uninstall:
-            models_api.formula_texify_status()
-            models_api.formula_texify_install()
-            models_api.formula_texify_uninstall()
-        status.assert_called_once_with("texify")
-        install.assert_called_once_with("texify")
-        uninstall.assert_called_once_with("texify")
 
     def test_vlm_uninstall_stops_service_only_when_this_seat_active(self) -> None:
         from app.core.ingest import vlm_setup

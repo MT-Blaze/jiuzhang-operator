@@ -113,10 +113,6 @@ def _rule_weight_present(item: dict[str, Any], ctx: dict[str, Any],
     store = str(item.get("store") or "full")
     if store == "ocr_medium":
         return _ocr_medium_verdict(item, ctx)
-    if store == "formula":
-        return _formula_verdict(item, ctx)
-    if store in ("formula_l", "formula_p2t", "formula_texify"):
-        return _formula_verdict(item, ctx, store.removeprefix("formula_"))
     if model_store.present(store):
         return _verdict("ready", _say(item.get("ready_detail"), ctx))
     return _verdict("degraded", _say(item.get("degraded_detail"), ctx),
@@ -135,21 +131,6 @@ def _ocr_medium_verdict(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str, 
     if ocr_setup.weights_ready():
         return _verdict("ready", _say(item.get("ready_detail"), ctx))
     return _verdict("degraded", _say(item.get("degraded_detail"), ctx), "install_ocr")
-
-
-def _formula_verdict(item: dict[str, Any], ctx: dict[str, Any],
-                     variant: str = "m") -> dict[str, str]:
-    """公式专科权重档（PP-M/L＋p2t＋texify）：安装态×权重在不在，动作 install_formula[_变体]。"""
-    from app.core.ingest import formula_setup
-
-    action = "install_formula" if variant == "m" else "install_formula_" + variant
-    install = formula_setup.status(variant)
-    if install.get("state") == "error":
-        filled = {**ctx, "message": install.get("message", "")}
-        return _verdict("blocked", _say(item.get("install_error_detail"), filled), action)
-    if formula_setup.weights_ready(variant):
-        return _verdict("ready", _say(item.get("ready_detail"), ctx))
-    return _verdict("degraded", _say(item.get("degraded_detail"), ctx), action)
 
 
 def _rule_task_assign(item: dict[str, Any], ctx: dict[str, Any],
