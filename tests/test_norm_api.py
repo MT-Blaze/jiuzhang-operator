@@ -52,6 +52,9 @@ class NormApiTest(unittest.TestCase):
         cls.plugins_dir = root / "plugins"
         cls.data_dir.mkdir(parents=True, exist_ok=True)
         cls.plugins_dir.mkdir(parents=True, exist_ok=True)
+        # 记号字典路由随录题后端迁入 editor 插件，真机子进程要把它装上。
+        from tests import bank_v2_support
+        bank_v2_support.prepare_plugins_dir(cls.plugins_dir)
         cls.port = _free_port()
         env = os.environ.copy()
         env["JZO_DATA_DIR"] = str(cls.data_dir)

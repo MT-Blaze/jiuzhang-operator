@@ -436,7 +436,7 @@ class WeightsTest(unittest.TestCase):
                                           lambda _m: None)
         self.assertIn("权重下载全败", str(caught.exception))
 
-    def test_prefetch_skips_files_already_present(self) -> None:
+    def test_warm_cache_skips_files_already_present(self) -> None:
         with mock.patch.object(vlm_weights, "SEATS", SMALL_SEATS):
             folder = vlm_weights.engine_dir() / "models"
             folder.mkdir(parents=True)
@@ -445,19 +445,19 @@ class WeightsTest(unittest.TestCase):
             with mock.patch.object(vlm_weights.mirrors, "race",
                                    return_value=_sources("ModelScope")), \
                     mock.patch.object(vlm_weights.urllib.request, "urlopen") as urlopen:
-                self.assertTrue(vlm_weights.prefetch("qwen", lambda **_f: None))
+                self.assertTrue(vlm_weights.warm_cache("qwen", lambda **_f: None))
             urlopen.assert_not_called()
 
-    def test_prefetch_no_reachable_source_is_explicit(self) -> None:
+    def test_warm_cache_no_reachable_source_is_explicit(self) -> None:
         notes: list[str] = []
         with mock.patch.object(vlm_weights.mirrors, "race",
                                return_value=[{"name": "ModelScope", "url": "u",
                                               "ok": False, "ms": 2000}]):
-            self.assertFalse(vlm_weights.prefetch(
+            self.assertFalse(vlm_weights.warm_cache(
                 "qwen", lambda **fields: notes.append(fields.get("message", ""))))
         self.assertTrue(any("全不通" in note for note in notes))
 
-    def test_prefetch_races_first_file_and_downloads_each(self) -> None:
+    def test_warm_cache_races_first_file_and_downloads_each(self) -> None:
         digest = hashlib.sha256(b"abcd").hexdigest()
         seats = {"qwen": {"label": "测试", "repo": "t/q", "size_note": "",
                           "files": (("a.gguf", 4, digest), ("b.gguf", 4, digest))}}
@@ -466,7 +466,7 @@ class WeightsTest(unittest.TestCase):
                                   return_value=_sources("ModelScope")) as race, \
                 mock.patch.object(vlm_weights.urllib.request, "urlopen",
                                   side_effect=lambda *_a, **_k: _FakeResponse([b"abcd"])) as urlopen:
-            self.assertTrue(vlm_weights.prefetch("qwen", lambda **_f: None))
+            self.assertTrue(vlm_weights.warm_cache("qwen", lambda **_f: None))
         raced_urls = race.call_args.args[0]
         self.assertTrue(all("a.gguf" in url for _name, url in raced_urls))
         self.assertEqual(urlopen.call_count, 2)

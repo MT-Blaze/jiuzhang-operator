@@ -26,6 +26,8 @@ import base64
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -68,6 +70,19 @@ class _Isolated(unittest.IsolatedAsyncioTestCase):
         os.environ["JZO_DATA_DIR"] = self.tmp.name
         config.settings.workspace_id = None
         self.addCleanup(self._restore)
+        # run_ingest_jobs 里未被打桩的 save_draft 会甩出 jzo-dedupe-warm；
+        # 它按**收尾时**的环境取库，不先 join 就会写进外层真实 data/。
+        self.addCleanup(self._settle_dedupe_threads)
+
+    def _settle_dedupe_threads(self, timeout: float = 20.0) -> None:
+        stragglers = [t for t in threading.enumerate()
+                      if getattr(t, "name", "") == "jzo-dedupe-warm"]
+        deadline = time.monotonic() + timeout
+        for thread in stragglers:
+            thread.join(max(0.1, deadline - time.monotonic()))
+        alive = [thread.name for thread in stragglers if thread.is_alive()]
+        if alive:
+            self.fail(f"后台初查线程未在 {timeout} 秒内收口：{alive}")
 
     def _restore(self) -> None:
         if self._saved_env is None:
