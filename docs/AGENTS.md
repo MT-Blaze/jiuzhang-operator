@@ -118,7 +118,8 @@
 
 1. **【改动清单】**：新增/修改/删除了哪些文件（逐个点名，修改带行号或函数名）；
    并自查有没有动到禁改区——`LICENSE`、本文件铁律一与铁律二、`app/core/question_contract.py` 契约破坏性变更、用户 `data/` 目录。
-2. **【包结构自检】**（涉及插件才填）：顶层目录名 == `plugin.toml` 的 `id`；无 `backend` 字段；
+2. **【包结构自检】**（涉及插件才填）：顶层目录名 == `plugin.toml` 的 `id`；
+   声明 `[backend]` 时 `backend/` 目录真实存在且不 `import app`，未声明时不得有 `backend/`；
    附 Apache-2.0 `LICENSE` 全文；`min_host_version` / `engine.host_version` 与当前底座版本的关系如实写明。
 3. **【三查结果】**：`fetch(`、`parent.document`、`localStorage` 三项 grep 命中数（插件侧必须为 0）；
    请求 id 全部符合 `^[A-Za-z0-9_-]{1,80}$` 且不含点号（含点号必被宿主 `BAD_REQUEST_ID` 拒发）。
@@ -150,10 +151,10 @@
 ### 9.1 L0 红线（能脚本化的都挂在门禁里）
 
 1. 铁律一干净房间：diff 中不得有任何来自旧项目的逐字内容。
-2. 铁律二插件化：插件侧 `fetch(` / `parent.document` / `localStorage` 命中必须为 0；插件不得直连数据库、文件系统、环境变量；插件间不得直接调用。
+2. 铁律二插件化：插件侧 `fetch(` / `parent.document` / `localStorage` 命中必须为 0；插件不得直连数据库、文件系统、环境变量；插件间不得直接调用。后端插件（`[backend]`）只准 import `jzo_plugin_sdk` / 标准库 / 三方库，`import app` 一律拒装。
 3. 出网铁律：任何出网必须由界面当场点击发起，禁止定时器轮询与启动时顺手拉。
 4. 底座不随包发布插件索引：仓库与发行包都不得含 `plugins.toml`，代码/页面里不得内置官方索引地址、镜像或插件 zip 地址。插件清单只由插件仓库发布，底座只认用户当场填入的地址。
-5. 版本单一事实源 `app/__init__.py`；`plugin.toml` 顶层 `id` == 目录名、无 `backend`、必带 Apache-2.0 `LICENSE`。
+5. 版本单一事实源 `app/__init__.py`；`plugin.toml` 顶层 `id` == 目录名、`[backend]` 与 `backend/` 目录成对出现、必带 Apache-2.0 `LICENSE`。
 6. `data/` 是用户财产，底座可写范围仅 `data/update_state.toml` 与 `data/workspaces/<id>/*.toml`。
 7. 测试只能用 `.venv` 解释器逐模块跑；禁止 pytest、禁止 `unittest discover`（零用例假通过）。
 8. `.bat` 必须纯 ASCII + CRLF；禁止正则后行断言；写接口必须鉴权。

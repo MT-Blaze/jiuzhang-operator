@@ -12,6 +12,7 @@ from typing import Any
 
 from app.core.pending.assets import move_assets_to_uploads, restore_assets, rewrite_asset_uris
 from app.core.pending.batch.finish import finish_pending
+from app.core.plugins.backend import client as backend_client
 
 
 def approve_engine(
@@ -19,15 +20,13 @@ def approve_engine(
     item: dict[str, Any],
     document: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    from app.bank_engine import service as engine_service
-
     assets = item.get("assets") or []
     doc = copy.deepcopy(document) if isinstance(document, dict) else copy.deepcopy(item["question"])
     doc.pop("id", None)
     mapping = move_assets_to_uploads(assets)
     rewrite_asset_uris(doc, mapping)
     try:
-        created = engine_service.create_question(doc)
+        created = backend_client.call("bank.provider", "create_question", doc)
     except BaseException:
         restore_assets(mapping)
         raise

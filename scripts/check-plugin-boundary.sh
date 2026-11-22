@@ -33,13 +33,27 @@ for pattern in "${PATTERNS[@]}"; do
   fi
 done
 
-py_files=$(find "$PLUGIN_SRC" -name '*.py' -not -path '*/dev/*' 2>/dev/null | grep -c . || true)
+# backend/ 是契约允许的后端插件代码（本地受信，跑在底座解释器里），但它只能 import
+# jzo_plugin_sdk、标准库与三方库；任何 ``import app`` 都等于把插件重新焊回底座。
+py_files=$(find "$PLUGIN_SRC" -name '*.py' -not -path '*/dev/*' -not -path '*/backend/*' 2>/dev/null | grep -c . || true)
 if [ "$py_files" -ne 0 ]; then
-  echo "[FAIL] 插件源码下出现 Python 文件（$py_files 个），底座与插件之间不允许代码依赖"
-  find "$PLUGIN_SRC" -name '*.py' -not -path '*/dev/*' | head -10
+  echo "[FAIL] 插件源码下出现 backend/ 与 dev/ 之外的 Python 文件（$py_files 个），底座与插件之间不允许代码依赖"
+  find "$PLUGIN_SRC" -name '*.py' -not -path '*/dev/*' -not -path '*/backend/*' | head -10
   fail=1
 else
-  echo "[PASS] 插件源码内无 Python 文件"
+  echo "[PASS] 插件源码的 Python 只出现在 backend/ 或 dev/"
+fi
+
+backend_hits=$(grep -rnE --include='*.py' --exclude-dir=__pycache__ \
+  '^[[:space:]]*(from[[:space:]]+app([.[:space:]]|$)|import[[:space:]]+app([.[:space:]]|$))' \
+  "$PLUGIN_SRC" 2>/dev/null | grep '/backend/' || true)
+backend_count=$(printf '%s' "$backend_hits" | grep -c . || true)
+if [ "$backend_count" -ne 0 ]; then
+  echo "[FAIL] 插件 backend 出现 import app（$backend_count 处），只能 import jzo_plugin_sdk / 标准库 / 三方库"
+  printf '%s\n' "$backend_hits" | head -10
+  fail=1
+else
+  echo "[PASS] 插件 backend 无 import app"
 fi
 
 host_fetch=$(grep -rlF "${SCOPE_INCLUDES[@]}" -- "fetch(" static/js 2>/dev/null | grep -c . || true)

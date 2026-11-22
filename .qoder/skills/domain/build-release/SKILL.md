@@ -19,12 +19,12 @@ description: 九章算子的发版动线：版本号单源、发版前大扫除 
 1. **大扫除先看不动**：`.venv/Scripts/python.exe tools/clean_for_release.py --dry-run`
    - **[L0] 不带 `--dry-run` 会真删产物并跑 `git gc --prune=now`（`clean_for_release.py:166`）——必须用户当场授权**
    - 规矩出处 `docs/PROJECT_MEMORY.md` §一 第 8 条：每次改底座版本号、准备发版前手动跑一次
-2. **插件包**：`.venv/Scripts/python.exe tools/build_plugin.py --all`（逐目录处理兄弟仓 `src/<id>`；内部先 `validate_plugin`，不过校验就不产出；排除 `.db/.zip/.pyc/dev/`，拒符号链接）→ 产物 `dist/plugins/<id>.zip`，顶层目录名 == `plugin.toml` 的 `id`。
+2. **插件包**：`.venv/Scripts/python.exe tools/build_plugin.py --all`（逐目录处理兄弟仓 `src/<id>`；内部先 `validate_plugin`，不过校验就不产出；排除 `.db/.zip/.pyc/dev/models/`，拒符号链接；清单声明的 `backend/` 随包发布）→ 产物 `dist/plugins/<id>.zip`，顶层目录名 == `plugin.toml` 的 `id`。
 3. **底座包**：`build_release.bat`（robocopy 白/黑名单排除 `.venv/data/.git/dist/*.scratch*`/demo-bank/core-bank/v063*.db/bank.db；把冻结空基线 `v063.db` 复制成空 `bank.db`，缺则 rc=1）→ `dist/jiuzhang-operator-v<VER>.zip`。
    - **[L0] 包内绝不能有 `data/`、不能有真实题库**：包内 `bank.db` 是 0 题空基线；真实题库只留本机（ADR-003 纯净发版；「456 题」为历史示例口径，2026-11-18 实测现网空库）。
 4. **索引不在底座**：插件索引由插件仓库发布；本仓不产出、不随包 `plugins.toml`。`build_release.bat` 已把根目录 `plugins.toml` 排除并在打包后校验包内不存在。
 5. **开发套件**（按需）：`tools/build_dev_kit.py` 出 `dist/jiuzhang-dev-kit.zip`，自带禁名正则与密钥形态扫描，违令删包并 rc=1。
-6. **包结构自检**（回传单第 2 项）：顶层目录名 == id、无 `backend` 字段、有 Apache-2.0 `LICENSE` 全文、`min_host_version`/`[engine] host_version` 与当前底座版本关系写明。
+6. **包结构自检**（回传单第 2 项）：顶层目录名 == id、`[backend]` 与 `backend/` 目录成对且不 import app、有 Apache-2.0 `LICENSE` 全文、`min_host_version`/`[engine] host_version` 与当前底座版本关系写明。
 7. **三查**（回传单第 3 项）：`bash scripts/check-plugin-boundary.sh` 三项 0 命中 + 请求 id 全部合规。
 
 ## 收尾

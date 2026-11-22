@@ -34,7 +34,7 @@ description: 九章算子模块结构、依赖与构建发布约束。改动 app
 | 开发套件 | `tools/build_dev_kit.py` | **写 `dist/`** | 打包后自审红线：禁名正则 + 密钥形态扫描，违令删包并 rc=1 |
 | 发版前大扫除 | `tools/clean_for_release.py` | **破坏性 + 跑 `git gc --prune=now`（`:166`）** | 门禁只允许 `--dry-run`，真删须主公当场授权 |
 
-- **[L1] 打包只读校验现状**：`build_release.bat` 只判 `errorlevel 8` 与 zip 是否存在，不校验包内 LICENSE；真正的红线校验在装载路径 `app/core/plugins/registry.py`（`validate_plugin`:411、禁 `backend` 字段 :452：id 反向域名格式、目录名==id、license 必须 Apache-2.0、缺 LICENSE 拒装、`min_host_version` 语义化）。所以**插件红线靠 `scripts/check-plugin-package.sh` 前置拦截，不能指望打包脚本**。
+- **[L1] 打包只读校验现状**：`build_release.bat` 只判 `errorlevel 8` 与 zip 是否存在，不校验包内 LICENSE；真正的红线校验在装载路径 `app/core/plugins/registry.py`（`validate_plugin`：id 反向域名格式、目录名==id、license 必须 Apache-2.0、缺 LICENSE 拒装、`min_host_version` 语义化、`[backend]` 与 `backend/` 成对且只准 import `jzo_plugin_sdk` / 标准库 / 三方库）。所以**插件红线靠 `scripts/check_plugin_package.py` 前置拦截，不能指望打包脚本**。
 
 ## 4. 环境坑（L0，每次跑命令前先对照）
 

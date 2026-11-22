@@ -32,7 +32,8 @@
 
 【包结构自检】（涉及插件才填，不涉及就写「本次不涉及插件」）
 - 顶层目录名 == plugin.toml 的 id？
-- 有无 backend 字段（底座不支持，必须为空/不存在）？
+- 声明 [backend] 时，backend/ 目录是否存在、是否只 import jzo_plugin_sdk / 标准库 / 三方库？
+- 未声明 [backend] 时，是否没有 backend/ 目录？
 - 有无 Apache-2.0 LICENSE 全文？
 - min_host_version / engine.host_version 与当前 app.__version__ 的关系？
 

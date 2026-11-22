@@ -2,16 +2,18 @@
 """插件包结构只读校验（L0 门禁）。
 
 逐个检查插件源码根下所有含 plugin.toml 的目录：目录名 == 清单 id、字段齐全、
-无 backend、LICENSE 为 Apache-2.0。底座不内置官方插件清单，检查范围来自磁盘。
+``[backend]`` 声明与目录结构对得上且不 import app、LICENSE 为 Apache-2.0。
+底座不内置官方插件清单，检查范围来自磁盘。
 
 用法：.venv/Scripts/python.exe scripts/check_plugin_package.py
 只读，不写任何文件；违反 L0 即 rc=1。
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -24,6 +26,8 @@ from app.core.plugins.contract import manifests  # noqa: E402
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*){2,}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+FACTORY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+BACKEND_API_VERSIONS = {"1.0"}
 REQUIRED_FIELDS = (
     "id", "name", "version", "api_version", "schema_version", "kind",
     "min_host_version", "license", "author", "description",
@@ -36,6 +40,67 @@ notes: list[str] = []
 
 def fail(msg: str) -> None:
     failures.append(msg)
+
+
+def _backend_app_imports(base: Path) -> list[str]:
+    hits: list[str] = []
+    files = [base] if base.is_file() else sorted(base.rglob("*.py"))
+    for path in files:
+        if "__pycache__" in path.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, SyntaxError) as exc:
+            fail(f"{path}: 无法解析（{exc}）")
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "app" or alias.name.startswith("app."):
+                        hits.append(f"{path}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                module = node.module or ""
+                if module == "app" or module.startswith("app."):
+                    hits.append(f"{path}:{node.lineno}: from {module} import ...")
+    return hits
+
+
+def check_backend(plugin_dir: Path, manifest: dict) -> None:
+    """``[backend]`` 可选的通用后端声明；有 backend/ 却没声明同样判红。"""
+    backend = manifest.get("backend")
+    backend_dir = plugin_dir / "backend"
+    if backend is None:
+        if backend_dir.exists():
+            fail(f"{plugin_dir.name}: 存在 backend/ 但清单没有声明 [backend]")
+        return
+    if not isinstance(backend, dict):
+        fail(f"{plugin_dir.name}: [backend] 必须是表")
+        return
+    module = backend.get("module", "backend")
+    if not isinstance(module, str) or not module.strip():
+        fail(f"{plugin_dir.name}: backend.module 必须是非空字符串")
+        return
+    relative = PurePosixPath(module)
+    if relative.is_absolute() or ".." in relative.parts:
+        fail(f"{plugin_dir.name}: backend.module 必须是包内相对路径")
+        return
+    target = plugin_dir.joinpath(*relative.parts)
+    if not target.exists():
+        fail(f"{plugin_dir.name}: backend.module 指向的目录或文件不存在（{module}）")
+        return
+    if target.is_dir() and not (target / "__init__.py").is_file():
+        fail(f"{plugin_dir.name}: backend 目录缺少 __init__.py")
+    if target.is_file() and target.suffix != ".py":
+        fail(f"{plugin_dir.name}: backend.module 只接受目录或 .py 文件")
+    factory = backend.get("factory", "create")
+    if not isinstance(factory, str) or not FACTORY_RE.match(factory):
+        fail(f"{plugin_dir.name}: backend.factory 必须是合法函数名")
+    api_version = backend.get("api_version", "1.0")
+    if api_version not in BACKEND_API_VERSIONS:
+        fail(f"{plugin_dir.name}: backend.api_version 只支持 "
+             + "、".join(sorted(BACKEND_API_VERSIONS)))
+    for hit in _backend_app_imports(target):
+        fail(f"{plugin_dir.name}: backend 禁止 import app（{hit}）")
 
 
 def check_manifest(plugin_dir: Path) -> None:
@@ -68,8 +133,7 @@ def check_manifest(plugin_dir: Path) -> None:
         if host is not None and not SEMVER_RE.match(str(host)):
             fail(f"{plugin_dir.name}: engine.host_version={host!r} 不是语义化版本")
 
-    if "backend" in manifest:
-        fail(f"{plugin_dir.name}: 出现禁止的 backend 字段（底座不支持后端插件）")
+    check_backend(plugin_dir, manifest)
     if manifest.get("license") != "Apache-2.0":
         fail(f"{plugin_dir.name}: license 必须是 Apache-2.0，当前 {manifest.get('license')!r}")
 

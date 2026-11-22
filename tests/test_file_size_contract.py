@@ -157,6 +157,7 @@ class ScriptSizeCeilingTest(unittest.TestCase):
     GLOBS = (
         "plugins/*/dist/**/*.js",
         "plugins/*/dist/**/*.css",
+        "plugins/*/backend/**/*.py",
         "static/js/**/*.js",
         "static/css/**/*.css",
         "examples/template-plugin/**/dist/**/*.js",

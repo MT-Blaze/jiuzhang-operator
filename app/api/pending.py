@@ -23,7 +23,7 @@ from app.core.bank import provider, questions
 from app.core.bank import service as bank
 from app.core.pending.db import BATCH_ID_RE
 from app.core.security import require_write_token
-from app.bank_engine.writer import EntryRejected
+from jzo_plugin_sdk import BackendUnavailable, EntryRejected
 from app.api.pending_approve_errors import approve_error
 
 router = APIRouter(tags=["pending"])
@@ -224,7 +224,7 @@ def pending_approve(pending_id: str, payload: dict[str, Any] | None = Body(defau
         return service.approve(pending_id, plugin_id, force=force,
                                     action=str(action or ""), engine=engine,
                                     document=document)
-    except (EntryRejected, service.PendingError, bank.BankError,
+    except (EntryRejected, BackendUnavailable, service.PendingError, bank.BankError,
             questions.QuestionValidationError) as exc:
         raise approve_error(exc) from exc
 

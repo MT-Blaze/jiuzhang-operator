@@ -1,7 +1,7 @@
 """插件发现、清单校验与只读资产解析。
 
-契约来源：docs/PLUGIN_SPEC.md。底座当前只实现前端插件；清单里的 backend
-仍按规范拒绝，避免出现“声明了却没有运行时”的假能力。
+契约来源：docs/PLUGIN_SPEC.md。前端插件跑沙箱 iframe；清单可选 ``[backend]``，
+由通用后端运行时（app/core/plugins/backend）按本地受信代码装载，要求重启生效。
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ _ASSET_ROOTS = ("dist", "webui")
 _PLUGIN_ID = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 _API_VERSION = re.compile(r"^(\d+)\.\d+$")
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+_BACKEND_FACTORY = re.compile(r"^[A-Za-z_][0-9A-Za-z_]*$")
+_BACKEND_API_VERSIONS = {"1.0"}
 
 _KINDS = {"renderer", "importer", "exporter", "tool"}
 _SLOTS = {
@@ -408,6 +410,39 @@ def _require(condition: bool, message: str) -> None:
         raise PluginRejected(message)
 
 
+def _normalize_backend(plugin_dir: Path, raw: Any) -> dict[str, str] | None:
+    """校验可选 [backend]；有 backend/ 却没声明同样拒装，避免出现假能力。"""
+    backend_dir = plugin_dir / "backend"
+    if raw is None:
+        _require(not backend_dir.exists(), "存在 backend/ 但清单没有声明 [backend]")
+        return None
+    _require(isinstance(raw, dict), "[backend] 必须是表")
+    module = raw.get("module", "backend")
+    _require(isinstance(module, str) and bool(module.strip()), "backend.module 必须是非空字符串")
+    relative = PurePosixPath(module)
+    _require(
+        not relative.is_absolute() and ".." not in relative.parts,
+        "backend.module 必须是包内相对路径",
+    )
+    target = plugin_dir.joinpath(*relative.parts)
+    _require(target.exists(), "backend.module 指向的目录或文件不存在")
+    if target.is_dir():
+        _require((target / "__init__.py").is_file(), "backend 目录缺少 __init__.py")
+    else:
+        _require(target.suffix == ".py", "backend.module 只接受目录或 .py 文件")
+    factory = raw.get("factory", "create")
+    _require(
+        isinstance(factory, str) and _BACKEND_FACTORY.fullmatch(factory) is not None,
+        "backend.factory 必须是合法函数名",
+    )
+    api_version = raw.get("api_version", "1.0")
+    _require(
+        api_version in _BACKEND_API_VERSIONS,
+        "backend.api_version 只支持 " + "、".join(sorted(_BACKEND_API_VERSIONS)),
+    )
+    return {"module": module, "factory": factory, "api_version": api_version}
+
+
 def validate_plugin(
     plugin_dir: Path, manifest: Any, command_issues: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
@@ -449,7 +484,7 @@ def validate_plugin(
     )
     _require(manifest.get("license") == "Apache-2.0", "license 必须为 Apache-2.0")
     _require((plugin_dir / "LICENSE").is_file(), "缺少插件 LICENSE 文件")
-    _require("backend" not in manifest, "当前底座不支持后端插件")
+    backend = _normalize_backend(plugin_dir, manifest.get("backend"))
 
     # 军令 #20：数据引擎这类「只提供能力、没有界面」的插件可声明 headless。
     # 它不出现在左栏、不挂舞台、没有 iframe，能力全部经 Host API 暴露；
@@ -565,6 +600,8 @@ def validate_plugin(
         # 军令 #20：题库引擎的免死金牌。false 表示后端拒绝卸载（连代码目录也不删），
         # 前端据实把卸载按钮换成「受保护」标签。
         "uninstallable": manifest.get("uninstallable") is not False,
+        # 可选后端：{module, factory, api_version}；None 表示纯前端插件。
+        "backend": backend,
     }
 
 

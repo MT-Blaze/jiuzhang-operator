@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from app.bank_engine.writer import EntryRejected
+from jzo_plugin_sdk import BackendUnavailable, EntryRejected
 from app.core.pending import service
 from app.core.bank import questions
 from app.core.bank import service as bank
@@ -16,6 +16,11 @@ def approve_error(exc: Exception) -> HTTPException:
         return HTTPException(
             status_code=422,
             detail={"code": "entry_rejected", "message": str(exc), "errors": exc.errors},
+        )
+    if isinstance(exc, BackendUnavailable):
+        return HTTPException(
+            status_code=503,
+            detail={"code": "backend_unavailable", "message": str(exc)},
         )
     if isinstance(exc, service.PendingDuplicateAnswer):
         return HTTPException(

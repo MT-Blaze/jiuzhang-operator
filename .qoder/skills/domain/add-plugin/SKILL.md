@@ -15,7 +15,9 @@ description: 在九章算子新增一支插件（沙箱 iframe UI 插件或 head
    `id / name / version / api_version / schema_version / kind / min_host_version / license / author / description / capabilities / permissions / bus / slots`
    - 载体是 TOML：`bus` 为 `[bus]` 节，`entry`/`stage`/`contributes`/`engine` 按模板分节（见 `examples/template-plugin/plugin.toml`）
    - `license` 固定 `"Apache-2.0"`；`version` 与 `min_host_version` 必须是 `x.y.z`
-   - **[L0] 禁止 `backend` 字段**（底座不支持后端插件，`app/core/plugins/registry.py:452`）
+   - **[L0] `[backend]` 与 `backend/` 目录成对出现**：要进程内后端能力就声明
+     `[backend] module/factory/api_version` 并把代码放进 `backend/`；纯前端插件不写该表，
+     也不得留 `backend/` 目录（`app/core/plugins/registry.py` `_normalize_backend`）
    - 需要 `[engine]` 节 `host_version` 时同步写，与 `min_host_version` 取更严（`app/core/plugins/lifecycle/update.py`）
 3. **附 Apache-2.0 `LICENSE` 全文**到插件目录根（`app/core/plugins/registry.py` 缺文件即拒装）。
 4. **实现**：`dist/index.html` + `dist/plugin.js`，私有逻辑按 editor 先例分 `core_*.js`（逻辑）/ `ui_*.js`（视图）。
@@ -29,6 +31,6 @@ description: 在九章算子新增一支插件（沙箱 iframe UI 插件或 head
 
 ## 自检
 
-- [ ] `bash scripts/check-plugin-package.sh` 绿（目录名==id、字段齐、无 backend、LICENSE 是 Apache-2.0）
-- [ ] `bash scripts/check-plugin-boundary.sh` 绿（三查 0、插件内无 .py）
+- [ ] `bash scripts/check-plugin-package.sh` 绿（目录名==id、字段齐、`[backend]` 与目录成对、LICENSE 是 Apache-2.0）
+- [ ] `bash scripts/check-plugin-boundary.sh` 绿（三查 0、插件 Python 只在 `backend/` 或 `dev/`、backend 不 import app）
 - [ ] 新插件在底座画布里真能打开、报错时页签不拖垮宿主（`stage_frame.js` 30s 激活超时）

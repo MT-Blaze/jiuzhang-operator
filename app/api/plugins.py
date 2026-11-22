@@ -72,6 +72,8 @@ class InstalledPlugin(BaseModel):
     show_in_sidebar: bool = True
     # false = 后端拒绝卸载（题库引擎的免死金牌）。
     uninstallable: bool = True
+    # 后端插件声明（module/factory/api_version）；None = 纯前端插件。
+    backend: dict[str, Any] | None = None
 
 
 class PluginSuiteInfo(BaseModel):
@@ -92,6 +94,8 @@ class PluginInstallResponse(BaseModel):
     plugins: list[InstalledPlugin] = []
     suite: PluginSuiteInfo | None = None
     source_host: str | None = None
+    # 装进后端插件后必须重启底座才会装载路由与能力；纯前端插件为 false。
+    restart_required: bool = False
 
 
 _MEDIA_TYPES = {
@@ -148,6 +152,7 @@ async def install_plugin(request: Request, replace: bool = False) -> PluginInsta
         plugin=InstalledPlugin(**result["plugin"]),
         plugins=[InstalledPlugin(**info) for info in result["plugins"]],
         suite=PluginSuiteInfo(**result["suite"]) if result["suite"] else None,
+        restart_required=any(info.get("backend") for info in result["plugins"]),
     )
 
 
@@ -194,6 +199,7 @@ def install_plugin_from_url(payload: dict[str, Any] = Body(...)) -> PluginInstal
         plugins=[InstalledPlugin(**info) for info in result["plugins"]],
         suite=PluginSuiteInfo(**result["suite"]) if result["suite"] else None,
         source_host=plugin_index.describe_public_url(used_url),
+        restart_required=any(info.get("backend") for info in result["plugins"]),
     )
 
 

@@ -22,7 +22,6 @@ from app.api.agents import router as agents_router
 from app.api.ai_center import router as ai_center_router
 from app.api.assets import router as assets_router
 from app.api.bank import router as bank_router
-from app.api.bank_engine import router as bank_engine_router
 from app.api.health import router as health_router
 from app.api.ingest import router as ingest_router
 from app.api.layout import router as layout_router
@@ -40,8 +39,9 @@ from app.api.workspaces import router as workspaces_router
 from app.api.workspace_rename import router as workspace_rename_router
 from app.core.workspace.startup import pwa
 from app.core.workspace.lifecycle import bootstrap as workspace_bootstrap
-from app.core.config import current_workspace_id, settings
+from app.core.config import current_workspace_id, load_current_workspace, settings
 from app.core.db import init_db
+from app.core.plugins.backend import load_backends
 from app.core.plugins.lifecycle import update as plugin_update
 from app.core.plugins.registry import discover_plugins
 from app.core.security import local_write_token
@@ -157,18 +157,6 @@ def _log_plugin_dependency_problems() -> None:
         logger.warning("插件依赖不满足：%s", row.get("reason") or row.get("id"))
 
 
-def _ensure_bank_engine() -> None:
-    """题库引擎 v2 自举：首次启动自动建 35 表并落全量种子，已有合法库直接复用。"""
-    try:
-        from app.bank_engine.builder import build_engine
-
-        report = build_engine()
-    except Exception:  # noqa: BLE001 - 引擎自举失败不得挡住底座启动
-        logger.exception("题库引擎 v2 自举失败，已跳过；可运行 scripts/build_bank_engine.py 重建")
-        return
-    logger.info("题库引擎 v2 就绪：%s（本次新建=%s）", report.db_path, report.created)
-
-
 def _seed_latex_norm() -> None:
     """记号标准字典闭集种子自举（2.21.0 卡 §2）：幂等补差按 entry_key，老师选择永不覆盖。
     失败不挡底座启动——清洗驱动取不到闭集即回落冻结基线，字典 UI 显示空态。"""
@@ -183,21 +171,25 @@ def _seed_latex_norm() -> None:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 军令 #34：先装载工作区指针、生成工作区数据目录（banks/ 与状态文件，
     # 不建 plugins/）；插件代码全局一份，路径由 config.plugins_dir() 统一解析。
     workspace_bootstrap.bootstrap()
     init_db()
-    _ensure_bank_engine()
     _seed_latex_norm()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     _log_plugin_dependency_problems()
     # v0.8.0：不再首启自动安装示例题库插件（demo-bank 属历史包袱）；
     # 插件一律由用户在「设置 → 插件管理与控制」里亲手装。
     threading.Thread(target=_resume_plugin_updates, name="jzo-update-resume", daemon=True).start()
+    runtime = getattr(app.state, "backend_runtime", None)
+    if runtime is not None:
+        await runtime.start_all()
     try:
         yield
     finally:
+        if runtime is not None:
+            await runtime.stop_all()
         # 本地 MinerU / VLM 服务是懒起服的子进程：收口必须显式停＋端口复验，孤儿零容忍。
         from app.core.ingest.recognize import mineru_service, vlm_service
 
@@ -206,6 +198,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
+    # 插件后端上下文要按当前工作区解析数据目录；bootstrap 晚于 create_app 执行，
+    # 这里先装载一次指针（幂等，bootstrap 会再读一遍）。
+    load_current_workspace()
     app = FastAPI(
         title="Jiuzhang Operator",
         version=__version__,
@@ -224,7 +219,6 @@ def create_app() -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(workspace_rename_router)
     app.include_router(bank_router)
-    app.include_router(bank_engine_router)
     app.include_router(assets_router)
     app.include_router(pending_router)
     app.include_router(pending_reidentify_router)
@@ -236,6 +230,9 @@ def create_app() -> FastAPI:
     app.include_router(models_router)
     app.include_router(settings_router)
     app.include_router(tikz_router)
+
+    # 通用后端插件：按清单装载并立即挂路由；真正建库/起服务在 lifespan.start_all。
+    app.state.backend_runtime = load_backends(app)
 
     @app.get("/static/uploads/{asset_path:path}", include_in_schema=False)
     async def read_upload(asset_path: str) -> FileResponse:

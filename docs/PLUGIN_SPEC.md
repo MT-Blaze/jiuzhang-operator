@@ -271,7 +271,40 @@ class ProviderProfile:      # app/core/providers/__init__.py
 ### 2.2 数据源插件（DataSource）——预留，当前不可安装
 提供外部数据接入能力（题库同步、OCR 服务、云存储等）。
 
-> 底座当前**没有后端插件运行时**：清单里出现 `backend` 会直接拒装（见 §2.3.2）。本节是留给后续版本的目标契约，现在照着写是装不上的，别踩空。
+> 底座自 **1.2.0** 起提供通用后端插件运行时（见 §2.2.1）；数据源插件本身仍按下述目标契约预留。
+> 后端插件是本地受信代码，跑在底座解释器里，不是沙箱；它的边界由「只准 import
+> `jzo_plugin_sdk` / 标准库 / 三方库」守住，而不是由 iframe 隔离守住。
+
+#### 2.2.1 后端插件运行时（v1.2.0）
+
+清单可选声明一张 `[backend]` 表，底座启动时按它装载插件后端：
+
+```toml
+[backend]
+module = "backend"      # 包内相对路径：目录（须有 __init__.py）或单个 .py；禁止绝对路径与 ..
+factory = "create"      # 工厂函数名，缺省 create
+api_version = "1.0"     # 当前只支持 1.0
+```
+
+- **工厂契约**：`create(ctx) -> 后端对象`。`ctx` 是 `jzo_plugin_sdk.PluginContext`
+  （`plugin_id` / `plugin_dir` / `workspace_data_dir` / `workspace_id` / `host_version` / `logger`）。
+  后端对象必须带 `router: APIRouter`；可带 `start()` / `stop()`（同步或 async 均可）。
+  对象按清单声明的 `capabilities` 登记为能力提供者，底座内部经
+  `app.core.plugins.backend.client.call("<capability>", "<method>", ...)` 调用。
+- **路由**：后端自有路由在装载时挂到主应用，路径由插件自己定义（题库引擎仍是
+  `/api/bank/engine/*`，前端无需改动）。
+- **路径**：`backend/` 目录必须真实存在；声明了却缺失、或存在 `backend/` 却没声明，
+  安装与打包校验都直接拒绝。`headless = true` 的插件可以只有 backend、没有界面。
+- **依赖红线**：backend 下所有 `.py` 在装载前做 AST 扫描，出现 `import app` /
+  `from app ...` 立刻拒绝并报文件与行号；只能用 `jzo_plugin_sdk`、标准库与三方库。
+- **失败隔离**：单个后端装载或启动失败只记日志、标记该插件后端不可用，不拖垮底座启动；
+  依赖它的条目按「插件不可用」显式报错，**绝不返回假数据**。
+- **数据落点**：插件数据库一律写 `ctx.workspace_data_dir/<自己的子目录>`，
+  绝不写进插件代码目录；题库引擎的 v2 库仍在 `data/banks/`。
+- **生效时机**：安装/卸载后端插件后进程内不会热装载或热卸载，接口回包带
+  `restart_required`，重启底座后生效。
+- **打包**：`backend/` 随插件 zip 发布；`dev/`、`models/`、`*.db`/`*.pyc` 等仍被
+  打包器排除，单个插件包上限 10 MB。
 
 **接口契约**：
 ```typescript
@@ -386,7 +419,7 @@ frontend = "dist/index.html"
 | `show_in_sidebar` | 否 | 布尔（v0.8.0）。缺省 `true`：插件在工作台左栏占一个入口。**显式填 `false`** 时不出现在左栏（仍可经对话工具、被其它插件调用或在「设置→插件管理与控制」里管理）——适合纯渲染/后台型插件不抢位。底座对插件的**启用/停用**是另一本账，落在本机 `data/plugin_state.json`，不属于清单 |
 | `min_host_version` | 否 | 语义化版本字符串（v0.8.3）。声明本插件能跑的**最低底座版本**；【检查更新】时底座拿它与自身 `__version__` 比对，不够则该插件的更新被标为「需先更新底座」并保持原样不覆盖。**缺省视为不设限**。此字段只用于更新提示，底座**绝不**据此拒绝加载已装插件或远程禁用（§1.1） |
 | `requires` | 否 | 字符串数组（v1.0.3，见 §1.8）。声明硬依赖的插件 id，如 `["org.jiuzhang.bank-engine"]`；全部依赖可用插件才启用，缺一个就 `enabled=false` 并给出人话原因。写坏（非数组、非法 id、自依赖、重复）直接拒装。依赖不校验版本、不联网 |
-| `backend` | **禁止出现** | 底座当前没有后端插件运行时，声明即拒装——不允许假能力 |
+| `backend` | 否 | 表（v1.2.0，见 §2.2.1）：`module`（包内相对路径，缺省 `backend`）、`factory`（缺省 `create`）、`api_version`（只支持 `"1.0"`）。`backend/` 目录必须存在；存在 `backend/` 却不声明同样拒装。后端只准 import `jzo_plugin_sdk` / 标准库 / 三方库，出现 `import app` 即拒 |
 
 > **最常见的坑**：`protocol`、`entry_url`、`assets` 是**宿主返回**的字段，不是 `plugin.toml` 的写法。清单里写它们不会被读取；照老教程写还缺 `schema_version` 和 `entry.frontend`，会被直接拒装。CSS 也不用登记，放 `dist/plugin.css` 并在入口页 `<link>` 即可。
 >
@@ -1622,7 +1655,10 @@ FastAPI + 原生前端底座，插件以 zip 包安装，运行在沙箱 iframe�
                         # slots、capabilities、permissions；可选 stage / bus / ui /
                         # contributes(commands) / show_in_sidebar / min_host_version /
                         # engine.host_version。
-                        # 禁止出现 backend 字段。根目录必须有 LICENSE（Apache-2.0 全文）。
+                        # 可选 [backend] 后端声明（见 §2.2.1）。根目录必须有
+                        # LICENSE（Apache-2.0 全文）。
+  <id>/backend/         # 可选后端插件代码；清单声明 [backend] 才装载
+    __init__.py         # create(ctx) 工厂，只 import jzo_plugin_sdk / 标准库 / 三方库
   <id>/dist/index.html  # 入口页
   <id>/dist/plugin.js   # 逻辑脚本
 消息封包（三个字段缺一不可）：

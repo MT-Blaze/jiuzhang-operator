@@ -143,9 +143,12 @@ def uninstall_plugin(plugin_id: str, *, keep_data: bool) -> dict[str, Any]:
                 except OSError:
                     pass
 
+    backend_declared = isinstance(manifest.get("backend"), dict)
     return {
         "id": plugin_id,
         "uninstalled": True,
+        # 后端插件在启动时装载，卸载后代码已删但进程里仍挂着路由与能力，必须重启才生效。
+        "restart_required": backend_declared,
         "keep_data": keep_data,
         "removed_code": removed_code,
         "removed_data": removed_data,
