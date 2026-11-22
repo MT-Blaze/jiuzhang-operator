@@ -1,0 +1,378 @@
+# -*- coding: utf-8 -*-
+"""Word 公式图直送识别：#WORD-IMG-OCR 取图、转 PNG、占位回填与选座失败口径。
+
+钉住：
+- B 类 inline 图片按 ``[公式图:N]`` 精确回填；顺序、失败、空 latex、无座都只动自己那一处；
+- ``w:object`` 双 rel 必须取 VML 预览（EMF），不取 OLE embeddings；
+- 浮动图、OLE 无预览、超限、转 PNG 失败、识别失败一律保留占位并显性告警；
+- C 类整页扫描与 D 类复杂排版不送公式图 OCR。
+
+分派全 mock，绝不触真服务。
+运行：``.venv/Scripts/python.exe -m unittest tests.test_docx_formula``
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+import unittest
+import zipfile
+import zlib
+from unittest import mock
+
+from app.core.ingest.intake import docx_formula
+from app.core.ingest.intake import media as intake_media
+from app.core.ingest.intake.docx_classify import GraphicObject
+from app.core.ingest.intake.text import MAX_IMAGE_BYTES, extract_docx_document_full
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+V = "urn:schemas-microsoft-com:vml"
+O = "urn:schemas-microsoft-com:office:office"
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def document(body: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="%s" xmlns:m="%s" xmlns:r="%s" xmlns:wp="%s"'
+        ' xmlns:a="%s" xmlns:v="%s" xmlns:o="%s"><w:body>%s</w:body></w:document>'
+        % (W, M, R, WP, A, V, O, body)
+    )
+
+
+def rels(mapping: dict[str, str]) -> str:
+    items = "".join(
+        '<Relationship Id="%s"'
+        ' Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"'
+        ' Target="%s"/>' % (rel_id, target)
+        for rel_id, target in mapping.items())
+    return '<Relationships xmlns="%s">%s</Relationships>' % (REL_NS, items)
+
+
+def png_header(width: int, height: int) -> bytes:
+    """只带 IHDR 的 PNG 头；分拣只读尺寸，不解码像素。"""
+    return (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+            + struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
+            + b"\x00\x00\x00\x00")
+
+
+def real_png(width: int = 2, height: int = 2) -> bytes:
+    """真实可解码的 24 位 PNG（Pillow/图像库都能打开）。"""
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+
+
+def bmp_1x1() -> bytes:
+    """真实可解码的 24 位 BMP，用来钉 Pillow 转 PNG。"""
+    row = b"\x00\x00\xff\x00"
+    dib = struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 2835, 2835, 0, 0)
+    size = 14 + len(dib) + len(row)
+    return b"BM" + struct.pack("<IHHI", size, 0, 0, 54) + dib + row
+
+
+def fake_emf() -> bytes:
+    return b"\x01\x00\x00\x00" + b" EMF" + b"\x00" * 100
+
+
+def docx(body: str, media: dict[str, bytes] | None = None,
+         rel_xml: str | None = None) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", document(body))
+        for name, payload in (media or {}).items():
+            archive.writestr(name, payload)
+        if rel_xml is not None:
+            archive.writestr("word/_rels/document.xml.rels", rel_xml)
+    return buffer.getvalue()
+
+
+def drawing(rel_id: str) -> str:
+    return '<w:r><w:drawing><a:blip r:embed="%s"/></w:drawing></w:r>' % rel_id
+
+
+def object_dual(preview_id: str, ole_id: str) -> str:
+    return ('<w:r><w:object><v:shape><v:imagedata r:id="%s"/></v:shape>'
+            '<o:OLEObject Type="Embed" ProgID="Equation.DSMT4" r:id="%s"/>'
+            '</w:object></w:r>' % (preview_id, ole_id))
+
+
+def graphic(index: int, **overrides) -> GraphicObject:
+    values = dict(index=index, tag="drawing", inline=True, paragraph=1,
+                  has_image=True, rel_id="rId%d" % index,
+                  media="word/media/image%d.png" % index,
+                  width_px=20, height_px=10)
+    values.update(overrides)
+    return GraphicObject(**values)
+
+
+class DocxExtractTest(unittest.TestCase):
+    def test_b_class_inline_png_is_collected_by_index(self) -> None:
+        payload = real_png()
+        body = ('<w:p><w:r><w:t>已知函数 f(x)=</w:t></w:r>%s'
+                '<w:r><w:t>，求它的值。</w:t></w:r></w:p>' % drawing("rId5"))
+        extracted = extract_docx_document_full(
+            docx(body, {"word/media/image1.png": payload},
+                 rels({"rId5": "media/image1.png"})))
+        self.assertIn("[公式图:1]", extracted.text)
+        self.assertTrue(extracted.graphics[0].has_image)
+        self.assertEqual(extracted.media_by_index[1], payload)
+        self.assertTrue(any("图片" in note for note in extracted.warnings))
+
+    def test_object_dual_rel_prefers_vml_preview_over_ole(self) -> None:
+        preview = fake_emf()
+        ole = b"\xd0\xcf\x11\xe0OLE"
+        body = ('<w:p><w:r><w:t>公式</w:t></w:r>%s</w:p>'
+                % object_dual("rIdPreview", "rIdOle"))
+        extracted = extract_docx_document_full(docx(
+            body,
+            {"word/media/image1.emf": preview,
+             "word/embeddings/oleObject1.bin": ole},
+            rels({"rIdPreview": "media/image1.emf",
+                  "rIdOle": "embeddings/oleObject1.bin"})))
+        item = extracted.graphics[0]
+        self.assertEqual(item.rel_id, "rIdPreview")
+        self.assertEqual(item.media, "word/media/image1.emf")
+        self.assertTrue(item.has_image)
+        self.assertEqual(extracted.media_by_index[1], preview)
+        self.assertFalse(any("OLE 对象" in note for note in extracted.warnings))
+
+    def test_ole_only_object_is_not_an_image(self) -> None:
+        ole = b"\xd0\xcf\x11\xe0OLE"
+        body = ('<w:p><w:r><w:t>公式</w:t></w:r><w:r><w:object>'
+                '<o:OLEObject Type="Embed" ProgID="Equation.DSMT4" r:id="rIdOle"/>'
+                '</w:object></w:r></w:p>')
+        extracted = extract_docx_document_full(docx(
+            body, {"word/embeddings/oleObject1.bin": ole},
+            rels({"rIdOle": "embeddings/oleObject1.bin"})))
+        item = extracted.graphics[0]
+        self.assertFalse(item.has_image)
+        self.assertEqual(item.media, "word/embeddings/oleObject1.bin")
+        self.assertEqual(extracted.media_by_index, {})
+        self.assertTrue(any("OLE 对象，没有图片预览" in note
+                            for note in extracted.warnings))
+
+    def test_scan_and_complex_docx_offer_no_media(self) -> None:
+        scan_body = ('<w:p><w:r><w:t>1</w:t></w:r>%s</w:p>'
+                     % drawing("rId7"))
+        scan = extract_docx_document_full(docx(
+            scan_body, {"word/media/image1.png": png_header(1240, 1754)},
+            rels({"rId7": "media/image1.png"})))
+        self.assertTrue(scan.page_only)
+        self.assertEqual(scan.media_by_index, {})
+
+        anchor_body = ('<w:p><w:r><w:t>这是一段足够长的正文，用来证明文字层是好的。</w:t></w:r>'
+                       '<w:r><w:drawing><wp:anchor><a:blip r:embed="rId9"/></wp:anchor>'
+                       '</w:drawing></w:r></w:p>')
+        anchor = extract_docx_document_full(docx(
+            anchor_body, {"word/media/image1.png": png_header(80, 30)},
+            rels({"rId9": "media/image1.png"})))
+        self.assertFalse(anchor.page_only)
+        self.assertEqual(anchor.media_by_index, {})
+        self.assertNotIn("[公式图:", anchor.text)
+        self.assertTrue(any("排版复杂" in note for note in anchor.warnings))
+
+
+class ToPngTest(unittest.TestCase):
+    def test_png_passes_through_unchanged(self) -> None:
+        payload = real_png()
+        out, reason = docx_formula.to_png(payload)
+        self.assertEqual(out, payload)
+        self.assertEqual(reason, "")
+
+    def test_bmp_is_converted_to_png(self) -> None:
+        out, reason = docx_formula.to_png(bmp_1x1())
+        self.assertIsNotNone(out, reason)
+        self.assertTrue(out.startswith(b"\x89PNG"))
+
+    def test_emf_failure_returns_reason(self) -> None:
+        out, reason = docx_formula.to_png(fake_emf())
+        self.assertIsNone(out)
+        self.assertTrue(reason)
+
+
+class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
+    async def _fill(self, text: str, graphics: list[GraphicObject],
+                    media: dict[int, bytes], entry: dict | None,
+                    reason: str = "") -> tuple[str, list[str], dict[str, int]]:
+        return await docx_formula.fill_formula_images(
+            text, graphics, media, entry, reason)
+
+    async def test_success_fills_in_document_order(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(side_effect=[
+            {"ok": True, "latex": "x^2"}, {"ok": True, "latex": "$y_1$"}])
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "设 $f(x)=$[公式图:1]，且[公式图:2]。",
+                [graphic(1), graphic(2)],
+                {1: real_png(), 2: real_png()},
+                {"id": "vlm_qwen", "name": "千问 Qwen2.5-VL（本地）"})
+        self.assertEqual(text, "设 $f(x)=$$x^2$，且$y_1$。")
+        self.assertEqual(stats, {"ok": 2, "fail": 0})
+        self.assertTrue(any("千问" in note and "成功 2 张" in note for note in notes))
+        self.assertEqual(dispatch.await_count, 2)
+
+    async def test_failed_recognition_keeps_placeholder(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(return_value={
+            "ok": False, "latex": "", "detail": "显存不足"})
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1] 的值。", [graphic(1)], {1: real_png()},
+                {"id": "vlm_qwen", "name": "千问"})
+        self.assertIn("[公式图:1]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 1})
+        self.assertTrue(any("第 1 处公式识别失败：显存不足" in note for note in notes))
+
+    async def test_empty_latex_is_failure(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock(return_value={"ok": True, "latex": "  "})
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。", [graphic(1)], {1: real_png()},
+                {"id": "cloud_vision", "name": "云端视觉"})
+        self.assertIn("[公式图:1]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 1})
+        self.assertTrue(any("识别结果为空" in note for note in notes))
+
+    async def test_no_seat_reports_reason_and_sends_nothing(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock()
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1] 与 [公式图:2]。", [graphic(1), graphic(2)],
+                {1: real_png(), 2: real_png()}, None,
+                "公式图识别座「vlm_qwen」未就绪（未安装）")
+        self.assertIn("[公式图:1]", text)
+        self.assertIn("[公式图:2]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 2})
+        self.assertTrue(any("未就绪（未安装）" in note and "2 处保留占位" in note
+                            for note in notes))
+        dispatch.assert_not_awaited()
+
+    async def test_float_image_is_not_sent(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock()
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。", [graphic(1, inline=False)],
+                {1: real_png()}, {"id": "vlm_qwen", "name": "千问"})
+        self.assertIn("[公式图:1]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 1})
+        self.assertTrue(any("浮动图片" in note for note in notes))
+        dispatch.assert_not_awaited()
+
+    async def test_ole_keeps_placeholder_without_duplicate_warning(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock()
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。",
+                [graphic(1, has_image=False, media="word/embeddings/oleObject1.bin")],
+                {}, {"id": "vlm_qwen", "name": "千问"})
+        self.assertIn("[公式图:1]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 1})
+        self.assertFalse(any("OLE" in note for note in notes),
+                         "OLE 警告由分拣给出，这里不重复")
+        self.assertTrue(any("失败 1 张" in note for note in notes))
+        dispatch.assert_not_awaited()
+
+    async def test_emf_conversion_failure_keeps_placeholder(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock()
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1]。", [graphic(1, media="word/media/image1.emf")],
+                {1: fake_emf()}, {"id": "vlm_qwen", "name": "千问"})
+        self.assertIn("[公式图:1]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 1})
+        self.assertTrue(any("EMF 转 PNG 失败" in note for note in notes))
+        dispatch.assert_not_awaited()
+
+    async def test_oversize_and_missing_bytes_are_skipped(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        dispatch = mock.AsyncMock()
+        big = b"\x89PNG\r\n\x1a\n" + b"\x00" * MAX_IMAGE_BYTES
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            text, notes, stats = await self._fill(
+                "求 [公式图:1] 与 [公式图:2]。", [graphic(1), graphic(2)],
+                {1: big}, {"id": "vlm_qwen", "name": "千问"})
+        self.assertIn("[公式图:1]", text)
+        self.assertIn("[公式图:2]", text)
+        self.assertEqual(stats, {"ok": 0, "fail": 2})
+        self.assertTrue(any("超过 8 MiB" in note for note in notes))
+        self.assertTrue(any("图片字节缺失" in note for note in notes))
+        dispatch.assert_not_awaited()
+
+
+class IntakePipelineTest(unittest.IsolatedAsyncioTestCase):
+    async def test_b_docx_feeds_images_through_dispatch(self) -> None:
+        from app.core.ingest.recognize import formula as formula_recognize
+
+        body = ('<w:p><w:r><w:t>1. 已知函数 f(x)=</w:t></w:r>%s'
+                '<w:r><w:t>，求它的最小值。</w:t></w:r></w:p>' % drawing("rId5"))
+        data = docx(body, {"word/media/image1.png": real_png()},
+                    rels({"rId5": "media/image1.png"}))
+        dispatch = mock.AsyncMock(return_value={"ok": True, "latex": "x^2"})
+        with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
+            documents, warnings, kind, text, page_only = \
+                await intake_media._items_from_file(
+                    "卷.docx", data, {"id": "vlm_qwen", "name": "千问"})
+        self.assertEqual(kind, "docx")
+        self.assertFalse(page_only)
+        self.assertIn("$x^2$", text)
+        self.assertNotIn("[公式图:", text)
+        self.assertTrue(documents)
+        self.assertTrue(any("成功 1 张，失败 0 张" in note for note in warnings))
+
+    async def test_c_class_never_calls_formula_ocr(self) -> None:
+        body = ('<w:p><w:r><w:t>1</w:t></w:r>%s</w:p>' % drawing("rId7"))
+        data = docx(body, {"word/media/image1.png": png_header(1240, 1754)},
+                    rels({"rId7": "media/image1.png"}))
+        fill = mock.AsyncMock()
+        with mock.patch.object(docx_formula, "fill_formula_images", new=fill):
+            documents, warnings, kind, text, _ = \
+                await intake_media._items_from_file("扫描.docx", data)
+        fill.assert_not_awaited()
+        self.assertEqual(kind, "docx")
+        self.assertEqual(text, "")
+        self.assertTrue(any("整页扫描件" in str(doc.get("stem")) for doc in documents))
+
+    async def test_d_class_never_calls_formula_ocr(self) -> None:
+        body = ('<w:p><w:r><w:t>这是一段足够长的正文，用来证明文字层是好的。</w:t></w:r>'
+                '<w:r><w:drawing><wp:anchor><a:blip r:embed="rId9"/></wp:anchor>'
+                '</w:drawing></w:r></w:p>')
+        data = docx(body, {"word/media/image1.png": real_png()},
+                    rels({"rId9": "media/image1.png"}))
+        fill = mock.AsyncMock()
+        with mock.patch.object(docx_formula, "fill_formula_images", new=fill):
+            documents, warnings, kind, text, _ = \
+                await intake_media._items_from_file("复杂.docx", data)
+        fill.assert_not_awaited()
+        self.assertEqual(kind, "docx")
+        self.assertNotIn("[公式图:", text)
+        self.assertTrue(any("排版复杂" in note for note in warnings))
+
+
+if __name__ == "__main__":
+    unittest.main()

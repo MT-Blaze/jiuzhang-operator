@@ -743,7 +743,7 @@
         });
         body.disabled = disabled;
       }
-      ["default_layout", "default_recognize", "auto_image_seat"].forEach(function (key) {
+      ["default_layout", "default_recognize", "auto_image_seat", "auto_formula_seat"].forEach(function (key) {
         if (payload && payload[key] !== undefined) body[key] = textValue(payload, key, 80);
       });
       withWriteToken("/api/models/prefs?plugin_id=" + encodeURIComponent(tab.plugin.id), {

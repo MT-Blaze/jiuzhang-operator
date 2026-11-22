@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
 
 from app.core.ingest import service as ingest  # noqa: E402
 from app.core.ingest.intake import media as ingest_media  # noqa: E402
+from app.core.ingest.intake.text import DocxExtract  # noqa: E402
 from app.core.ingest import route as ingest_route  # noqa: E402
 from app.core.pending import service  # noqa: E402
 
@@ -50,8 +51,8 @@ class PdfAlwaysPageSourceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("自动裁好" in warning for warning in warnings))
 
     async def test_word_keeps_auto_split(self) -> None:
-        with mock.patch.object(ingest_media, "extract_docx_document",
-                               return_value=(
+        with mock.patch.object(ingest_media, "extract_docx_document_full",
+                               return_value=DocxExtract(
                                    "1. 求 $x+1=2$ 的解。\n2. 求 $x-1=0$ 的解。", [], False)):
             documents, _warnings, kind, _text, scan = await ingest._items_from_file(
                 "闭环样卷.docx", b"PK")
@@ -63,8 +64,8 @@ class PdfAlwaysPageSourceTest(unittest.IsolatedAsyncioTestCase):
         """C 类扫描 Word 在页图渲染补齐前先落一条占位题，不许返回空批次。"""
         notes = ["整页扫描图：word/media 中检测到整页大图、文字近乎为零，"
                  "按页面图处理，不生成题目"]
-        with mock.patch.object(ingest_media, "extract_docx_document",
-                               return_value=("", notes, True)):
+        with mock.patch.object(ingest_media, "extract_docx_document_full",
+                               return_value=DocxExtract("", notes, True)):
             documents, warnings, kind, text, scan = await ingest._items_from_file(
                 "扫描样卷.docx", b"PK")
         self.assertEqual(kind, "docx")
@@ -306,8 +307,9 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
             return {"saved_ids": ["p_scan01"]}
 
         with mock.patch.object(
-                ingest_media, "extract_docx_document",
-                return_value=("", ["整页扫描图：按页面图处理"], True)), \
+                ingest_media, "extract_docx_document_full",
+                return_value=DocxExtract(
+                    "", ["整页扫描图：按页面图处理"], True)), \
                 mock.patch.object(ingest.page_render, "build_pages",
                                   return_value=([], [], [])), \
                 mock.patch.object(service, "save_draft", side_effect=capture):

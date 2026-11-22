@@ -58,13 +58,16 @@ class ConfigPageDefaultsTest(unittest.TestCase):
 
     def test_auto_seats_renamed_and_kept(self) -> None:
         self.assertIn("function renderAutoSeats(", CONFIG_JS)
-        self.assertIn("自动设置（PDF 统一扫描，整页交本地 OCR；默认座未就绪会显性提示，不偷换）",
+        self.assertIn("自动设置（PDF 整页扫描 / Word 公式图；默认座未就绪会显性提示，不偷换）",
                       CONFIG_JS)
         self.assertNotIn("自动分流默认（", CONFIG_JS)
         # 置顶组 class 不动：model_table_probe 的置顶判据靠它定位。
         self.assertIn("ep-model-config-auto-seats", CONFIG_JS)
         self.assertIn('hostCall("models.prefs_save"', CONFIG_JS)
         self.assertIn("auto_image_seat", CONFIG_JS)
+        self.assertIn("auto_formula_seat", CONFIG_JS,
+                      "Word 公式图座与 PDF 整页座并列，语义独立")
+        self.assertIn("Word 公式图识别座", CONFIG_JS)
         self.assertNotIn("auto_text_formula_seat", CONFIG_JS,
                          "公式专科下架后不再有文字卷公式座下拉")
 

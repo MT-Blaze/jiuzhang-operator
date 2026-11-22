@@ -1,0 +1,131 @@
+"""Word 公式图：转 PNG、按题内顺序送选中识别座、精确回填 ``$latex$``。
+
+只做两件事：图片转 PNG、占位回填；分派一律复用
+``app.core.ingest.recognize.formula.dispatch``，云端/本地 VLM/MinerU 通道
+不在这里重写。转不了、没座、识别失败都保留 ``[公式图:N]`` 并记警告，
+绝不盲拼，也绝不静默换座。
+"""
+
+from __future__ import annotations
+
+import io
+from typing import Any
+
+from app.core.ingest.intake.text import MAX_IMAGE_BYTES
+
+__all__ = ["fill_formula_images", "to_png"]
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_EMF_MAGIC = b"\x01\x00\x00\x00"
+_WMF_MAGIC = (b"\xd7\xcd\xc6\x9a", b"\x01\x00\x09\x00", b"\x02\x00\x09\x00")
+
+
+def _image_kind(data: bytes) -> str:
+    if data.startswith(_EMF_MAGIC) and b" EMF" in data[:64]:
+        return "EMF"
+    if data[:4] in _WMF_MAGIC:
+        return "WMF"
+    return "图片"
+
+
+def to_png(data: bytes) -> tuple[bytes | None, str]:
+    """图片字节 → PNG；PNG 原样返回，其余交给 Pillow，转不了交原因。"""
+    if data.startswith(_PNG_MAGIC):
+        return data, ""
+    try:
+        from PIL import Image
+    except Exception as exc:  # noqa: BLE001 - 缺 Pillow 也只能如实报
+        return None, "Pillow 不可用：%s" % str(exc)[:160]
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            converted = image.convert("RGB")
+            out = io.BytesIO()
+            converted.save(out, "PNG")
+            return out.getvalue(), ""
+    except Exception as exc:  # noqa: BLE001 - EMF/WMF 栅格化失败只影响这一张
+        return None, str(exc)[:200] or "图片解不开"
+
+
+async def fill_formula_images(
+    text: str,
+    graphics: list[Any],
+    media_by_index: dict[int, bytes],
+    entry: dict[str, Any] | None,
+    entry_reason: str = "",
+) -> tuple[str, list[str], dict[str, int]]:
+    """逐张顺序回填公式图；返回 (新正文, 警告, {ok, fail})。
+
+    ``entry`` 为空表示本批没有就绪公式座：一张都不送，全部保留占位并给
+    一条带原因的总警告。浮动图、OLE、超限、转换失败、识别失败都只动
+    自己那一处占位。
+    """
+    warnings: list[str] = []
+    placeholders = [graphic for graphic in graphics
+                    if "[公式图:%d]" % graphic.index in text]
+    if not placeholders:
+        return text, warnings, {"ok": 0, "fail": 0}
+    if entry is None:
+        warnings.append(
+            "Word 公式图：%s；%d 处保留占位，未送识别。" % (
+                entry_reason or "没有可用的识别座", len(placeholders)))
+        return text, warnings, {"ok": 0, "fail": len(placeholders)}
+
+    from app.core.ingest.recognize import formula as formula_recognize
+
+    seat_name = str(entry.get("name") or entry.get("id") or "选中座")
+    ok = 0
+    fail = 0
+    failures: list[str] = []
+    for graphic in graphics:
+        placeholder = "[公式图:%d]" % graphic.index
+        if placeholder not in text:
+            continue
+        if not graphic.inline:
+            fail += 1
+            failures.append("第 %d 处浮动图片" % graphic.index)
+            warnings.append("第 %d 处是浮动图片，没有送识别，已保留占位。" % graphic.index)
+            continue
+        if not graphic.has_image:
+            # OLE 无预览的警告已由 docx_classify 给出；这里只计失败，不重复说两遍。
+            fail += 1
+            failures.append("第 %d 处不是图片" % graphic.index)
+            continue
+        data = media_by_index.get(graphic.index) or b""
+        if not data:
+            fail += 1
+            failures.append("第 %d 处图片字节缺失" % graphic.index)
+            warnings.append("第 %d 处图片字节缺失，已保留占位。" % graphic.index)
+            continue
+        if len(data) > MAX_IMAGE_BYTES:
+            fail += 1
+            failures.append("第 %d 处超过 8 MiB" % graphic.index)
+            warnings.append("第 %d 处图片超过 8 MiB，没送识别，已保留占位。" % graphic.index)
+            continue
+        png, reason = to_png(data)
+        if png is None:
+            label = _image_kind(data)
+            fail += 1
+            failures.append("第 %d 处%s转换失败" % (graphic.index, label))
+            warnings.append("第 %d 处 %s 转 PNG 失败：%s；已保留占位。" % (
+                graphic.index, label, reason))
+            continue
+        outcome = await formula_recognize.dispatch(entry, png, {})
+        latex = ""
+        if outcome.get("ok"):
+            latex = str(outcome.get("latex") or "").strip().strip("$").strip()
+        if not latex:
+            fail += 1
+            detail = str(outcome.get("detail") or "识别结果为空")
+            failures.append("第 %d 处%s" % (graphic.index, detail))
+            warnings.append("第 %d 处公式识别失败：%s；已保留占位。" % (
+                graphic.index, detail))
+            continue
+        text = text.replace(placeholder, "$%s$" % latex, 1)
+        ok += 1
+
+    summary = "Word 公式图：%s，成功 %d 张，失败 %d 张" % (seat_name, ok, fail)
+    if failures:
+        summary += "（%s）" % "；".join(failures[:3])
+    warnings.append(summary + "。")
+    return text, warnings, {"ok": ok, "fail": fail}

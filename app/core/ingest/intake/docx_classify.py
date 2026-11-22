@@ -196,6 +196,21 @@ def _near_full_page(width: int, height: int) -> bool:
 
 
 def _find_rel_id(node: ET.Element) -> str:
+    """取图形对象的图片 rel；MathType 的 w:object 双 rel 必须先取 VML 预览。
+
+    ``w:object`` 里常见 ``v:imagedata``（EMF 预览，可栅格化）与
+    ``o:OLEObject``（word/embeddings 下的二进制源，不是图片）各带一个 rId。
+    按文档顺序盲取会拿到 OLE 的 rId，导致公式图被当成 OLE 丢掉；这里先扫
+    VML ``imagedata``，找不到再退回 ``a:blip`` 等其它 embed/id。
+    """
+    for element in node.iter():
+        if _local(element.tag) != "imagedata":
+            continue
+        if not _namespace(element.tag).endswith("vml"):
+            continue
+        for key, value in element.attrib.items():
+            if _local(key) in ("embed", "id") and value.startswith("rId"):
+                return value
     for element in node.iter():
         for key, value in element.attrib.items():
             if _local(key) in ("embed", "id") and value.startswith("rId"):
@@ -228,7 +243,8 @@ def _record_graphic(node: ET.Element, state: _FlowState) -> str:
         tag=_local(node.tag),
         inline=not _has_descendant(node, "anchor"),
         paragraph=state.paragraph,
-        has_image=bool(media or rel_id),
+        # 只有 word/media/ 下的才是图片；OLE 的 embeddings 目标不是图片预览。
+        has_image=media.startswith(MEDIA_PREFIX),
         rel_id=rel_id,
         media=media,
         width_px=width,
@@ -364,6 +380,9 @@ def _graphic_warnings(result: ProbeResult) -> list[str]:
     for graphic in result.graphics:
         if graphic.has_image:
             notes.append("第 %d 处公式是图片，待后续识别" % graphic.index)
+        elif graphic.media or graphic.rel_id:
+            # rel 指向 word/embeddings/oleObject*.bin 这类 OLE 源：没有可预览图片。
+            notes.append("第 %d 处是 OLE 对象，没有图片预览" % graphic.index)
         else:
             notes.append("第 %d 处图形对象不是图片，待后续识别" % graphic.index)
     return notes

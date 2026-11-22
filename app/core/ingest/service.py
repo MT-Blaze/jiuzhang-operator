@@ -234,11 +234,13 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
     版面探块（自动走瀑布，具体档只走选中一级）、自动切图，再由识别引擎回填，
     失败显性化不偷换。过程流水随记随落盘，老师中途轮询就能看到。
     """
+    from app.core.ingest import registry
     from app.core.pending import service
     from app.core.pending.assets import drop_assets
 
     picked_layout, picked_recognize, ledger, gate_note = open_ledger(
         layout_engine, recognize_engine)
+    formula_entry, formula_reason = registry.word_formula_seat()
     route: dict[str, Any] = {}
 
     def progress(text: str, level: str = "info") -> None:
@@ -274,7 +276,7 @@ async def run_ingest_jobs(batch_id: str, jobs: list[dict[str, Any]],
             else:
                 try:
                     documents, notes, kind, source_text, scan_mode = \
-                        await _items_from_file(name, data)
+                        await _items_from_file(name, data, formula_entry, formula_reason)
                     progress(f"{name} 解析完成，拆出 {len(documents)} 道题")
                 except Exception as error:  # noqa: BLE001 - 后台单份失败不许带崩整批
                     surface_failure(service, batch_id, ledger, file=name, page_no=1,

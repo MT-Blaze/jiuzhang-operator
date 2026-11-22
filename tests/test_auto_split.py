@@ -142,7 +142,9 @@ class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         return [str(item["id"]) for item in registry.catalog()]
 
     async def test_catalog_defaults_then_prefs_override_image_seat(self) -> None:
-        self.assertEqual(registry.auto_seats(), SEATS)
+        self.assertEqual(registry.auto_seats(),
+                         {"auto_image_seat": "mineru_local",
+                          "auto_formula_seat": "vlm_qwen"})
         model_prefs.save({"auto_image_seat": "cloud_vision"}, self._ids(), EDITOR)
         self.assertEqual(registry.auto_seats()["auto_image_seat"], "cloud_vision")
         ai = mock.AsyncMock()

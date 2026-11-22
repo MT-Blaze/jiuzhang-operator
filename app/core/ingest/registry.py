@@ -34,7 +34,7 @@ CATALOG_FILENAME = "catalog.toml"
 RULES = ("import_probe", "weight_present", "task_assign",
          "mineru_local", "vlm_local", "vram_gate", "blocked")
 _AUTO_PREFS = {"disabled": [], "default_layout": "auto", "default_recognize": "auto",
-               "auto_image_seat": "auto"}
+               "auto_image_seat": "auto", "auto_formula_seat": "auto"}
 
 
 def catalog_provider() -> dict[str, Any] | None:
@@ -315,13 +315,16 @@ def status(probe_hardware: bool = True) -> dict[str, Any]:
             "auto_seats": auto_seats(plugin_id),
             "defaults": {"layout": prefs["default_layout"],
                          "recognize": prefs["default_recognize"],
-                         "auto_image_seat": prefs.get("auto_image_seat", "auto")}}
+                         "auto_image_seat": prefs.get("auto_image_seat", "auto"),
+                         "auto_formula_seat": prefs.get("auto_formula_seat", "auto")}}
 
 
 def auto_seats(plugin_id: str | None = None) -> dict[str, str]:
     """自动分流生效座（T6）：prefs 改座优先，选「自动」沿用 catalog [auto] 段。
 
-    空串＝目录没给默认座：调用方必须显性失败引导，绝不静默换座。
+    两个键语义独立：``auto_image_seat`` 控 PDF 原卷整页扫描，
+    ``auto_formula_seat`` 只控 Word 公式图。空串＝目录没给默认座：调用方必须
+    显性失败引导，绝不静默换座。
     """
     if plugin_id is None:
         provider = catalog_provider()
@@ -329,15 +332,42 @@ def auto_seats(plugin_id: str | None = None) -> dict[str, str]:
     doc = _document(plugin_id) if plugin_id else {}
     section = doc.get("auto") if isinstance(doc.get("auto"), dict) else {}
     prefs = model_prefs.load(plugin_id) if plugin_id else dict(_AUTO_PREFS)
-    value = str(prefs.get("auto_image_seat") or "auto")
-    seats = {"auto_image_seat": str(section.get("image_seat") or "")
-             if value == "auto" else value}
+    seats: dict[str, str] = {}
+    for key, catalog_key in (("auto_image_seat", "image_seat"),
+                             ("auto_formula_seat", "formula_seat")):
+        value = str(prefs.get(key) or "auto")
+        seats[key] = str(section.get(catalog_key) or "") if value == "auto" else value
     return seats
 
 
-def entry_state(seat_id: str) -> dict[str, Any] | None:
-    """按 id 取一条目录×三态（重认/分流取席用）；不在目录返回 None。"""
-    for entry in status()["entries"]:
+def word_formula_seat() -> tuple[dict[str, Any] | None, str]:
+    """本批一次的 Word 公式座：prefs/catalog 选座 → 校验 → entry 或人话原因。
+
+    选座不在这里改；未就绪/已停用/不在目录都显性返回原因，绝不换座。
+    """
+    try:
+        seat = str(auto_seats().get("auto_formula_seat") or "")
+    except Exception as error:  # noqa: BLE001 - 读不到配置只影响公式图，不拖垮整批
+        return None, "读不到 Word 公式图默认座：%s" % str(error)[:160]
+    if not seat:
+        return None, "catalog [auto] 段没有给 formula_seat"
+    entry = entry_state(seat, probe_hardware=False)
+    if entry is None:
+        return None, "公式图识别座「%s」不在模型目录" % seat
+    if not entry.get("enabled", True):
+        return None, "公式图识别座「%s」已停用" % (entry.get("name") or seat)
+    if entry.get("state") != "ready":
+        return None, "公式图识别座「%s」未就绪（%s）" % (
+            entry.get("name") or seat, entry.get("detail") or "原因不明")
+    return entry, ""
+
+
+def entry_state(seat_id: str, probe_hardware: bool = True) -> dict[str, Any] | None:
+    """按 id 取一条目录×三态（重认/分流取席用）；不在目录返回 None。
+
+    ``probe_hardware=False`` 时复用上次硬件快照：Word 公式图逐批取席不跑探针。
+    """
+    for entry in status(probe_hardware=probe_hardware)["entries"]:
         if entry["id"] == str(seat_id or ""):
             return entry
     return None

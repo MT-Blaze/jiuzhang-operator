@@ -301,7 +301,8 @@ class MissingCatalogTest(CatalogIsolated):
         self.assertEqual(payload["entries"], [])
         self.assertEqual(payload["defaults"],
                          {"layout": "auto", "recognize": "auto",
-                          "auto_image_seat": "auto"})
+                          "auto_image_seat": "auto",
+                          "auto_formula_seat": "auto"})
         self.assertEqual(registry.catalog(), ())
         self.assertEqual(registry.gate_layout("yolo"), ("auto", ""))
 
@@ -441,11 +442,58 @@ class VlmLocalRuleTest(CatalogIsolated):
     def test_auto_seats_come_from_catalog_and_prefs_override(self) -> None:
         with _runtime():
             seats = registry.auto_seats()
-        self.assertEqual(seats, {"auto_image_seat": "mineru_local"})
+        self.assertEqual(seats, {"auto_image_seat": "mineru_local",
+                                 "auto_formula_seat": "vlm_qwen"})
         prefs = dict(_PREFS_EMPTY, auto_image_seat="cloud_vision")
         with _runtime(prefs=prefs, vision=_vision()):
             seats = registry.auto_seats()
-        self.assertEqual(seats, {"auto_image_seat": "cloud_vision"})
+        self.assertEqual(seats, {"auto_image_seat": "cloud_vision",
+                                 "auto_formula_seat": "vlm_qwen"})
+
+    def test_formula_seat_overrides_independently(self) -> None:
+        prefs = dict(_PREFS_EMPTY, auto_formula_seat="mineru")
+        with _runtime(prefs=prefs):
+            seats = registry.auto_seats()
+        self.assertEqual(seats, {"auto_image_seat": "mineru_local",
+                                 "auto_formula_seat": "mineru"})
+
+
+class WordFormulaSeatTest(unittest.TestCase):
+    """Word 公式图选座：空/不在目录/已停用/未就绪都显性返回原因，绝不换座。"""
+
+    def test_empty_seat_reports_catalog_gap(self) -> None:
+        with mock.patch.object(registry, "auto_seats",
+                               return_value={"auto_formula_seat": ""}):
+            entry, reason = registry.word_formula_seat()
+        self.assertIsNone(entry)
+        self.assertIn("formula_seat", reason)
+
+    def test_unknown_disabled_and_unready_are_explicit(self) -> None:
+        cases = [
+            (None, "不在模型目录"),
+            ({"id": "vlm_qwen", "name": "千问", "state": "ready",
+              "enabled": False}, "已停用"),
+            ({"id": "vlm_qwen", "name": "千问", "state": "degraded",
+              "enabled": True, "detail": "未安装"}, "未就绪（未安装）"),
+        ]
+        for entry, expected in cases:
+            with mock.patch.object(registry, "auto_seats",
+                                   return_value={"auto_formula_seat": "vlm_qwen"}), \
+                    mock.patch.object(registry, "entry_state",
+                                      return_value=entry) as probe:
+                seat, reason = registry.word_formula_seat()
+            self.assertIsNone(seat)
+            self.assertIn(expected, reason)
+            probe.assert_called_once_with("vlm_qwen", probe_hardware=False)
+
+    def test_ready_seat_is_returned_without_reason(self) -> None:
+        entry = {"id": "vlm_qwen", "name": "千问", "state": "ready", "enabled": True}
+        with mock.patch.object(registry, "auto_seats",
+                               return_value={"auto_formula_seat": "vlm_qwen"}), \
+                mock.patch.object(registry, "entry_state", return_value=entry):
+            seat, reason = registry.word_formula_seat()
+        self.assertEqual(seat, entry)
+        self.assertEqual(reason, "")
 
 
 class MineruLocalTest(CatalogIsolated):
@@ -518,7 +566,8 @@ class PrefsGateTest(CatalogIsolated):
         self.assertTrue(all(entry["enabled"] for entry in payload["entries"]))
         self.assertEqual(payload["defaults"],
                          {"layout": "yolo", "recognize": "mineru",
-                          "auto_image_seat": "auto"})
+                          "auto_image_seat": "auto",
+                          "auto_formula_seat": "auto"})
 
 
 class RegistryApiTest(CatalogIsolated):

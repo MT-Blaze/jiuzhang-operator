@@ -18,8 +18,8 @@ from app.core import config, toml_io
 FILENAME = "model_prefs.toml"
 DEFAULT_ENGINE = "auto"
 # 自动分流默认座（T6）：auto＝沿用 catalog [auto] 段的擂台默认，其余值必须是目录内座 id。
-# PDF 统一走扫描后只保留原卷扫描座；文字卷公式座已随公式专科下架。
-AUTO_SEAT_KEYS = ("auto_image_seat",)
+# auto_image_seat 控 PDF 原卷整页扫描；auto_formula_seat 只控 Word 公式图，两者语义独立。
+AUTO_SEAT_KEYS = ("auto_image_seat", "auto_formula_seat")
 _PLUGIN_ID = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 
 

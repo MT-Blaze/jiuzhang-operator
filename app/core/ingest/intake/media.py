@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from typing import Any
 
+from app.core.ingest.intake import docx_formula
 from app.core.ingest.intake.text import (
     DEFAULT_DIFFICULTY,
     IMAGE_MIME,
@@ -12,7 +13,7 @@ from app.core.ingest.intake.text import (
     build_documents,
     classify,
     decode_text,
-    extract_docx_document,
+    extract_docx_document_full,
     suffix_of,
 )
 
@@ -67,13 +68,17 @@ def _page_of(doc_pages: list[int], index: int) -> int:
     return 1
 
 
-async def _items_from_file(name: str, data: bytes) -> tuple[
+async def _items_from_file(name: str, data: bytes,
+                           formula_entry: dict[str, Any] | None = None,
+                           formula_reason: str = "") -> tuple[
         list[dict[str, Any]], list[str], str, str, bool]:
     """一个文件 → (题目文档, 警告, 分拣类别, 抽出来的源文本, 是否原卷大图)。
 
     最后一个 ``True`` 表示这份 PDF 只当原卷大图：**一道题都不落池**，
     只把每页渲染成页面图并附带文本层抽出的题块坐标，老师在左栏确认切分。
     C 类扫描 Word 在 word/media 页图渲染补齐前不走这条原卷分支，改落一条占位题。
+    ``formula_entry/formula_reason`` 是本批一次选定的 Word 公式座与未就绪原因；
+    B 类有 ``[公式图:N]`` 时逐张送识别，结果只替换正文占位。
     """
     kind = classify(name)
     warnings: list[str] = []
@@ -82,12 +87,18 @@ async def _items_from_file(name: str, data: bytes) -> tuple[
         documents, notes = build_documents(text)
         return documents, warnings + notes, kind, text, False
     if kind == "docx":
-        text, notes, page_only = extract_docx_document(data)
-        warnings.extend(notes)
-        if page_only:
+        extracted = extract_docx_document_full(data)
+        warnings.extend(extracted.warnings)
+        if extracted.page_only:
             # 页图渲染还不支持 word/media：先落一条占位题，绝不交空批次。
             label = f"（待识别：{name}，整页扫描件，原卷图暂不支持，请提供 PDF 或图片）"
             return [_placeholder(label)], warnings, kind, "", False
+        text = extracted.text
+        if "[公式图:" in text and extracted.graphics:
+            text, fill_notes, _stats = await docx_formula.fill_formula_images(
+                text, extracted.graphics, extracted.media_by_index,
+                formula_entry, formula_reason)
+            warnings.extend(fill_notes)
         documents, split_notes = build_documents(text)
         return documents, warnings + split_notes, kind, text, False
     if kind == "pdf":

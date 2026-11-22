@@ -9,11 +9,13 @@ import re
 import zipfile
 from typing import Any
 
-from app.core.ingest.intake import boundaries, docx_classify, exam_zh
+from app.core.ingest.intake import boundaries, exam_zh
+from app.core.ingest.intake.docx_extract import DocxExtract, extract_docx_document_full
 from app.core.content import dollar_number, question_parser, unit_norm
 
 __all__ = [
     "DEFAULT_DIFFICULTY",
+    "DocxExtract",
     "IMAGE_MIME",
     "IMAGE_SUFFIXES",
     "IngestError",
@@ -26,6 +28,7 @@ __all__ = [
     "decode_bytes",
     "decode_text",
     "extract_docx_document",
+    "extract_docx_document_full",
     "extract_docx_text",
     "suffix_of",
 ]
@@ -157,22 +160,9 @@ def _unescape_xml(text: str) -> str:
 
 
 def extract_docx_document(data: bytes) -> tuple[str, list[str], bool]:
-    """``.docx`` → (文本, 警告, 是否整页扫描图)。
-
-    A/B 类正文里保留 ``$...$`` 与 ``[公式图:N]`` 占位；C 类只交整页图信号，
-    不生成题目；D 类本阶段退回纯文本并给出排版警告。
-    """
-    try:
-        result = docx_classify.classify_docx(data)
-    except zipfile.BadZipFile as exc:
-        raise IngestError("这个 .docx 文件损坏，解不开") from exc
-    except docx_classify.DocxProbeError as exc:
-        raise IngestError(str(exc)) from exc
-    if result.page_only:
-        return "", result.warnings, True
-    if result.kind == "D":
-        return extract_docx_text(data), result.warnings, False
-    return result.text, result.warnings, False
+    """``.docx`` → (文本, 警告, 是否整页扫描图)；薄包装，解析只在 full 一处。"""
+    extracted = extract_docx_document_full(data)
+    return extracted.text, extracted.warnings, extracted.page_only
 
 
 def _match_choice_keys(answer_text: str, options: list[dict[str, str]]) -> list[str]:
