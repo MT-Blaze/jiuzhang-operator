@@ -63,4 +63,4 @@ if [ "$fail" -ne 0 ]; then
   echo "check-plugin-boundary: FAIL"
   exit 1
 fi
-echo "check-plugin-boundary: PASS（三查 0 命中、插件零 Python 依赖）"
+echo "check-plugin-boundary: PASS（三查 0 命中、插件 Python 仅 backend/dev 且无 import app）"

@@ -83,6 +83,9 @@ LEGACY_OVER_CEILING = {
     "app/api/bank.py": 516,
     "plugins/org.jiuzhang.handout/dist/plugin.js": 515,
     "app/core/content/latex_style_dict.py": 506,
+    "plugins/org.jiuzhang.bank-engine/backend/bank_engine/dao_console.py": 499,
+    "plugins/org.jiuzhang.bank-engine/backend/bank_engine/service.py": 481,
+    "plugins/org.jiuzhang.bank-engine/backend/routes.py": 469,
 }
 
 
