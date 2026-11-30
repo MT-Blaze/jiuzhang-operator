@@ -9,6 +9,12 @@
 
 扫描器本身带负向对照，防止「扫不到」被当成「没问题」。
 
+**独立控制台页不进本对账**：像 ``org.jiuzhang.bank-console`` 这种插件，``entry.frontend``
+只是落地页（不挂任何本地脚本），真实界面由宿主 ``contributes.dict_panels[*].page_url``
+提供、根本不跑在 iframe 里，也就没有总线订阅。把它当入口页扫只会扫到空气；但「空集」
+不能自己变绿——``test_06`` 把排除条件钉死：必须声明 dict_panels、入口页确实无本地脚本、
+且 ``bus.subscribe`` 为空，三条齐了才准排除。
+
 运行：``.venv/Scripts/python.exe -m unittest tests.test_plugin_bus_parity``
 """
 
@@ -31,12 +37,54 @@ HOST_JS = sorted((ROOT / "static" / "js").glob("*.js"))
 
 HANDLED = re.compile(r"\.event\s*(?:===|==)\s*[\"']([A-Za-z0-9_.]+)[\"']")
 DELIVERED = re.compile(r"\b(?:broadcast|notify)\(\s*(?:[^,()]+,\s*)?[\"']([A-Za-z0-9_.]+)[\"']")
+SCRIPT_SRC = re.compile(r"<script[^>]*src=\"([^\"]+)\"")
+
+
+def _entry_page(plugin_dir: Path) -> Path:
+    frontend = (manifests.load_manifest(plugin_dir).get("entry") or {}).get(
+        "frontend") or "dist/index.html"
+    return plugin_dir / frontend
+
+
+def _dict_panels(plugin_dir: Path) -> list:
+    manifest = manifests.load_manifest(plugin_dir)
+    return (manifest.get("contributes") or {}).get("dict_panels") or []
+
+
+def _has_local_script(page: Path) -> bool:
+    """入口页是否挂了插件自己的脚本（``/static/`` 是底座公共资产，不算插件源码）。"""
+    if not page.is_file():
+        return False
+    return any(
+        not value.startswith("/static/")
+        for value in SCRIPT_SRC.findall(page.read_text(encoding="utf-8"))
+    )
+
+
+def standalone_consoles() -> list[Path]:
+    """仅提供独立控制台页的插件：声明 ``contributes.dict_panels``，但入口页只是落地页
+    （不挂任何本地脚本），真实界面由宿主 ``page_url`` 提供、不在 iframe 里跑总线。"""
+    out = []
+    for plugin_dir in sorted(PLUGINS_DIR.glob("org.jiuzhang.*")):
+        if manifests.manifest_path(plugin_dir) is None:
+            continue
+        if manifests.load_manifest(plugin_dir).get("headless"):
+            continue
+        if not _dict_panels(plugin_dir):
+            continue
+        if _has_local_script(_entry_page(plugin_dir)):
+            continue
+        out.append(plugin_dir)
+    return out
 
 
 def official_plugins() -> list[Path]:
-    """带界面的官方插件：headless 引擎没有入口页，bus 主题对账不适用。"""
+    """带界面的官方插件：headless 引擎与独立控制台页都不参与 iframe 总线对账。"""
+    consoles = {plugin_dir.name for plugin_dir in standalone_consoles()}
     out = []
     for plugin_dir in sorted(PLUGINS_DIR.glob("org.jiuzhang.*")):
+        if plugin_dir.name in consoles:
+            continue
         if manifests.manifest_path(plugin_dir) is None:
             continue
         if manifests.load_manifest(plugin_dir).get("headless"):
@@ -78,10 +126,9 @@ class BusParityContract(unittest.TestCase):
         self.assertTrue(self.delivered, "宿主投递主题扫成空集说明判据失效")
 
     def test_02_manifest_matches_known_shape(self) -> None:
-        """官方插件至少要覆盖这批主题，缺一个说明扫描或清单被动过手脚。"""
+        """参与对账的 iframe 插件集合与各自主题都必须和已知形状逐字一致。"""
+        # org.jiuzhang.chat 已随旧 chat 插件包退役，源码树里不再有该目录。
         expect = {
-            "org.jiuzhang.chat": {"stage.tab.activated", "stage.tab.closed", "stage.selection",
-                                  "question.updated", "plugin.updated", "panel.button.click"},
             "org.jiuzhang.dashboard": {"question.updated", "system.question_updated"},
             "org.jiuzhang.editor": {"system.open_editor", "ui.params.changed", "editor.apply_patch",
                                     "stage.selection", "system.question_updated",
@@ -98,6 +145,10 @@ class BusParityContract(unittest.TestCase):
             "org.jiuzhang.paper-gen": {"ui.params.changed", "basket.changed",
                                        "system.question_updated", "question.updated"},
         }
+        self.assertEqual(
+            {plugin_dir.name for plugin_dir in self.plugins}, set(expect),
+            "参与总线对账的 iframe 插件集合变了（新增/删减都要显式登记，别让它悄悄掉出扫描）",
+        )
         for plugin_dir in self.plugins:
             with self.subTest(plugin=plugin_dir.name):
                 self.assertEqual(declared_topics(plugin_dir), expect[plugin_dir.name])
@@ -123,6 +174,40 @@ class BusParityContract(unittest.TestCase):
             with self.subTest(plugin=plugin_dir.name):
                 silent = sorted(handled_topics(plugin_dir) - self.delivered)
                 self.assertEqual(silent, [], "这些主题宿主压根不投递，代码分支永远不触发")
+
+    def test_06_standalone_console_exclusion_is_pinned(self) -> None:
+        """把「独立控制台不进 iframe 总线对账」这件事钉死，防止空集被误判为绿。
+
+        被排除的插件必须同时满足三条：声明 ``dict_panels``（界面由宿主 page_url 提供）、
+        入口页确实不挂本地脚本（只是落地页）、``bus.subscribe`` 为空。任何一条不成立，
+        都说明它该回到总线对账，而不是继续躲在排除名单里。
+        """
+        consoles = standalone_consoles()
+        self.assertEqual(
+            {plugin_dir.name for plugin_dir in consoles},
+            {"org.jiuzhang.bank-console"},
+            "独立控制台集合变了：请核对它是否真的没有本地脚本与总线订阅",
+        )
+        covered = {plugin_dir.name for plugin_dir in self.plugins} | {
+            plugin_dir.name for plugin_dir in consoles}
+        every_frontend = {
+            plugin_dir.name
+            for plugin_dir in sorted(PLUGINS_DIR.glob("org.jiuzhang.*"))
+            if manifests.manifest_path(plugin_dir) is not None
+            and not manifests.load_manifest(plugin_dir).get("headless")
+        }
+        self.assertEqual(covered, every_frontend, "有 iframe 插件既没对账也没被显性排除")
+        for plugin_dir in consoles:
+            with self.subTest(plugin=plugin_dir.name):
+                self.assertTrue(_dict_panels(plugin_dir), "被排除的插件必须声明 dict_panels")
+                self.assertFalse(
+                    _has_local_script(_entry_page(plugin_dir)),
+                    "入口页一旦挂上本地脚本，就该回到总线对账而不是继续排除",
+                )
+                self.assertEqual(
+                    declared_topics(plugin_dir), set(),
+                    "被排除的插件 bus.subscribe 必须为空，否则排除就成了暗通道",
+                )
 
 
 if __name__ == "__main__":

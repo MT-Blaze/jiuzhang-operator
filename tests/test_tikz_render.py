@@ -16,6 +16,9 @@ from unittest import mock
 
 from fastapi import HTTPException
 
+# tikz 路由随后端一起迁入 editor 插件；别名挂回 app.api.tikz 供本模块沿用旧路径。
+from tests import editor_v2_support  # noqa: E402,F401
+
 from app.api import tikz as tikz_api
 from app.core.content import question_parser, tikz_render
 

@@ -18,6 +18,7 @@ from pathlib import Path as _path
 _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 from app.core import wire  # noqa: E402
+from app.core.config import plugin_source_root  # noqa: E402
 
 import os
 import socket
@@ -62,7 +63,9 @@ class MetaDictApiTest(unittest.TestCase):
         cls.port = _free_port()
         env = os.environ.copy()
         env["JZO_DATA_DIR"] = str(cls.data_dir)
-        env["JZO_PLUGINS_DIR"] = str(cls.plugins_dir)
+        # /api/meta/* 路由随后端一起迁入 editor 插件：必须加载真实插件源，
+        # 否则宿主只挂 health/plugins 等内置路由，meta 全 404。数据仍隔离在临时目录。
+        env["JZO_PLUGINS_DIR"] = str(plugin_source_root())
         env["JZO_LOCAL_TOKEN"] = TOKEN
         # AI 走 Mock：本测试不出网，也不许读老师本机的真密钥。
         for key in ("JZO_AI_API_KEY", "JZO_BAILIAN_API_KEY",

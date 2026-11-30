@@ -470,7 +470,8 @@ class OfficialPluginCommandsTest(unittest.TestCase):
 
     EXPECTED = {
         "org.jiuzhang.bank-engine": {
-            "version": "3.0.0",
+            "version": "3.2.2",
+            "min_host_version": "1.2.0",
             "commands": [
                 "org.jiuzhang.action.data.bank_stats",
                 "org.jiuzhang.action.data.bank_search",
@@ -481,6 +482,7 @@ class OfficialPluginCommandsTest(unittest.TestCase):
         },
         "org.jiuzhang.paper-gen": {
             "version": "1.0.1",
+            "min_host_version": "1.0.0",
             "commands": [
                 "org.jiuzhang.action.process.generate_paper",
                 "org.jiuzhang.action.output.export_paper",
@@ -490,6 +492,7 @@ class OfficialPluginCommandsTest(unittest.TestCase):
         },
         "org.jiuzhang.handout": {
             "version": "1.0.1",
+            "min_host_version": "1.0.0",
             "commands": [
                 "org.jiuzhang.action.process.render_handout",
                 "org.jiuzhang.action.input.set_handout_markdown",
@@ -502,7 +505,8 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.editor": {
-            "version": "2.26.4",
+            "version": "2.27.2",
+            "min_host_version": "1.2.1",
             "commands": [
                 "org.jiuzhang.action.input.open_question",
                 "org.jiuzhang.action.process.clean_latex",
@@ -539,7 +543,8 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             with self.subTest(plugin=plugin_id):
                 self.assertEqual(self.manifests[plugin_id]["version"], expected["version"])
                 self.assertEqual(bool(self.manifests[plugin_id].get("headless")), expected["headless"])
-                self.assertEqual(self.manifests[plugin_id]["min_host_version"], "1.0.0")
+                self.assertEqual(
+                    self.manifests[plugin_id]["min_host_version"], expected["min_host_version"])
 
     def test_30_command_ids_and_risk_flags_match_the_manual(self) -> None:
         for plugin_id, expected in self.EXPECTED.items():
