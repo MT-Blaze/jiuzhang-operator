@@ -43,6 +43,10 @@ def item(number: int, pending_id: str = "p1") -> dict:
     }
 
 
+def fake_upscale(png: bytes, factor: int = 2) -> bytes:
+    return b"png2x" if factor == 2 else b"png%dx" % factor
+
+
 READY = {"id": "mineru_local", "name": "MinerU·本地",
          "state": "ready", "enabled": True}
 SPAN = {"bbox": [0, 0, 10, 10], "origin": "inline_bitmap"}
@@ -76,7 +80,7 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(recognize_formula, "crop_png",
                                   return_value=b"png"), \
                 mock.patch.object(recognize_formula, "upscale_png",
-                                  return_value=b"png2x") as upscale, \
+                                  side_effect=fake_upscale) as upscale, \
                 mock.patch.object(recognize_shared, "item_image_bytes",
                                   return_value=b"png"), \
                 mock.patch.object(recognize_formula, "dispatch",
@@ -129,23 +133,27 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
                                   {"ok": True, "latex": "A"}])
         self.assertEqual(outcome["route"]["backfill"]["filled"], 1)
         self.assertEqual(outcome["dispatch"].await_count, 2)
-        outcome["upscale"].assert_called_once()
+        outcome["upscale"].assert_called_once_with(b"png", 2)
         self.assertEqual(outcome["dispatch"].await_args_list[1].args[1], b"png2x")
         self.assertEqual(outcome["saved"][0]["stem"], "新题干")
 
-    async def test_missing_math_two_empties_falls_back(self) -> None:
+    async def test_missing_math_all_retries_empty_falls_back(self) -> None:
         span = {"bbox": [0, 0, 10, 10], "origin": "missing_math"}
         with mock.patch.object(recognize_router, "_auto_image",
                                new=mock.AsyncMock(return_value={})) as fallback:
             outcome = await self._run(
                 [item(1)], lambda _item: [span],
                 dispatch_side_effect=[{"ok": False, "detail": "空一回"},
-                                      {"ok": False, "detail": "空二回"}])
-        self.assertEqual(outcome["dispatch"].await_count, 2)
-        outcome["upscale"].assert_called_once()
+                                      {"ok": False, "detail": "空二回"},
+                                      {"ok": False, "detail": "空三回"}])
+        self.assertEqual(outcome["dispatch"].await_count, 3)
+        self.assertEqual(outcome["upscale"].call_args_list,
+                         [mock.call(b"png", 2), mock.call(b"png", 4)])
+        self.assertEqual(outcome["dispatch"].await_args_list[2].args[1], b"png4x")
         fallback.assert_awaited_once()
         self.assertEqual(outcome["saved"], [])
         self.assertIn("整题识别兜底", outcome["route"]["note"])
+        self.assertEqual(outcome["route"]["failures"][0]["detail"], "空三回")
 
     async def test_bitmap_span_empty_does_not_retry(self) -> None:
         span = {"bbox": [0, 0, 10, 10], "origin": "inline_bitmap"}
@@ -179,6 +187,54 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
         outcome["dispatch"].assert_not_called()
         fallback.assert_not_called()
         self.assertIn("标待核", outcome["route"]["note"])
+
+
+class DispatchPieceRetryTest(unittest.IsolatedAsyncioTestCase):
+    """dispatch_piece 分级重试：缺字块 2× → 4×（最多 3 次），位图块 1 次。"""
+
+    async def _piece(self, origin: str, results: list[dict]) -> tuple[dict, mock.AsyncMock, mock.MagicMock]:
+        dispatch_new = mock.AsyncMock(side_effect=results)
+        with mock.patch.object(recognize_formula, "dispatch", new=dispatch_new), \
+                mock.patch.object(recognize_formula, "upscale_png",
+                                  side_effect=fake_upscale) as upscale:
+            outcome = await recognize_formula.dispatch_piece(
+                READY, b"png", origin, item(1))
+        return outcome, dispatch_new, upscale
+
+    async def test_four_x_retry_backfills_after_two_empties(self) -> None:
+        outcome, dispatch, upscale = await self._piece("missing_math", [
+            {"ok": False, "detail": "空一回"},
+            {"ok": False, "detail": "空二回"},
+            {"ok": True, "latex": "A"}])
+        self.assertEqual(outcome, {"ok": True, "latex": "A"})
+        self.assertEqual(dispatch.await_count, 3)
+        self.assertEqual([call.args[1] for call in dispatch.await_args_list],
+                         [b"png", b"png2x", b"png4x"])
+        self.assertEqual(upscale.call_args_list,
+                         [mock.call(b"png", 2), mock.call(b"png", 4)])
+
+    async def test_two_x_hit_skips_four_x(self) -> None:
+        outcome, dispatch, upscale = await self._piece("missing_math", [
+            {"ok": False, "detail": "空回"},
+            {"ok": True, "latex": "x"}])
+        self.assertEqual(outcome, {"ok": True, "latex": "x"})
+        self.assertEqual(dispatch.await_count, 2)
+        upscale.assert_called_once_with(b"png", 2)
+
+    async def test_bitmap_block_single_attempt(self) -> None:
+        outcome, dispatch, upscale = await self._piece(
+            "inline_bitmap", [{"ok": False, "detail": "位图空回"}])
+        self.assertEqual(outcome, {"ok": False, "detail": "位图空回"})
+        dispatch.assert_awaited_once()
+        upscale.assert_not_called()
+
+    async def test_all_retries_empty_returns_last_outcome(self) -> None:
+        outcome, dispatch, _upscale = await self._piece("missing_math", [
+            {"ok": False, "detail": "空一回"},
+            {"ok": False, "detail": "空二回"},
+            {"ok": False, "detail": "空三回"}])
+        self.assertEqual(outcome, {"ok": False, "detail": "空三回"})
+        self.assertEqual(dispatch.await_count, 3)
 
 
 class FillScanBatchRouteTest(unittest.IsolatedAsyncioTestCase):
