@@ -505,7 +505,7 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.editor": {
-            "version": "2.27.2",
+            "version": "2.27.3",
             "min_host_version": "1.2.1",
             "commands": [
                 "org.jiuzhang.action.input.open_question",

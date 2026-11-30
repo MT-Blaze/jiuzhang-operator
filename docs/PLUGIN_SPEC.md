@@ -1301,12 +1301,12 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 | 插件 id | 名称 | 版本 | 形态 | 通道 | 命令数 |
 | --- | --- | --- | --- | --- | --- |
-| `org.jiuzhang.bank-engine` | 九章题库 | 3.0.0 | 纯后台数据引擎，`bank.provider` | headless | 3 |
+| `org.jiuzhang.bank-engine` | 九章题库 | 3.2.2 | 纯后台数据引擎，`bank.provider` | headless | 3 |
 | `org.jiuzhang.paper-gen` | 组卷排版 | 1.0.1 | iframe 视图 | iframe | 2 |
 | `org.jiuzhang.handout` | 讲义排版 | 1.0.1 | iframe 视图 | iframe | 3 |
-| `org.jiuzhang.editor` | 录题工作台 | 2.12.2 | iframe 视图 | iframe | 4 |
+| `org.jiuzhang.editor` | 录题工作台 | 2.27.3 | iframe 视图 | iframe | 4 |
 | `org.jiuzhang.chat` | AI 助手 | 1.1.1 | iframe 视图，`assistant.chat` | iframe | 0（只吃别人的命令） |
-| `org.jiuzhang.dashboard` | 数据看板 | 1.0.1 | iframe 视图 | iframe | 0（只读看板通道） |
+| `org.jiuzhang.dashboard` | 数据看板 | 1.0.7 | iframe 视图 | iframe | 0（只读看板通道） |
 
 合计 12 条命令。`bank-engine` 已彻底去 UI 化：只注册 Host API 命令与数据引擎，
 没有 `webui` 入口、不占左栏，旧视图命令随界面一起物理删除（旧 `org.jiuzhang.bank-ui`

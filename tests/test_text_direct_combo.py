@@ -50,7 +50,7 @@ SPAN = {"bbox": [0, 0, 10, 10], "origin": "inline_bitmap"}
 
 class ComboFillTest(unittest.IsolatedAsyncioTestCase):
     async def _run(self, items: list[dict], spans_for, dispatch_result=None,
-                   seat=None, replace_result=None) -> dict:
+                   seat=None, replace_result=None, dispatch_side_effect=None) -> dict:
         seat = seat or READY
         route = {}
         replacements = []
@@ -59,6 +59,10 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
             replacements.append(document)
             return True
 
+        dispatch_new = (
+            mock.AsyncMock(side_effect=dispatch_side_effect)
+            if dispatch_side_effect is not None
+            else mock.AsyncMock(return_value=dispatch_result or {"ok": True, "latex": "x^2"}))
         with mock.patch.object(registry, "auto_seats", return_value={
                 "auto_image_seat": "mineru_local",
                 "auto_formula_seat": "mineru_local"}), \
@@ -71,12 +75,12 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
                                   side_effect=lambda entry, _pages, _pdf: spans_for(entry)), \
                 mock.patch.object(recognize_formula, "crop_png",
                                   return_value=b"png"), \
+                mock.patch.object(recognize_formula, "upscale_png",
+                                  return_value=b"png2x") as upscale, \
                 mock.patch.object(recognize_shared, "item_image_bytes",
                                   return_value=b"png"), \
                 mock.patch.object(recognize_formula, "dispatch",
-                                  new=mock.AsyncMock(
-                                      return_value=dispatch_result or {
-                                          "ok": True, "latex": "x^2"})) as dispatch, \
+                                  new=dispatch_new) as dispatch, \
                 mock.patch.object(recognize_formula, "mark_pending",
                                   return_value=True) as mark, \
                 mock.patch.object(recognize_combo.missing_math_images,
@@ -90,7 +94,7 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
                 "B-001", items, "auto", {"bad_indexes": []}, route)
         return {"route": result, "saved": replacements, "dispatch": dispatch,
                 "mark": mark, "replace_fraction": replace_fraction,
-                "inline": inline}
+                "inline": inline, "upscale": upscale}
 
     async def test_no_formula_question_stays_direct_text(self) -> None:
         outcome = await self._run([item(1)], lambda _item: [])
@@ -116,6 +120,44 @@ class ComboFillTest(unittest.IsolatedAsyncioTestCase):
         outcome["replace_fraction"].assert_called_once()
         outcome["inline"].assert_not_called()
         self.assertEqual(outcome["saved"][0]["stem"], "分数簇题干")
+
+    async def test_missing_math_empty_then_upscaled_retry_backfills(self) -> None:
+        span = {"bbox": [0, 0, 10, 10], "origin": "missing_math"}
+        outcome = await self._run(
+            [item(1)], lambda _item: [span],
+            dispatch_side_effect=[{"ok": False, "detail": "空回"},
+                                  {"ok": True, "latex": "A"}])
+        self.assertEqual(outcome["route"]["backfill"]["filled"], 1)
+        self.assertEqual(outcome["dispatch"].await_count, 2)
+        outcome["upscale"].assert_called_once()
+        self.assertEqual(outcome["dispatch"].await_args_list[1].args[1], b"png2x")
+        self.assertEqual(outcome["saved"][0]["stem"], "新题干")
+
+    async def test_missing_math_two_empties_falls_back(self) -> None:
+        span = {"bbox": [0, 0, 10, 10], "origin": "missing_math"}
+        with mock.patch.object(recognize_router, "_auto_image",
+                               new=mock.AsyncMock(return_value={})) as fallback:
+            outcome = await self._run(
+                [item(1)], lambda _item: [span],
+                dispatch_side_effect=[{"ok": False, "detail": "空一回"},
+                                      {"ok": False, "detail": "空二回"}])
+        self.assertEqual(outcome["dispatch"].await_count, 2)
+        outcome["upscale"].assert_called_once()
+        fallback.assert_awaited_once()
+        self.assertEqual(outcome["saved"], [])
+        self.assertIn("整题识别兜底", outcome["route"]["note"])
+
+    async def test_bitmap_span_empty_does_not_retry(self) -> None:
+        span = {"bbox": [0, 0, 10, 10], "origin": "inline_bitmap"}
+        with mock.patch.object(recognize_router, "_auto_image",
+                               new=mock.AsyncMock(return_value={})) as fallback:
+            outcome = await self._run(
+                [item(1)], lambda _item: [span],
+                dispatch_side_effect=[{"ok": False, "detail": "空回"}])
+        self.assertEqual(outcome["dispatch"].await_count, 1)
+        outcome["upscale"].assert_not_called()
+        fallback.assert_awaited_once()
+        self.assertEqual(outcome["saved"], [])
 
     async def test_failed_formula_falls_back_to_whole_question(self) -> None:
         with mock.patch.object(recognize_router, "_auto_image",
