@@ -36,7 +36,7 @@ SETTINGS_JS = settings_source()
 WORKSPACE_JS = workspace_source()
 STAGE_JS = stage_source()
 
-DASHBOARD_ID = "org.jiuzhang.dashboard"
+DASHBOARD_ID = "org.jiuzhang.bank-engine"
 EDITOR_ID = "org.jiuzhang.editor"
 
 
@@ -500,7 +500,7 @@ class StartupHttpTest(unittest.TestCase):
         status, body = self._call("POST", {"target": "plugin:" + DASHBOARD_ID}, token=True)
         self.assertEqual(200, status)
         self.assertEqual("plugin:" + DASHBOARD_ID, body["effective"])
-        self.assertEqual("数据看板", body["plugin_name"])
+        self.assertEqual("九章题库", body["plugin_name"])
         self.assertEqual({"target": "plugin:" + DASHBOARD_ID},
                          toml_io.load(self.data_dir / "workspaces" / "default" / "startup.toml"))
 

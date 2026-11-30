@@ -1,11 +1,11 @@
-"""五插件拔插件矩阵：任一插件缺席，底座与小店其余插件照常开门。
+"""四插件拔插件矩阵：任一插件缺席，底座与小店其余插件照常开门。
 
-每个场景都把六支插件复制进临时目录（五支原有 + 题库字典），删掉一支再起真机：
+每个场景都把四支插件复制进临时目录，删掉一支再起真机：
 /healthz 与 /api/plugins 必须 200；其余插件的入口页/核心只读口 200；
 被拔插件的专属入口 404/503，绝不 500；全程只写临时 JZO_DATA_DIR。
 
 另加一条静态守卫：底座运行时（app/、static/、jzo_plugin_sdk/ 与根 index.html）
-不得再出现六支插件的 id；测试夹具、docs 与示例不在扫描范围。
+不得再出现四支插件的 id；测试夹具、docs 与示例不在扫描范围。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_plugin_unplug_matrix``
 """
@@ -34,20 +34,16 @@ PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 PLUGIN_IDS = (
     "org.jiuzhang.bank-engine",
     "org.jiuzhang.editor",
-    "org.jiuzhang.dashboard",
     "org.jiuzhang.handout",
     "org.jiuzhang.paper-gen",
-    "org.jiuzhang.bank-console",
 )
 UNIQUE_PROBES = {
     "org.jiuzhang.bank-engine": "/api/bank/textbooks",
     "org.jiuzhang.editor": "/api/questions",
-    "org.jiuzhang.bank-console": "/bank-console",
 }
 CORE_PROBES = {
     "org.jiuzhang.bank-engine": "/api/bank/textbooks",
     "org.jiuzhang.editor": "/api/questions",
-    "org.jiuzhang.bank-console": "/bank-console",
 }
 
 
@@ -189,7 +185,7 @@ class UnplugMatrixTest(unittest.TestCase):
                     self.assertNotEqual(500, _status(origin + CORE_PROBES[plugin_id]))
 
                 startup = _json(origin + "/api/startup")
-                if removed == "org.jiuzhang.dashboard":
+                if removed == "org.jiuzhang.bank-engine":
                     self.assertEqual("", startup.get("default_target"),
                                      "默认页插件被拔掉时不许再指回硬编码 id")
             finally:

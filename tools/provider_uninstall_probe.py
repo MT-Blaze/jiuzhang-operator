@@ -48,7 +48,7 @@ from app.core.config import plugin_source_root  # noqa: E402
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 SCHEMA = ROOT / "app" / "legacy" / "bank_schema_v1.sql"
 ENGINE = "org.jiuzhang.bank-engine"
-PLAIN = "org.jiuzhang.dashboard"
+PLAIN = "org.jiuzhang.paper-gen"
 TOKEN = "provider-probe-token"
 
 
@@ -188,7 +188,7 @@ def run(tag: str) -> dict:
             check("02 引擎卡片没有【卸载】按钮", engine_card.locator(".mg-uninstall").count() == 0)
             tags = engine_card.locator(".mg-tag").all_inner_texts()
             check("03 引擎卡片标出『受保护·不可卸载』", "受保护·不可卸载" in tags, tags)
-            check("04 引擎卡片标出『不占左栏』（无界面数据端）", "不占左栏" in tags, tags)
+            check("04 引擎卡片不再标『不占左栏』（三合一后带看板入口）", "不占左栏" not in tags, tags)
             page.screenshot(path=str(out / "engine_card.png"))
 
             listing = api_get("/api/plugins")

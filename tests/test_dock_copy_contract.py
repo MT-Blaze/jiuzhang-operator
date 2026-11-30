@@ -180,14 +180,14 @@ class DockRoutingTest(unittest.TestCase):
 
     def test_05_dict_business_ops_reach_the_runtime_log(self) -> None:
         """字典控制台在 iframe 里：写操作成功/失败必须经 postMessage 递给宿主。"""
-        console = PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-console" / "dist" / "dict"
+        console = PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine" / "dist" / "dict"
         ops = (console / "ops_log.js").read_text(encoding="utf-8")
         self.assertIn('data.jzo !== "dict.ops"', (JS_DIR / "stage_dict_view.js").read_text(encoding="utf-8"))
         self.assertIn('var FLAG = "dict.ops";', ops)
         client = (console / "client.js").read_text(encoding="utf-8")
         self.assertIn("window.DcOpsLog.ok(", client)
         self.assertIn("window.DcOpsLog.fail(", client)
-        html = (PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-console" / "dist" / "dict.html").read_text(encoding="utf-8")
+        html = (PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine" / "dist" / "dict.html").read_text(encoding="utf-8")
         self.assertIn("/bank-console/assets/ops_log.js", html)
 
     def test_06_bare_not_found_is_recognised_as_error(self) -> None:

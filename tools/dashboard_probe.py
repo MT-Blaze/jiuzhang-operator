@@ -9,7 +9,7 @@
 供「点击最近题目 → 跳转题库」的黄金路径取证。
 
 判据：
-  1. 底座发现 org.jiuzhang.dashboard、零拒收；左栏列出「数据看板」入口（顺序按发现序，不锁第一位）；
+  1. 底座发现 org.jiuzhang.bank-engine（三合一包）、零拒收；左栏列出「数据看板」入口；
   2. 点入口开画布页签，iframe 沙箱为 allow-scripts allow-modals，activate 回 ready（底栏 plugin.mounted）；
   3. 四张卡片渲染出真实数字，且总题数与后端 /api/bank/dashboard/stats 逐字一致；
   4. 热力图是 CSS Grid 绿格子：格子总数 = 365 + 周对齐补位，非零格数与后端按日计数一致；
@@ -41,9 +41,9 @@ from app.core import toml_io, wire  # noqa: E402
 
 PORT = 8781
 BASE = f"http://127.0.0.1:{PORT}/workspace"
-PLUGIN_ID = "org.jiuzhang.dashboard"
+PLUGIN_ID = "org.jiuzhang.bank-engine"
 # 军令 #20：跳转目标是题库视图；合并后视图与数据引擎是同一个包。
-BANK_ID = "org.jiuzhang.bank-engine"
+BANK_ID = PLUGIN_ID
 ENGINE_ID = BANK_ID
 EDITOR_ID = "org.jiuzhang.editor"
 
@@ -79,9 +79,9 @@ def run(tag: str) -> dict:
         report["checks"].append({"name": name, "ok": bool(ok), "detail": str(detail)[:400]})
         return bool(ok)
 
-    # 只读复制三个插件进隔离目录：看板本体 + 纯后台题库引擎 + 跳转目标录题工作台
+    # 只读复制两个插件进隔离目录：三合一题库包 + 跳转目标录题工作台
     shutil.copytree(PLUGIN_SOURCE_DIR / PLUGIN_ID, plugins_dir / PLUGIN_ID)
-    for plugin_id in (ENGINE_ID, EDITOR_ID):
+    for plugin_id in (EDITOR_ID,):
         source = PLUGIN_SOURCE_DIR / plugin_id
         if source.is_dir():
             shutil.copytree(source, plugins_dir / plugin_id)

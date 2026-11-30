@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 from app.core.config import plugin_source_root  # noqa: E402
 
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
-BANK_CONSOLE = PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-console" / "dist" / "dict"
+BANK_CONSOLE = PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine" / "dist" / "dict"
 VIEW = ROOT / "static" / "js" / "stage_dict_view.js"
 DICT = ROOT / "static" / "js" / "stage_dict.js"
 STAGE = ROOT / "static" / "js" / "stage.js"

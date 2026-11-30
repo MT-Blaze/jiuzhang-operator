@@ -111,12 +111,10 @@ def main() -> int:
                     "-o", str(archive), "HEAD"], check=True)
     with zipfile.ZipFile(archive) as zf:
         zf.extractall(copy_dir)
-    dashboard_src = ROOT.parent / "jiuzhang-plugins" / "src" / "org.jiuzhang.dashboard"
     engine_src = ROOT.parent / "jiuzhang-plugins" / "src" / "org.jiuzhang.bank-engine"
-    for src in (dashboard_src, engine_src):
-        if not src.is_dir():
-            raise RuntimeError("兄弟仓插件源码不在：" + str(src))
-        shutil.copytree(src, plugins_dir / src.name)
+    if not engine_src.is_dir():
+        raise RuntimeError("兄弟仓插件源码不在：" + str(engine_src))
+    shutil.copytree(engine_src, plugins_dir / engine_src.name)
 
     token = secrets.token_hex(16)
     nonce = secrets.token_hex(8)

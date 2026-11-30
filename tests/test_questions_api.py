@@ -290,9 +290,10 @@ class QuestionsApiContractTest(unittest.TestCase):
 
         engine = next(item for item in discovery["plugins"]
                       if item["id"] == "org.jiuzhang.bank-engine")
-        self.assertTrue(engine["headless"], "题库引擎已退居纯后台")
-        self.assertFalse(engine["show_in_sidebar"])
-        self.assertEqual("", engine["entry_url"])
+        self.assertFalse(engine["headless"], "三合一后引擎带看板入口")
+        self.assertTrue(engine["show_in_sidebar"])
+        self.assertTrue(engine["entry_url"].endswith("/dist/index.html"))
+        self.assertNotIn("org.jiuzhang.dashboard", plugin_ids, "看板已并回引擎，不得再有独立包")
 
         status, _, _ = self.call(
             "GET", "/plugin-assets/org.jiuzhang.bank-engine/%2e%2e/plugin.json"

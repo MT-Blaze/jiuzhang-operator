@@ -470,15 +470,15 @@ class OfficialPluginCommandsTest(unittest.TestCase):
 
     EXPECTED = {
         "org.jiuzhang.bank-engine": {
-            "version": "3.2.2",
-            "min_host_version": "1.2.0",
+            "version": "4.0.0",
+            "min_host_version": "1.2.1",
             "commands": [
                 "org.jiuzhang.action.data.bank_stats",
                 "org.jiuzhang.action.data.bank_search",
                 "org.jiuzhang.action.data.bank_topics",
             ],
             "requires_user": [],
-            "headless": True,
+            "headless": False,
         },
         "org.jiuzhang.paper-gen": {
             "version": "1.0.1",
@@ -572,23 +572,27 @@ class OfficialPluginCommandsTest(unittest.TestCase):
         for plugin_id, expected in self.EXPECTED.items():
             if expected["headless"]:
                 continue
+            if plugin_id == "org.jiuzhang.bank-engine":
+                # 三合一后引擎带看板前端，但三条 data.* 命令仍由后端执行，
+                # 不在看板脚本里判 commandId，故按后端命令处理。
+                continue
             script = plugin_bundle(plugin_id)
             for command_id in expected["commands"]:
                 with self.subTest(plugin=plugin_id, command=command_id):
                     self.assertIn('commandId === "' + command_id + '"', script)
 
-    def test_33_headless_engine_only_keeps_data_commands(self) -> None:
+    def test_33_engine_keeps_only_data_commands(self) -> None:
         info = self.info["org.jiuzhang.bank-engine"]
-        self.assertTrue(info["headless"])
-        self.assertEqual("", info["entry_url"])
+        self.assertFalse(info["headless"])
+        self.assertTrue(info["entry_url"])
         ids = {item["id"] for item in info["commands"]}
         self.assertEqual({
             "org.jiuzhang.action.data.bank_stats",
             "org.jiuzhang.action.data.bank_search",
             "org.jiuzhang.action.data.bank_topics",
-        }, ids, "视图命令随界面一起退役，只留供业务插件调用的数据命令")
+        }, ids, "数据命令保持不变，界面命令随旧视图退役")
         self.assertFalse(any(".view." in item for item in ids))
-        # 真 headless 包仍不许被中转：先查字典再判 headless，未知命令回 COMMAND_NOT_FOUND
+        # headless 包仍不许被中转：先查字典再判 headless，未知命令回 COMMAND_NOT_FOUND
         stage = stage_source()
         guard = stage.index('failWith("COMMAND_HEADLESS"')
         lookup = stage.index("var entry = commandIndex[commandId]")

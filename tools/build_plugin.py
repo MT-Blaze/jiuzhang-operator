@@ -65,7 +65,7 @@ SUITE_DEFAULT_MEMBERS = ("org.jiuzhang.bank-engine",)
 SUITE_DEFAULT_ID = "org.jiuzhang.bank-suite"
 SUITE_DEFAULT_NAME = "九章题库套件"
 SUITE_DEFAULT_DESCRIPTION = (
-    "九章题库：35 表纯后台数据引擎，不带界面，供录题、组卷、讲义等业务插件经 Host API 调用。"
+    "九章题库：引擎、字典与数据看板三合一，供录题、组卷、讲义等业务插件经 Host API 调用。"
 )
 
 

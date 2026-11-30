@@ -7,8 +7,8 @@
 判据：
   1. 干净环境起始零插件；
   2. 上传 org.jiuzhang.bank-suite.zip 后，响应带 suite 元信息与唯一成员；
-  3. /api/plugins 里引擎启用、headless、不占左栏，无依赖阻塞；
-  4. 左栏没有任何【九章题库】入口（纯后台引擎不配画布）；
+  3. /api/plugins 里引擎启用、带看板入口、占左栏，无依赖阻塞；
+  4. 左栏出现【九章题库】入口（三合一后看板即入口）；
   5. 经引擎写一道题再读回来，题干一致（引擎真在后台干活）；
   6. 真实浏览器里宿主工作区正常打开，无 JS 错误。
 
@@ -193,12 +193,12 @@ def main() -> int:
             }
             for key, item in by_id.items()
         }
-        check("引擎启用、headless 且不占左栏",
-              engine.get("enabled") is True and engine.get("headless") is True
-              and engine.get("show_in_sidebar") is False, engine)
+        check("引擎启用、带看板入口且占左栏",
+              engine.get("enabled") is True and engine.get("headless") is False
+              and engine.get("show_in_sidebar") is True and bool(engine.get("entry_url")), engine)
         visible = [item.get("id") for item in plugins
                    if item.get("enabled") is not False and item.get("show_in_sidebar") is not False]
-        check("左栏没有题库入口", visible == [], visible)
+        check("左栏出现题库入口", visible == [ENGINE_ID], visible)
         check("没有依赖阻塞项", not (discovery or {}).get("dependency_blocked"),
               (discovery or {}).get("dependency_blocked"))
 
@@ -234,9 +234,10 @@ def main() -> int:
             page.on("pageerror", lambda error: report["page_errors"].append(str(error)))
             page.goto(base + "/workspace", wait_until="networkidle")
 
-            entries = page.locator(".ws-plugin-item")
-            expect(entries).to_have_count(0, timeout=10000)
-            check("浏览器左栏没有题库入口", entries.count() == 0)
+            entries = page.locator('.ws-plugin-item[data-plugin-id="%s"]' % ENGINE_ID)
+            expect(entries).to_have_count(1, timeout=10000)
+            check("浏览器左栏出现题库入口",
+                  entries.count() == 1 and "九章题库" in entries.first.inner_text())
 
             shot = shots / "suite.png"
             page.screenshot(path=str(shot))

@@ -58,7 +58,7 @@
 - **唯一格式**：一个标准 zip 包，**解压即用**。禁止 `.jzo` 或任何自定义后缀/容器格式——对齐主流生态，任何压缩软件、浏览器下载、`unzip` 都能打开它，跑路风险为零。
 - zip 只是打包与传输容器，不是运行时格式。安装**永远由用户亲手发起**，共三条等价的路：① 亲手解压后把目录放进 `plugins/`；② 把本地 zip **拖进工作台任意位置，或到「设置与控制」页（`/settings`）拖入/选中文件**，由底座校验后落地（`POST /api/plugins/install`，过一次性写令牌）；③ 在「插件索引」页点某条目的**【在线安装】**，由底座按该条目直链下载那一个 zip 后走同款校验落地（`POST /api/plugins/install-url`，见 §1.4，2026-10-24 军令追认）。底座**绝不自动安装、绝不自动拉取任何远程 zip、绝不自动更新**——每一次安装都必须由用户当场亲手发起（交一个本地文件，或点一次【在线安装】）。静默安装的唯一例外见本节末「官方例外：随包种子插件首启静默安装」。
 - **底座禁止写死任何插件下载源**（防跑路）：代码与配置里不得出现任何内置的插件市场地址、索引镜像、插件 zip 的 CDN 域名或自动更新 URL；底座也**不随包发布插件索引**。允许的出网口子只有两个，且都由用户当场点击发起：§1.3 的索引拉取（地址由用户当场填入，底座不预填、不换源）与 §1.4 的在线安装（只下用户点选条目的那一个 zip）。除此之外底座不替用户访问任何远程地址。
-- **套件包**：顶层带 `suite.toml` 的 zip 按 §1.8 一次安装多个子插件（如题库引擎 + 视图），整包同进同退；单插件包仍按 `<id>/` 版式，两种包都走同一条安装接口。
+- **套件包**：顶层带 `suite.toml` 的 zip 按 §1.8 一次安装多个子插件（如题库引擎 + 配套业务插件），整包同进同退；单插件包仍按 `<id>/` 版式，两种包都走同一条安装接口。
 - **安装接口的安全底线**：上传的 zip 必须先解压到临时暂存区、逐条目过安全校验、再过完 `plugin.toml` 全套契约校验，才允许落地 `plugins/`。拒绝加密条目、符号链接、绝对路径、盘符路径、`..` 穿越、嵌套 zip；条目数与解压总量设上限（防 zip 炸弹）；已存在同名插件时默认拒绝（`409 exists`），只有用户显式确认 `replace` 才覆盖。落地目录名以清单 `id` 为唯一事实来源。实现见 `app/core/plugin_install.py`。
 - **包结构**：zip 顶层目录名即插件 id，其内含 `plugin.toml` 与 `dist/`、`templates/` 等资源：
 
@@ -189,8 +189,8 @@ org.example.bank-suite.zip
     └── dist/...
 ```
 
-> 官方题库不采用套件包：`org.jiuzhang.bank-engine` 已是纯后台数据引擎（`headless: true`），
-> 不发布任何前端视图，套件里只有这一个无界面成员。
+> 官方题库不采用套件包：三合一后的 `org.jiuzhang.bank-engine` 以单插件发布
+> （引擎＋字典＋看板同包），套件机制只为整包安装与测试保留。
 
 `suite.toml` 字段：
 
@@ -707,7 +707,7 @@ frontend = "dist/index.html"
   `ai:invoke` 权限，未声明一律 `PERMISSION_DENIED`——助手插件的完整边界见 §2.10；
 - 写入类方法（`bank.create` / `bank.update` / `bank.delete` / `asset.upload`）在宿主侧先查页签插件的 `permissions`，未声明 `questions:write` / `assets:write` 直接回 `FORBIDDEN`，不进入后端。
 
-当前使用方：[`org.jiuzhang.bank-engine`](../plugins/org.jiuzhang.bank-engine/plugin.toml) 是纯后台数据引擎——只声明 `bank.provider` 与三条只读数据命令，不带任何界面；纯净发版只随包冻结 `schema.sql`，不携带真题，见 ADR-003；[`org.jiuzhang.editor`](../plugins/org.jiuzhang.editor/plugin.toml) 经 `bank.create` / `bank.update` 写入新题与多来源、经 `bank.sources` 回填整组来源卷、经 `asset.upload` 落地框选或本地上传的配图，并经 `text.clean_latex` 调用底座统一清洗（【清洗当前题 LaTeX】按钮，辅助栏 `#epAiClean`）。后续组卷、讲义插件复用同一通道，不新增协议。
+当前使用方：[`org.jiuzhang.bank-engine`](../plugins/org.jiuzhang.bank-engine/plugin.toml) 是题库三合一包——同时声明 `bank.provider` / `bank.dict` / `question.render`，承接 `/api/bank/*` 全部读写、字典页 `/bank-console` 与左栏看板，另对外声明三条只读数据命令；纯净发版只随包冻结 `schema.sql`，不携带真题，见 ADR-003；[`org.jiuzhang.editor`](../plugins/org.jiuzhang.editor/plugin.toml) 经 `bank.create` / `bank.update` 写入新题与多来源、经 `bank.sources` 回填整组来源卷、经 `asset.upload` 落地框选或本地上传的配图，并经 `text.clean_latex` 调用底座统一清洗（【清洗当前题 LaTeX】按钮，辅助栏 `#epAiClean`）。后续组卷、讲义插件复用同一通道，不新增协议。
 
 #### 2.6.1 题库 provider 可替换（v0.8.2，军令 #20 拆分后）——底座不写死存储引擎
 
@@ -879,7 +879,7 @@ OfficialIndexFileTest::test_03c_template_plugin_zip_passes_full_plugin_contract`
 右栏**默认折叠，没有固定住户**。它是底座提供的空容器：业务插件声明 `"slots": ["sidebar.right"]` 后，
 **只有当它自己是当前画布页签时**才接管右栏；切走该页签，面板随之卸载——**没有插件认领时插槽不隐藏**，
 兜底是一块可读说明（「当前页签没有右栏面板」），绝不把右栏留成白屏，也绝不复活底座私有的业务 DOM。
-字典维护导航就是数据看板插件 `org.jiuzhang.dashboard` 自己的 `sidebar.right` 面板，底座壳里不写死这份 UI。
+字典维护导航就是三合一题库包 `org.jiuzhang.bank-engine` 自己的 `sidebar.right` 面板，底座壳里不写死这份 UI。
 
 ```json
 {
@@ -1188,7 +1188,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 | `command.list` | 无 | `{commands: [{id, title, plugin_id, plugin_name, requires_user, description, params_schema, returns}]}`，按 `id` 升序；不含越权与停用项 |
 | `command.execute` | `{command_id, context}`；`context` 是可 JSON 化的对象，序列化后 ≤16384 字符 | `{command_id, plugin_id, result}`——`result` 是目标插件自己的回包，序列化后 ≤65536 字节 |
 
-无界面插件（`headless: true`，如官方题库引擎）没有 iframe：它的数据命令由底座后端直接执行，
+无界面插件（`headless: true`，如纯数据引擎插件）没有 iframe：它的数据命令由底座后端直接执行，
 `command.list` 照常列出；从宿主页签发起的 `command.execute` 会回 `COMMAND_HEADLESS`，
 提示「这组参数请走对应 Host API 或 AI 工具链」，不会假装成功。
 
@@ -1276,7 +1276,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 ### 2.15 官方插件能力与接口说明书（v0.11.2 军令 #20）
 
-本节是五个官方插件对外承诺的**能力清单**，面向第三方二开与 AI 工具链：每个 `command_id`
+本节是四个官方插件对外承诺的**能力清单**，面向第三方二开与 AI 工具链：每个 `command_id`
 要传什么、会返回什么、会动到什么，逐条写死。字段以各插件 `plugin.toml` 的
 `contributes.commands` 为准；本节与清单冲突时以清单为准并修文档。
 
@@ -1301,20 +1301,17 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 | 插件 id | 名称 | 版本 | 形态 | 通道 | 命令数 |
 | --- | --- | --- | --- | --- | --- |
-| `org.jiuzhang.bank-engine` | 九章题库 | 3.2.2 | 纯后台数据引擎，`bank.provider` | headless | 3 |
+| `org.jiuzhang.bank-engine` | 九章题库 | 4.0.0 | 引擎＋字典＋看板三合一，`bank.provider` / `bank.dict` / `question.render` | iframe（数据命令另走 Host API） | 3 |
 | `org.jiuzhang.paper-gen` | 组卷排版 | 1.0.1 | iframe 视图 | iframe | 2 |
 | `org.jiuzhang.handout` | 讲义排版 | 1.0.1 | iframe 视图 | iframe | 3 |
 | `org.jiuzhang.editor` | 录题工作台 | 2.27.7 | iframe 视图 | iframe | 4 |
-| `org.jiuzhang.chat` | AI 助手 | 1.1.1 | iframe 视图，`assistant.chat` | iframe | 0（只吃别人的命令） |
-| `org.jiuzhang.dashboard` | 数据看板 | 1.0.7 | iframe 视图 | iframe | 0（只读看板通道） |
 
-合计 12 条命令。`bank-engine` 已彻底去 UI 化：只注册 Host API 命令与数据引擎，
-没有 `webui` 入口、不占左栏，旧视图命令随界面一起物理删除（旧 `org.jiuzhang.bank-ui`
-同样已删除，§2.6.1、§2.7）。
-`chat` 与 `dashboard` 不对外声明 `org.jiuzhang.action.*` 命令：前者是命令面的消费者，
-后者只读活跃题库的看板通道。
+合计 12 条命令。`bank-engine` 4.0.0 撤销 #SPLIT-03：字典页与数据看板并回同一插件，
+插件 id 与库名 `org.jiuzhang.bank-engine.v2.db` 保持不变、零数据迁移；旧 `bank-ui`、
+`bank-console`、`dashboard` 目录均已删除（§2.6.1、§2.7）。三条 `data.*` 命令仍只读，
+由后端执行，不随界面改动。
 
-**3）`org.jiuzhang.bank-engine`（九章题库：数据引擎半边）。**
+**3）`org.jiuzhang.bank-engine`（九章题库：引擎＋字典＋看板三合一）。**
 
 所有命令只读，只返回标准结构的摘要，不返回答案、解析与原始 SQL 行。
 
@@ -1474,7 +1471,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 **5）执行分流与返回。**
 
-- **无界面引擎**（`headless: true`，如 `org.jiuzhang.bank-engine`）：底座在本进程直接
+- **无界面引擎**（`headless: true`，如纯数据引擎插件）：底座在本进程直接
   执行 `bank_stats` / `bank_search` / `bank_topics`，结果按 §2.15 的出参裁剪后返回
   `executed: true` + `data`；不经过 iframe，也不给 AI 任何 SQL 入口；
 - **有界面插件**：底座返回 `pending: true` + `command_request`（命令 id、已校验的

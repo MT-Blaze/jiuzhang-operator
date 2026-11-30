@@ -1760,12 +1760,13 @@ class StageRelayContractTest(unittest.TestCase):
         self.assertIn("var sharedBase = ", source)
         for channel in ('sharedBase + "/review?', 'sharedBase + "/questions/', 'sharedBase + "/topics'):
             self.assertIn(channel, source)
-        # 题库退居纯后台引擎：仍声明可写的 provider 权限，但不再自带界面，
-        # 改题一律发 system.open_editor 跳录题端（由业务插件负责）。
+        # 题库三合一（4.0.0，撤销 #SPLIT-03 的纯后台断言）：引擎、字典、看板同包，
+        # 看板即入口，改题仍一律发 system.open_editor 跳录题端。
         bank_manifest = manifests.load_manifest(PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine")
         self.assertEqual(bank_manifest["permissions"], ["questions:read", "questions:write"])
-        self.assertTrue(bank_manifest["headless"])
-        self.assertEqual(bank_manifest["slots"], [])
+        self.assertFalse(bank_manifest.get("headless", False))
+        self.assertTrue(bank_manifest["slots"])
+        self.assertIn("entry", bank_manifest)
         for plugin in ("org.jiuzhang.paper-gen", "org.jiuzhang.handout"):
             js = plugin_bundle(plugin)
             self.assertIn("system.question_updated", js, plugin)

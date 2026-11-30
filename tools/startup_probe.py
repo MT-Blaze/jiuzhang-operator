@@ -38,7 +38,7 @@ PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 PORT = 8782
 BASE = f"http://127.0.0.1:{PORT}/workspace"
 SETTINGS = f"http://127.0.0.1:{PORT}/settings?panel=system"
-PLUGIN_ID = "org.jiuzhang.dashboard"
+PLUGIN_ID = "org.jiuzhang.bank-engine"
 TOKEN = "startup-probe-token"
 
 JS_STATE = """
@@ -109,7 +109,7 @@ def run(tag: str) -> dict:
         return bool(ok)
 
     shutil.copytree(PLUGIN_SOURCE_DIR / PLUGIN_ID, plugins_dir / PLUGIN_ID)
-    check("数据看板插件复制进隔离目录", (plugins_dir / PLUGIN_ID / "plugin.toml").is_file())
+    check("题库三合一包复制进隔离目录", (plugins_dir / PLUGIN_ID / "plugin.toml").is_file())
 
     env = dict(os.environ)
     env["JZO_DATA_DIR"] = str(data_dir)

@@ -1,4 +1,4 @@
-"""数据看板插件契约（军令 #11 阶段二）：org.jiuzhang.dashboard。
+"""数据看板契约（题库三合一后并入 org.jiuzhang.bank-engine）：看板即引擎入口页。
 
 钉死五件事：
 1. 真实插件目录过全套 validate_plugin 契约，不被拒装；
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 from app.core.config import plugin_source_root  # noqa: E402
 
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
-PLUGIN_ID = "org.jiuzhang.dashboard"
+PLUGIN_ID = "org.jiuzhang.bank-engine"
 PLUGIN_DIR = PLUGIN_SOURCE_DIR / PLUGIN_ID
 STAGE = stage_source()
 RAIL_JS = (PLUGIN_DIR / "dist" / "rail.js").read_text(encoding="utf-8")
@@ -65,7 +65,7 @@ class DashboardManifestTest(unittest.TestCase):
             )
 
     def test_03_readonly_permissions_and_capabilities(self) -> None:
-        self.assertEqual(MANIFEST["permissions"], ["questions:read"])
+        self.assertEqual(MANIFEST["permissions"], ["questions:read", "questions:write"])
         self.assertIn("question.render", MANIFEST["capabilities"])
         self.assertIn("stage.center", MANIFEST["slots"])
         self.assertTrue((PLUGIN_DIR / "LICENSE").is_file())

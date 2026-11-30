@@ -129,7 +129,7 @@ class BusParityContract(unittest.TestCase):
         """参与对账的 iframe 插件集合与各自主题都必须和已知形状逐字一致。"""
         # org.jiuzhang.chat 已随旧 chat 插件包退役，源码树里不再有该目录。
         expect = {
-            "org.jiuzhang.dashboard": {"question.updated", "system.question_updated"},
+            "org.jiuzhang.bank-engine": {"question.updated", "system.question_updated"},
             "org.jiuzhang.editor": {"system.open_editor", "ui.params.changed", "editor.apply_patch",
                                     "stage.selection", "system.question_updated",
                                     "system.pending_updated", "editor.collect_files",
@@ -185,8 +185,8 @@ class BusParityContract(unittest.TestCase):
         consoles = standalone_consoles()
         self.assertEqual(
             {plugin_dir.name for plugin_dir in consoles},
-            {"org.jiuzhang.bank-console"},
-            "独立控制台集合变了：请核对它是否真的没有本地脚本与总线订阅",
+            set(),
+            "独立控制台集合变了：字典页已随题库三合一并入引擎，不再有独立控制台插件",
         )
         covered = {plugin_dir.name for plugin_dir in self.plugins} | {
             plugin_dir.name for plugin_dir in consoles}

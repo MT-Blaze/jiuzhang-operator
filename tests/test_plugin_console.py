@@ -73,14 +73,14 @@ class ShowInSidebarContractTest(unittest.TestCase):
 
     def test_explicit_false_and_default_true(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            sample = Path(tmp) / "org.jiuzhang.dashboard"
-            shutil.copytree(PLUGIN_SOURCE_DIR / "org.jiuzhang.dashboard", sample)
+            sample = Path(tmp) / "org.jiuzhang.paper-gen"
+            shutil.copytree(PLUGIN_SOURCE_DIR / "org.jiuzhang.paper-gen", sample)
             manifest = manifests.load_manifest(sample)
             manifest["show_in_sidebar"] = False
             toml_io.write(sample / "plugin.toml", manifest)
             self.assertIs(self._manifest(sample)["show_in_sidebar"], False)
-        self.assertIs(self._manifest(PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine")["show_in_sidebar"], False,
-                      "纯后台引擎不在左栏占位")
+        self.assertIs(self._manifest(PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine")["show_in_sidebar"], True,
+                      "三合一后引擎带看板入口，回到左栏")
 
     def test_discover_tags_enabled_flag(self) -> None:
         data = discover_plugins()
@@ -334,7 +334,7 @@ class ConsoleAndImportApiTest(unittest.TestCase):
     """HTTP 端到端：启停开关、卸载、以及把本地 .db 挂载成新工作区。"""
 
     TOKEN = "console-test-token"
-    CARD = "org.jiuzhang.dashboard"
+    CARD = "org.jiuzhang.paper-gen"
 
     @classmethod
     def setUpClass(cls) -> None:

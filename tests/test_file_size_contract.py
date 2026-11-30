@@ -90,7 +90,7 @@ LEGACY_OVER_CEILING = {
     "app/core/content/latex_style_dict.py": 506,
     "plugins/org.jiuzhang.bank-engine/backend/bank_engine/dao_console.py": 499,
     "plugins/org.jiuzhang.bank-engine/backend/bank_engine/service.py": 481,
-    "plugins/org.jiuzhang.bank-engine/backend/routes.py": 469,
+    "plugins/org.jiuzhang.bank-engine/backend/routes.py": 481,
 }
 
 
