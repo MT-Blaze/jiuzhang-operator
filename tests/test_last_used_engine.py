@@ -12,9 +12,8 @@ EngineUiContractTest / test_editor_contract）；行为的真证由 Playwright �
    default_layout/default_recognize（复用既有键，不新增键）；失败显性 dockWarn 不阻塞；
    加载期 applyRegistry 兜底归 auto **不回写**（卸座不擦记忆）。
 3. 读口不动：applyRegistry 仍按 defs.layout/defs.recognize 注入初值、未就绪归 auto。
-4. 识别下拉自动单独置顶，其余按禁用表头「—— 整题OCR ——／—— 文字直取＋公式 ——」
-   全平铺（不建 optgroup）；版面下拉保持扁平；纯图卷筐 combo 置灰＋人话保留；
-   某组为空＝不出该表头行。
+4. 识别下拉自动单独置顶，其余全部平铺（不建 optgroup、不插分组表头）；
+   顺序自动→整题座→组合座；版面下拉保持扁平；纯图卷筐 combo 置灰＋人话保留。
 5. 全组合：catalog 增 combo_pp_l/combo_p2t，weight_present＋store 与公式座同档
    （就绪随座，零 registry/router 代码改），combo_seat/plan_recognize/capability 齐；
    本地 VLM 组合拆三条（千问/书生/面壁），各自随本座就绪。
@@ -125,20 +124,21 @@ class LastUsedWriteBackTest(unittest.TestCase):
 
 
 class RecognizeGroupingTest(unittest.TestCase):
-    """自动置顶＋两条禁用表头＋全平铺；版面扁平；纯图卷 combo 灰保留（卡 §2.4）。"""
+    """自动置顶＋全平铺（无分组表头）；版面扁平；纯图卷 combo 灰保留（卡 §2.4）。"""
 
-    def test_flat_with_disabled_headers(self) -> None:
+    def test_flat_no_headers(self) -> None:
         paint = region(INTAKE_JS, "function paintEngineOptions()", "function applyRegistry(")
-        # 识别分支不再建 optgroup，改用禁用 option 当表头。
+        # 识别分支不建 optgroup，也不再插任何禁用分组表头，全部平铺。
         self.assertNotIn('document.createElement("optgroup")', paint)
-        self.assertIn('groupHead("—— 整题OCR ——")', paint)
-        self.assertIn('groupHead("—— 文字直取＋公式 ——")', paint)
+        self.assertNotIn("groupHead", paint)
+        self.assertNotIn("整题OCR", paint)
+        self.assertNotIn("文字直取＋公式", paint)
         self.assertIn("option.disabled = true", INTAKE_JS)
-        # auto 是自动分流，单独置顶，必须排在两条表头之前。
+        # auto 是自动分流，单独置顶且排在最前。
         self.assertLess(paint.index('engineOption("auto", spec[0])'),
-                        paint.index('groupHead("—— 整题OCR ——")'))
-        self.assertLess(paint.index('engineOption("auto", spec[0])'),
-                        paint.index('groupHead("—— 文字直取＋公式 ——")'))
+                        paint.index("whole.forEach"))
+        # whole（整题座）必须排在 combos（组合座）之前。
+        self.assertLess(paint.index("whole.forEach"), paint.index("combos.forEach"))
         # 归属仍按 comboIds；auto 显式排除在两组之外。
         self.assertIn('id !== "auto"', paint)
         self.assertIn("comboIds.indexOf(id) >= 0", paint)
