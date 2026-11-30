@@ -126,3 +126,73 @@ Q4 的 `\frac{1}{x}`、`\frac{2}{1-x}` 是**人工期望 LaTeX**代入验证回�
 4. **B 的失败兜底是整题重认**：分数簇位置不唯一时整题进 `no_coord_indexes`，
    会多花一次整题识别；这是“宁可不插也不猜”的显性代价。
 5. A/B 均未 push；B 提交哈希以 `git log -1` 为准。
+
+---
+
+# 补记 · 2026-11-30 恢复接线（#33 收口）
+
+【回执编号】 #PDF-MATH-LOSS-01-02
+【执行结果】 成功（恢复原文直取混合路；定向测试与快门禁全绿；真模型仍欠账）
+
+## 背景
+
+`#SCAN-ONLY` 曾把 PDF 一律改成原卷扫描，`run_combo` 与 `missing_math_images`
+的合并入口被拔掉；`#SPLIT-02` 又把录题后端整体迁入 `org.jiuzhang.editor` 插件，
+B 的检测/替换代码仍在，但没有任何生产路径调用它。主公明确要求“把 33 原文直取
+做完”，本笔恢复并接线，不改变 A 的缺字体检阈值。
+
+## 【改动清单】
+
+| 文件 | 改动 |
+|---|---|
+| `backend/ingest/recognize/formula.py` | 重新导入 `missing_math_images`；`discover_spans` 合并缺字 span；新增 `discover_missing_spans`：组合路只取行内位图与缺字，文本层已读得出的公式不再送模型；`mark_pending` 带 origin |
+| `backend/ingest/recognize/combo.py`（新增 179 行） | `run_combo`：逐题裁缺字/位图公式，分数簇整簇替换、单行缺字走 `inline_backfill`；座未就绪只标待核；转写失败/定位不唯一/缺锚点/写回失败进 `unresolved_indexes` 交整题兜底 |
+| `backend/ingest/recognize/router.py` | 新增 `fill_text_batch`/`_auto_text`/`_combo_fill`；文字卷自动档用 `auto_formula_seat`，纯图卷仍用 `_auto_image` |
+| `backend/ingest/route.py` | `scan_route`/`fill_scan_batch` 增加 `text_direct`；文字卷调 `fill_text_batch`，扫描卷调 `fill_batch` |
+| `backend/ingest/service.py` | `use_text = has_text_layer and not garbled`，同一值贯穿路由、落池、回填；数学缺字卷不再强制占位壳 |
+| `backend/ingest/route_flags.py` | `math_loss` 两套提示：有文本层＝正文先直取、缺字按坐标补；无文本层＝原文直取停用、改切图识别 |
+| `tests/test_pdf_math_loss.py` | 路由断言改为文字直取/显式扫描双路，新增 `math_loss` 两套提示例 |
+| `tests/test_text_direct_combo.py`（新增） | 7 例：无公式不送模型、行内回填、分数簇替换、失败整题兜底、座未就绪只标待核、`fill_scan_batch` 双路分派 |
+
+禁改区自查：未触 `data/`、`.system_generated/` 追踪文件、`LICENSE`、
+`question_contract.py`、教师本机 `model_prefs.toml`、`models/`、`tools/onnx_probe.py`。
+
+## 【测试与探针】
+
+| 项 | 结果 |
+|---|---|
+| `tests.test_text_direct_combo` | **7/7 OK** |
+| `tests.test_pdf_math_loss` | **14/14 OK** |
+| 定向合并（pdf_math_loss / ingest_routing / ingest_triage / ingest_scan / auto_split / missing_math_images / inline_backfill / formula_route / text_direct_combo） | **159/159 OK** |
+| `test_ingest_triage`＋`test_ingest_scan`＋`test_auto_split`＋`test_ingest_routing` | **54/54 OK** |
+| `bash scripts/check-quick-gate.sh` | **PASS（5 项全过）** |
+
+行数：`service.py=400`、`route.py=397`、`router.py=276`、`combo.py=179`、
+`formula.py=314`，均在 450 行内。
+
+只读探针 `.system_generated/pdf-math-loss-33/evidence.txt`（真实卷
+`E:\15972\Desktop\模拟1.pdf`，不出网、不跑模型）：
+
+```
+health: 5 页 / text_chars=2487 / missing_chars=458 / missing_lines=57 / math_loss=True
+use_text_direct=True route.text_layer=True channel=scan_image
+pages=5 regions=19
+region numbers: [1..19]
+text_direct docs=19
+furniture pollution: none
+summary: spans=198 frac=4 anchored=151
+Q4 frac expected \frac{1}{x} replaced=True
+Q4 frac expected \frac{2}{1-x} replaced=True
+```
+
+与旧 B 探针的差异：旧证据为 `single=194`（只算单行缺字），本笔按生产入口
+`discover_missing_spans` 统计，把行内位图一并计入，故 `spans=198`；分数簇仍 4 个，
+锚点仍 151 个，题数与污染结论不变。
+
+## 【仍欠账】
+
+- **真模型未跑**：本环境无云端 token／本机无可用公式座；Q4 的 LaTeX 是人工期望
+  代入，不是模型输出；Q1/Q15/Q19 变量恢复与 Q9/Q10 分数簇真伪未验收。
+- 公式座为 `auto_formula_seat`（当前 catalog 默认 `cloud_vision`）；未指派时题面
+  保留原文直取并标公式待核，不静默换座。
+- 本笔不 push；插件仓与底座仓各一笔本地提交。

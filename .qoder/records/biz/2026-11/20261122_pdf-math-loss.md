@@ -1,9 +1,9 @@
 # 业务记录 · 原文直取数学缺字与分数错位（#PDF-MATH-LOSS-01）
 
-【状态】 已交付（A/B 两笔本地提交，push hold）
+【状态】 已交付（A/B 恢复接线并验收；push hold）
 【发起日期】 2026-11-22
 【需求名】 pdf-math-loss
-【交付版本】 底座版本号未升（解析健康检测、切题边界与公式回填链内部改动）
+【交付版本】 底座版本号未升（解析健康检测、切题边界与公式回填链内部改动；录题后端已迁入 editor 插件）
 
 ## [REQ] 2026-11-22
 
@@ -69,3 +69,45 @@ Q5 页脚、Q8/Q11/Q14 节标题混入题干/选项。
 
 - A `22cb4e4`、B 以 `git log -1` 为准；均未 push。
 - 欠账：真模型回填、无锚点单字待核、Q9/Q10 分数簇真伪；需有模型环境轮次补跑。
+
+## [IMPL] 2026-11-30 · 恢复接线（#33 收口）
+
+背景：#SCAN-ONLY 把 PDF 一律按原卷扫描，`run_combo` 与 B 的 `missing_math_images`
+被拔掉；#SPLIT-02 又把后端整体迁入插件，B 代码仍在但成了孤岛。主公点名
+“把 33 原文直取做完”，本笔恢复“文本层可用卷原文直取＋缺字/位图公式原位补”
+的混合路，纯图/乱码卷仍走整页 OCR。
+
+- `recognize/formula.py`：重新导入 `missing_math_images`；`discover_spans` 合并缺字
+  span；新增 `discover_missing_spans`，组合路只取行内位图与缺字，不再把文本层
+  读得出的公式送模型重认；`mark_pending` 增加 origin 参数。
+- `recognize/combo.py`（新增 179 行）：`run_combo` 逐题裁缺字/位图公式，分数簇整簇
+  替换、单行缺字走 `inline_backfill`；座未就绪只标待核；转写失败、定位不唯一、
+  缺锚点、写回失败一律进 `unresolved_indexes` 交整题兜底，不落半成品。
+- `recognize/router.py`：新增 `fill_text_batch`／`_auto_text`／`_combo_fill`；文字卷
+  自动档走公式座（`auto_formula_seat`），纯图卷仍走 `_auto_image` 整题座。
+- `route.py`：`scan_route`／`fill_scan_batch` 增加 `text_direct`，文字卷调
+  `fill_text_batch`，扫描卷调 `fill_batch`；`auto_split_pages` 注释改为纯图/乱码口径。
+- `service.py`：`use_text = has_text_layer and not garbled`，同一值贯穿路由、落池与
+  回填；数学缺字卷不再强制占位壳。
+- `route_flags.py`：`math_loss` 分两套人话：有文本层＝“正文先直取，缺字按坐标补公式”；
+  无文本层＝“原文直取已停用，改走切图识别”。
+
+## [VERIFY] 2026-11-30
+
+- `tests.test_text_direct_combo`（新增）7/7：无公式题不送模型、行内回填、分数簇替换、
+  转写失败整题兜底、座未就绪只标待核、`fill_scan_batch` 双路分派。
+- `tests.test_pdf_math_loss` 扩到 14 例：文字卷/扫描卷路由、`math_loss` 两套提示。
+- 定向合并 159/159 OK；`test_ingest_triage`＋`test_ingest_scan`＋`test_auto_split`
+  ＋`test_ingest_routing` 54/54 OK。
+- 快门禁 `bash scripts/check-quick-gate.sh`：PASS（5 项全过）；`service.py=400`、
+  `route.py=397`、`router.py=276`、`combo.py=179`、`formula.py=314` 均在 450 行内。
+- 只读探针 `.system_generated/pdf-math-loss-33/evidence.txt`：5 页 19 题、19 道直取
+  文档、页脚/节标题污染 0；缺字/位图 span 198 个（分数簇 4）、行内锚点 151 个；
+  Q4 两簇按期望 LaTeX 整簇替换成功。
+- **真模型未跑**：本环境无云端 token／本机无可用公式座；Q4 仍是人工期望 LaTeX
+  验证焊点，Q1/Q15/Q19 变量恢复与 Q9/Q10 分数簇真伪留作环境欠账。
+
+## [RELEASE] 2026-11-30
+
+- 插件仓本地提交（不 push）；底座测试与记录随同笔本地提交（不 push）。
+- 欠账同前：真模型回填、无锚点单字待核、Q9/Q10 分数簇真伪。

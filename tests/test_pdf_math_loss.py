@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""PDF 数学缺字体检与 #SCAN-ONLY 统一扫描路的定向测试。
+"""PDF 数学缺字体检与文本直取／整页扫描双路的定向测试。
 
 三条硬口径：
 1. 458 缺字 / 15.5% / 12 行 → math_loss=True；干净文本 → False；
 2. 边界：缺字 19/20、占比 4.9%/5.0%、缺字行 2/3 各自卡死；
-3. PDF 不论有没有文本层、缺不缺字，路由一律 scan_image、text_layer=False；
-   文本层只用于定位题块，正文交本地 OCR 整页转写。
+3. 文本层可用（含数学缺字）→ scan_image＋text_layer=True，正文原文直取、
+   缺字按坐标补；文本层不可用/乱码 → text_layer=False，整页交 OCR。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_pdf_math_loss``
 """
@@ -67,25 +67,35 @@ class MathLossThresholdTest(unittest.TestCase):
 
 
 class RouteGateTest(CatalogIsolated):
-    def test_math_loss_route_still_scans(self) -> None:
+    def test_math_loss_with_text_layer_uses_direct_text(self) -> None:
         health = {"has_text_layer": True, "garbled": False,
                   "text_chars": 2487, "missing_chars": 458,
                   "missing_lines": 12, "math_loss": True}
-        route = ingest_route.scan_route("auto", "auto", health)
+        route = ingest_route.scan_route("auto", "auto", health, text_direct=True)
         self.assertTrue(route["math_loss"])
-        self.assertFalse(route["text_layer"])
+        self.assertTrue(route["text_layer"])
         self.assertEqual(route["channel"], "scan_image")
-        self.assertIn("统一按原卷扫描", route["note"])
-        self.assertIn("不取文本层", route["note"])
+        self.assertIn("原文直取", route["note"])
+        self.assertIn("缺字", route["note"])
+        self.assertNotIn("不取文本层", route["note"])
 
-    def test_clean_text_pdf_also_scans(self) -> None:
+    def test_clean_text_pdf_uses_direct_text(self) -> None:
         health = {"has_text_layer": True, "garbled": False,
                   "text_chars": 2487, "missing_chars": 0,
                   "missing_lines": 0, "math_loss": False}
-        route = ingest_route.scan_route("auto", "auto", health)
+        route = ingest_route.scan_route("auto", "auto", health, text_direct=True)
         self.assertEqual(route["channel"], "scan_image")
+        self.assertTrue(route["text_layer"])
+        self.assertIn("原文直取", route["note"])
+
+    def test_explicit_scan_path_keeps_whole_page_ocr(self) -> None:
+        health = {"has_text_layer": True, "garbled": False,
+                  "text_chars": 2487, "missing_chars": 458,
+                  "missing_lines": 12, "math_loss": True}
+        route = ingest_route.scan_route("auto", "auto", health, text_direct=False)
         self.assertFalse(route["text_layer"])
-        self.assertIn("只用于定位题块", route["note"])
+        self.assertIn("统一按原卷扫描", route["note"])
+        self.assertIn("不取文本层", route["note"])
 
     def test_route_payload_marks_math_loss(self) -> None:
         route = ingest_route.route_payload("scan_image", {
@@ -95,6 +105,17 @@ class RouteGateTest(CatalogIsolated):
         self.assertTrue(route["math_loss"])
         self.assertEqual(route["missing_lines"], 12)
         self.assertIn("切图识别", route["note"])
+
+    def test_route_payload_math_loss_with_text_layer_patches(self) -> None:
+        route = ingest_route.route_payload("scan_image", {
+            "has_text_layer": True, "garbled": False, "math_loss": True,
+            "text_chars": 2487, "missing_chars": 458, "missing_lines": 12,
+        }, text_layer=True)
+        self.assertTrue(route["math_loss"])
+        self.assertTrue(route["text_layer"])
+        self.assertIn("正文先直取", route["note"])
+        self.assertIn("补公式", route["note"])
+        self.assertNotIn("已停用", route["note"])
 
 
 class BoundaryTest(unittest.TestCase):
