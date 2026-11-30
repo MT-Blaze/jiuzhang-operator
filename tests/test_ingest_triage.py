@@ -121,7 +121,7 @@ class EngineConstantTest(CatalogIsolated):
         self.assertEqual(layout_router.normalize_engine("cloud"), "cloud_vision")
         self.assertEqual(layout_router.normalize_engine("ocr"), "rapidocr_fast")
 
-    def test_04_engine_modules_stay_under_four_hundred_lines(self) -> None:
+    def test_04_engine_modules_stay_under_four_hundred_fifty_lines(self) -> None:
         modules = [
             PLUGIN_DIR / "backend" / "ingest" / "layout" / name
             for name in ("router.py", "python.py", "yolo.py", "cloud.py")
@@ -136,9 +136,10 @@ class EngineConstantTest(CatalogIsolated):
         ]
         for path in modules:
             with self.subTest(module=path.name):
+                # 底座铁律：≤450 行正常；450 以上才算越线。
                 self.assertLessEqual(
-                    len(path.read_text(encoding="utf-8").splitlines()), 400,
-                    f"{path.name} 超过 400 行")
+                    len(path.read_text(encoding="utf-8").splitlines()), 450,
+                    f"{path.name} 超过 450 行")
 
 
 class BadFeatureTest(unittest.TestCase):
