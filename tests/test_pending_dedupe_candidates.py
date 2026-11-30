@@ -454,6 +454,9 @@ class SchemaMigrationTest(unittest.TestCase):
         self._saved = (os.environ.get("JZO_DATA_DIR"), settings.workspace_id)
         os.environ["JZO_DATA_DIR"] = self.tmp.name
         settings.workspace_id = None
+        target = Path(db.pending_db_path()).resolve()
+        self.assertEqual(Path(self.tmp.name).resolve(), target.parent,
+                         msg=f"测试库落到临时目录外：{target}")
         self.addCleanup(self._restore)
 
     def _restore(self) -> None:

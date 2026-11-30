@@ -45,6 +45,9 @@ class NormStoreTest(unittest.TestCase):
         self.data.mkdir()
         self._old = os.environ.get("JZO_DATA_DIR")
         os.environ["JZO_DATA_DIR"] = str(self.data)
+        target = Path(config.settings.latex_norm_db_path).resolve()
+        self.assertEqual((self.data / "latex_norm.db").resolve(), target,
+                         msg=f"测试库落到临时目录外：{target}")
 
     def tearDown(self):
         if self._old is None:
