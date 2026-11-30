@@ -105,7 +105,22 @@
   `plugin_id=org.jiuzhang.bank-engine`，`shared_methods` 无 `bank.active_*` 且保留
   `bank.get/create/update/delete` 与 `basket.active_add`；工作台加载出画布 iframe 一张。
   浏览器捕获一条未捕获错误 `PLUGIN_TAGLINES is not defined`——来自 `a186200`（#SPLIT-03）
-  在 `static/js/ws_sidebar.js:347` 留下的悬空导出（定义已删、引用未删），导致左栏插件区
-  渲染失败；非本卡引入，按范围纪律未修，已列为未决问题。因此「经左栏点击进入各页签」的
-  完整手动路径未验证；退役逻辑本身的证据以上述资产检索、provider 回报与单测为准。
+  在 `static/js/ws_sidebar.js:347` 留下的悬空导出（定义已删、引用未删）。该问题已由后续
+  #PLUGIN-TAGLINES-FIX 补修，见下节。
 - 未 push（两仓均只做本地提交）。
+
+## [IMPL] 2026-11-30 · 补修 #PLUGIN-TAGLINES-FIX
+
+- `static/js/ws_sidebar.js`：删除 `PLUGIN_TAGLINES` 悬空导出。全仓确认该标识只有这一处引用，
+  无任何消费方；左栏副标题早已改由插件清单 `description` 提供，不恢复旧文案表。
+
+## [VERIFY] 2026-11-30 · #PLUGIN-TAGLINES-FIX
+
+- `node --check static/js/ws_sidebar.js` 通过；`PLUGIN_TAGLINES` 检索归零。
+- 定向单测 `test_stage_canvas`＋`test_hotplug_stage_priority`＋`test_stage_tab_group`＋
+  `test_dashboard_plugin`＋`test_bank_split`＋`test_plugin_stage_contract`＋
+  `test_bank_provider`：123/123 PASS。
+- 快门禁：PASS（5/5）。
+- 隔离浏览器冒烟 `tools/dashboard_probe.py bank-view-retire-fix`：`pageErrors=0`；
+  左栏成功列出「数据看板」并点开画布页签。28/31 通过；余 3 条是隔离库为空导致
+  「最近录入 0 条 / 无题可跳转」，与本次修复无关。

@@ -344,7 +344,6 @@
 
     return {
       KIND_LABELS: KIND_LABELS,
-      PLUGIN_TAGLINES: PLUGIN_TAGLINES,
       buildFolderRow: buildFolderRow,
       buildPluginRow: buildPluginRow,
       clearDropMarks: clearDropMarks,
