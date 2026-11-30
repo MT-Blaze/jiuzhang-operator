@@ -1,99 +1,39 @@
-# 业务记录 · 识别回填清洗统一与两栏对齐修复（#52 INGEST-CLEANUP-52）
+# #52 识别回填清洗（折行/记号/作答位）＋两栏对齐复现修复
 
-【状态】 已交付（口径变更＋对齐修复＋单进程全量全绿＋两仓分别提交；push HOLD）
-【发起日期】 2026-11-30
-【需求名】 ingest-cleanup-52
-【交付版本】 editor 插件 2.27.4 → 2.27.5（底座版本号未升）
-【任务卡】 #52 · 识别回填清洗（折行/记号/作答位）＋两栏对齐复现修复
+- 日期：2026-11-30
+- 版本：editor 2.27.4 → 2.27.5（底座版本未升）
+- 结论：全绿；push HOLD。
 
-## [REQ] 2026-11-30
+## 绿（达成项）
 
-课代表交接四条：
+- **清洗单源**：作答位/折行/记号规则统一落在 `app/core/content/question_text.py`（本卡新增 190 行，规则段 198–379 行）：`clean_answer_slot`（选择→`\paren`，多选先加「（多选）」再补 `\paren`，即 `（多选）\paren`；填空空括号/空下划线/连续下划线→`\fillin`；解答/证明不动）、`merge_wrapped_lines`（句末标点/新编号/环境/选项为界，≤4 位数字碎片不并＋警告）、`normalize_math_symbols`（仅数学段，`\Delta ABC→\triangle ABC`、`\cosC→\cos C`，`\cosh/\sinh/\tanh` 不动）、`clean_recognized_text`（幂等，二过 changed=False）。
+- **SDK 门面**：`jzo_plugin_sdk/content/question_text.py`（11 行，与 latex_norm 同款 `__getattr__` 转发）＋ `content/__init__.py` 的 `__all__` 登记，插件零复制复用。
+- **三处接入**：插件 `backend/ingest/intake/text.py`（`_document`/`build_documents` 带 warnings）、`backend/ai/recognition/recognize.py`（`normalize_question`/`recognize`/`solve`）、`backend/ai/recognition/exam_source.py`（`ensure_choice_bracket` 改调底座单源）；`dist/core_exam_source.js` 同步 `（多选）\paren` 实现。
+- **对齐修复**：`dist/ui_columns.js`（800 行上限内）行高先清后量（`cell.style.minHeight=""` 再测）＋三栏捕获阶段 `load/error` 监听＋`requestAnimationFrame` 单帧合并重排。假宿主＋Playwright 复现：修前三栏 absTop 错一行（timeline3），修后 t0/30/120/400/1200 逐行相等（fixed/report.json）。快门禁改动后复跑 PASS 5/5。
+- **定向回归**：8 模块 329 例全 OK（directed.log 末行 OK，rc=0）。
+- **8 真红修复**：7 条 `test_build_documents_shapes` 快照（`tests/fixtures/bdp01/before.toml` q1/q2/q4/q5/q7/q8/q9 题干）改为 `（多选）\paren` 新口径；1 条 `test_editor_contract` 旧 JS 字符串断言（DUP_BRACKET/「（  ）」）换成新实现断言（EMPTY_BRACKET/PAREN_TOKEN/`if (!kept) text += "\\paren"`）。
+- **发行物版本四处一致 2.27.5**：`src/org.jiuzhang.editor/plugin.toml`、`plugins.json` 条目、zip 内 `plugin.toml`、命令注册表 `tests/test_command_registry.py`＋`docs/PLUGIN_SPEC.md` 版本表。
+- **全量回归**：干净单进程 `tools/run_all_tests.py` → 145 模块 / 2835 用例 / 失败模块 0 / 全绿 / rc=0（full2.log）。
 
-1. 识别回填的作答位按题型统一为 exam-zh 命令：选择题 `\paren`（多选先补「（多选）」）、
-   填空题 `\fillin`（空括号 / 空 `\underline` / 连续下划线都算空）、解答证明不追加；
-   规则只能有一份，插件经 `jzo_plugin_sdk.content` 门面复用底座实现。
-2. 题干/选项/解析的折行合并：上一行未以句末标点收尾、下一行不是新编号/新环境/新选项
-   就并回；空行分段保留；≤4 位纯数字孤立行视为分数碎片不并、必须显式警告。
-3. 只在数学段内收敛漏网记号：`\Delta`+两个以上大写字母 → `\triangle`，
-   `\cosC` → `\cos C`，`\cosh/\sinh/\tanh` 不动。
-4. 复现并修复「整题重认后中栏源码行与右栏渲染行错开一行」：用本地假批次夹具、
-   不许调云端模型；给出前后截图与像素行证据；需要真批次才能复现则记 BLOCKED。
-5. 发版 2.27.5、重打 zip、三处索引一致、`tests/test_command_registry.py` 与
-   `docs/PLUGIN_SPEC.md` 版本表同步；新增 `tests/test_answer_slot_cleanup.py`；
-   定向＋快门禁＋单进程全量，回执三桶、写记录与 status。
+## 失败（历史，已处置，无残留红）
 
-红线：不碰 `data/`、生产 65496、`LICENSE`、`docs/AGENTS.md`、`question_contract.py`；
-禁提交缓存/密钥/`model_prefs.toml`/`models/`；插件仓瞬态身份 MT-Blaze；push HOLD；
-不派子会话；不改宽门禁；500 行红线与插件 JS 800 行上限照旧。
+- 首次全量 full.log RC=1：100 红（failures=13, errors=87, skipped=11）中，**92 红为并发双开互踩 tmp pending 库**（PendingError「结构版本 99 超支持 11」、占位守卫计数 57!=1 等），相关模块单跑全部复绿；其余 8 红为口径旧断言（见上「8 真红修复」）。后续全量一律单进程运行，禁并发 discover。
+- 旧 full.log 作废，以 full2.log 为准（sha256 2c90aea98684437f4ce08671e21200dc206105db18505ac9d740652acb754fa0）。
 
-## [PLAN] 2026-11-30
+## 阻塞
 
-- 单源放底座 `app/core/content/question_text.py`，SDK 只加 `__getattr__` 门面；
-- `intake/text.py::_document` 作为文字直取/exam-zh 的最终出口接入，保留入库时
-  `\fillin → ＿＿＿＿` 的存量口径；警告经 `warnings` 参数原样上交 `build_documents`；
-- `recognize.py::normalize_question`/`solve` 接入同一函数，警告并入 `note` 并新增
-  `warnings` 键；`exam_source.ensure_choice_bracket` 改为委托单源；
-- 前端 `core_exam_source.js::ensureChoiceBracket` 同步为「删净空括号→保留一个
-  `\paren`→没有才补」，多选标记固定在 `\paren` 之前；
-- 对齐修复：`ui_columns.js` 行高先清后量＋题图 load/error 单帧合并重排。
+- **push 仍 HOLD**：#49/#50/#51/#52 均未推（operator ahead 5、plugins ahead 3）。
+- 旧欠账与本卡无关：#33 变量恢复、q15_00 4×重试、Vulkan RDNA1 大图 hang。
 
-## [IMPL] 2026-11-30
+## 附
 
-底座（operator 仓）：
-
-- `app/core/content/question_text.py`：新增 `_choice_slot`(:234)、`clean_answer_slot`(:262)、
-  `merge_wrapped_lines`(:292)、`normalize_math_symbols`(:336)、`clean_recognized_text`(:357)，
-  `PAREN/FILLIN` 常量与题型别名表；数学段定位复用 `latex_style_dict.math_spans`。
-- `jzo_plugin_sdk/content/question_text.py`（新）＋ `__init__.py` 的 `__all__` 增员。
-
-插件（plugins 仓）：
-
-- `backend/ingest/intake/text.py::_document`：先定题型再统一清洗题干/选项/解析，
-  再接 `_FILLIN_RE → ＿＿＿＿`；`warnings` 贯穿 exam-zh 与题号切分两条路。
-- `backend/ai/recognition/recognize.py`：`normalize_question(..., warnings)` 与 `solve`
-  走同一清洗；`note` 追加警告，返回值新增 `warnings` 列表。
-- `backend/ai/recognition/exam_source.py::ensure_choice_bracket`：删本地两张正则表，委托单源。
-- `dist/core_exam_source.js::ensureChoiceBracket`：空括号删净、保留首个 `\paren`、
-  缺则补 `\paren`，多选追加「（多选）」在作答位之前。
-- `dist/ui_columns.js`：行高 `minHeight` 每轮先清后量；`watchAsyncImages` 用捕获阶段
-  监听三栏 `load/error`，`requestAnimationFrame` 合并重排（文件恰 800 行，未破上限）。
-
-测试与文档：
-
-- 新增 `tests/test_answer_slot_cleanup.py`（15 例：选择/多选、填空、解答不动、
-  折行、数字碎片警告、记号、幂等、非字符串入参）。
-- 口径同步：`tests/test_ai_recognize.py`（3 条 `\paren`）、`tests/test_ingest_scan.py`
-  （壳题 stem）、`tests/fixtures/bdp01/before.toml`（对照 7 题只改题干结尾）、
-  `tests/test_editor_contract.py`（JS 断言改新实现三句）、版本表与 `test_command_registry`；
-  `docs/PLUGIN_SPEC.md` 版本表与 `plugin.toml`、`plugins.json`、zip 内清单统一为 2.27.5。
-
-## [VERIFY] 2026-11-30
-
-- 定向：8 模块 329 例 OK（`directed.log`，sha256 d173d91e…38e29）。
-- 快门禁：PASS 5/5，复跑于全部改动之后（`quick_gate2.log`，sha256 fd388813…8ba56）。
-- 干净全量（单进程 `tools/run_all_tests.py`，逐模块顺序执行）：
-  **模块 145 / 用例 2835 / 失败模块 0 / 全绿 / rc=0**（`full2.log`，
-  sha256 2c90aea9…54fa0）。
-- 旧 `full.log` 的 2835 例 FAILED(failures=13, errors=87, skipped=11)、RC=1 作废：
-  92 例为当时两个 discover 并发共享 tmp 中转库的污染（PendingError「结构版本 99」、
-  approve_guard 计数漂移等；单跑各自复验为绿），另 8 例是 #52 口径变更后的旧断言，
-  现已按新口径同步（7 条快照＋1 条 JS 断言）。
-- 对齐复现（本地假批次夹具，零模型调用）：修前 src 固定
-  `[33,448,831.25,1215.03,1598.28]`，render 在题图解码后跳成
-  `[33,448,831.25,2006.72,2389.97]`；修后全部采样点（0/30/120/400/1200ms）
-  三栏逐行相等。证据：`.system_generated/ingest-cleanup-52/timeline3/`（修前，
-  `report.json`＋`align_*.png`）与 `fixed/`（修后）。
-- 发版核对：`plugins/org.jiuzhang.editor.zip` 内 `plugin.toml` = 2.27.5，
-  209 条目、无 `__pycache__`/`.pyc`/`.db`；`plugins.json` 与 changelog 一致；
-  operator 仓无根 `plugins.json`，未造。
-- 旁证（只报不改）：paper-gen `dist/ui_rich.js` 把 `\paren` 当作**行内公式**交给
-  `mathNode()` 渲染（:131），即使它落在 `$…$` 之外也能出排版，故新口径在组卷侧安全。
-
-## [RELEASE] 2026-11-30
-
-- operator 仓：底座单源＋SDK 门面＋测试/文档同步，常规身份提交；
-- plugins 仓：editor 2.27.5（源码＋zip＋索引），瞬态身份 MT-Blaze 提交；
-- push 两仓均 HOLD，只报 ahead；未写 git config、未 force/rebase/reset/clean；
-- 证据目录留档 `.system_generated/ingest-cleanup-52/`（full.log / full2.log /
-  directed.log / quick_gate*.log / timeline3 / fixed / harness.html / repro_align.py）。
+- 提交：
+  - operator `c81ee85` feat(editor): 2.27.5 识别回填清洗统一（#52）（11 文件，+431/−19）
+  - plugins `a68757e` feat(editor): 2.27.5 识别回填清洗统一（#52）（8 文件，+105/−47）
+- 证据哈希：
+  - zip `1fc438712cd6795cddb5d9b4f19525a9eb28a9085012674e5b45fb89d6abae9b`（714194 B，209 条目，无 pycache/pyc/db）
+  - full2.log `2c90aea98684437f4ce08671e21200dc206105db18505ac9d740652acb754fa0`
+  - directed.log `d173d91e73ae18fdf98b7b3b9a3e827ede7e4b456a9526218bca32d39a538e29`
+  - quick_gate2.log `fd3888137c5d849ce6cb57a3c137f799c2f8dcf192a80f52f25fe68cae98ba56`
+- 证据路径（`.system_generated/ingest-cleanup-52/`）：`harness.html`、`repro_align.py`、`smoke_clean.py`、`before/`、`before2/`、`imgcase/`、`timeline/`、`timeline2/`、`timeline3/`、`fixed/`（report.json＋align_*.png）、`full.log`、`full2.log`、`directed.log`、`quick_gate.log`、`quick_gate2.log`、`status.txt`。
+- 组卷 `\paren` 导出仅报告：`ui_rich.js:131` 以行内 `mathNode` 渲染，安全，未改动。
