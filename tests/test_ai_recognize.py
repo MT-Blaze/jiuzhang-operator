@@ -51,7 +51,7 @@ class ExamSourceTest(unittest.TestCase):
             ],
         })
         self.assertIn("\\begin{question}", source)
-        self.assertIn("已知 $x=1$（  ）", source)
+        self.assertIn("已知 $x=1$\\paren", source)
         self.assertIn("\\begin{choices}", source)
         self.assertIn("  \\item $1$", source)
         self.assertIn("\\begin{solution}\n答案：B\n代入即可\n\\end{solution}", source)
@@ -62,7 +62,7 @@ class ExamSourceTest(unittest.TestCase):
             "options": [{"key": "A", "content": "a"}, {"key": "B", "content": "b"}],
         })
         self.assertIn("（多选）", source)
-        self.assertEqual(source.count("（  ）"), 1)
+        self.assertEqual(source.count("\\paren"), 1)
 
     def test_solution_uses_problem_env(self) -> None:
         source = build_exam_source({"type": "solution", "stem": "求证 $a=b$", "answer": "略"})
@@ -106,7 +106,7 @@ class RecognizeTest(unittest.TestCase):
         self.assertEqual(result["question"]["type"], "single_choice")
         self.assertEqual(result["question"]["question_no"], "7")
         self.assertIn("\\begin{question}", result["source"])
-        self.assertIn("（  ）", result["source"])
+        self.assertIn("\\paren", result["source"])
         self.assertIn("\\begin{solution}\n答案：B", result["source"])
         self.assertFalse(result["mock"])
 

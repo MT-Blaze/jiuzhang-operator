@@ -159,7 +159,7 @@ class AutoSplitPagesTest(unittest.TestCase):
         self.assertEqual(items[0]["page_no"], 1)
         shell = items[0]["question"]
         # 题块文字直接填成题干与选项，题号只留在 source 里。
-        self.assertEqual(shell["stem"], "已知集合 A")
+        self.assertEqual(shell["stem"], "已知集合 A\\paren")
         self.assertEqual(shell["type"], "single_choice")
         self.assertEqual([option["key"] for option in shell["options"]], ["A", "B"])
         self.assertEqual(shell["source"]["question_no"], "1")

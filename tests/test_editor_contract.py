@@ -556,11 +556,13 @@ class EditorSourceContractTest(unittest.TestCase):
                       "题干环境与 solution 之间空一行")
         self.assertIn(r'return out + "\\begin{solution}', js)
         self.assertIn(r'"\n\\end{solution}\n"', js)
-        # 原卷自带作答括号时不许再补：只看「题干里有没有空括号」，不猜缩进/全半角。
-        self.assertIn('if (!EMPTY_BRACKET.test(text)) text += "（  ）"', js,
-                      "选择题题干只有在没有空括号时才补括号")
-        self.assertIn("text = text.replace(DUP_BRACKET, \"$1\")", js,
-                      "旧路径留下的连体空括号要并成一个")
+        # 作答位单源（军令 #52）：空括号一律删净，已有 \paren 只留一个，没有才补。
+        self.assertIn('.replace(EMPTY_BRACKET, "")', js,
+                      "选择题题干里的空括号必须先删净")
+        self.assertIn('text.replace(PAREN_TOKEN, function (token) {', js,
+                      "已有 \\paren 只保留第一个")
+        self.assertIn(r'if (!kept) text += "\\paren"', js,
+                      "没有作答位时才补 \\paren")
         self.assertIn('var head = "答案：" + answerLetters(question)', js)
 
     def test_03_multi_choice_hint_and_fillin(self) -> None:

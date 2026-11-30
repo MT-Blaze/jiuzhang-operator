@@ -187,3 +187,193 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
         "rules": rules,
         "unknown": written["unknown"],
     }
+
+
+# ---------------------------------------------------------------- 识别回填清洗（军令 #52）
+#
+# 识别/文字直取的最终出口共用这一份规则：作答位一律落成 exam-zh 命令、折行按句读合并、
+# \Delta ABC 与 \cosC 这类漏网记号就地收敛。插件经 jzo_plugin_sdk.content.question_text
+# 门面取到同一实现，不许在插件侧再抄一份正则表。
+
+PAREN = "\\paren"
+FILLIN = "\\fillin"
+# 空格位：`\left(\right)`、全角/半角空括号（含空白）。
+_EMPTY_SLOT = re.compile(r"\\left\s*\(\s*\\right\s*\)|[（(][ \t\u3000]*[）)]")
+_PAREN_TOKEN = re.compile(r"\\paren\*?(?:\[[^\]]*\])?")
+_EMPTY_UNDERLINE = re.compile(
+    r"\\underline\s*\{\s*(?:\\q?quad|\\;|\\,|\\:|\\ )*\s*\}")
+_UNDERSCORE_RUN = re.compile(r"_{2,}")
+_FULLWIDTH_UNDERSCORE_RUN = re.compile(r"[＿]{2,}")
+_MULTI_MARK = "（多选）"
+
+# 折行合并：句末标点收尾就不并；新编号/新环境/新选项/（多选）/【】开头也不并。
+_TERMINAL = re.compile(r"[。；：！？…;:!?]\s*$")
+_BLOCK_HEAD = re.compile(
+    r"^\s*(?:\\begin\{|\\end\{|\\item(?![A-Za-z])|[（(]\s*\d{1,3}\s*[）)]"
+    r"|\d{1,3}\s*[.．、]|[①②③④⑤⑥⑦⑧⑨⑩]|[（(]\s*多选\s*[）)]|【)")
+_NUMERIC_FRAGMENT = re.compile(r"^\d{1,4}(?:\.\d{1,4})?$")
+
+# 记号：函数名后紧跟大写变量补空格；\cosh/\sinh/\tanh 是整词命令，不在此列。
+_FUNC_GLUE = re.compile(
+    r"\\(arcsin|arccos|arctan|cot|sec|csc|sin|cos|tan|log|ln|lg)(?=[A-Z])")
+_DELTA_WORD = re.compile(r"\\Delta\s*(?=[A-Z]{2})")
+
+_KINDS = {
+    "choice": "single_choice", "单选": "single_choice", "single": "single_choice",
+    "multiple": "multiple_choice", "多选": "multiple_choice",
+    "fill": "fill_blank", "blank": "fill_blank", "填空": "fill_blank",
+    "proof": "proof", "证明": "proof", "解答": "solution",
+}
+
+
+def _kind_of(kind: Any) -> str:
+    text = str(kind or "").strip().lower()
+    return _KINDS.get(text, text)
+
+
+def _choice_slot(text: str, multi: bool) -> str:
+    r"""选择题：空括号删净 → 末尾补一个 ``\paren``；已有 ``\paren`` 留一个、多余删。"""
+    text = _EMPTY_SLOT.sub("", text).rstrip()
+    kept = [False]
+
+    def keep_first(match: re.Match[str]) -> str:
+        if kept[0]:
+            return ""
+        kept[0] = True
+        return match.group(0)
+
+    text = _PAREN_TOKEN.sub(keep_first, text)
+    if multi and _MULTI_MARK not in text and "(多选)" not in text:
+        text += _MULTI_MARK
+    if not kept[0]:
+        text += PAREN
+    return text
+
+
+def _blank_slot(text: str) -> str:
+    r"""填空题：空括号/空 underline/连续下划线 → ``\fillin``，有几个空就补几个。"""
+    replace = lambda _match: FILLIN  # noqa: E731 - re.sub 的替换串会吃掉 \f
+    text = _EMPTY_SLOT.sub(replace, text)
+    text = _EMPTY_UNDERLINE.sub(replace, text)
+    text = _UNDERSCORE_RUN.sub(replace, text)
+    return _FULLWIDTH_UNDERSCORE_RUN.sub(replace, text)
+
+
+def clean_answer_slot(text: Any, kind: Any) -> dict[str, Any]:
+    r"""按题型统一作答位：选择题 ``\paren``、填空题 ``\fillin``、解答/证明不追加。
+
+    返回 ``{text, changed, rules}``；重复调用结果不变（幂等）。
+    """
+    if not isinstance(text, str):
+        return {"text": "", "changed": False, "rules": []}
+    kind = _kind_of(kind)
+    if kind in ("single_choice", "multiple_choice"):
+        out = _choice_slot(text, kind == "multiple_choice")
+    elif kind == "fill_blank":
+        out = _blank_slot(text)
+    else:
+        out = text
+    return {"text": out, "changed": out != text,
+            "rules": ["answer_slot"] if out != text else []}
+
+
+def _is_fragment(line: str) -> bool:
+    core = line.strip()
+    return bool(_NUMERIC_FRAGMENT.match(core)) and sum(ch.isdigit() for ch in core) <= 4
+
+
+def _join_lines(prev: str, cur: str) -> str:
+    if prev and cur and prev[-1].isascii() and prev[-1].isalnum() \
+            and cur[0].isascii() and cur[0].isalnum():
+        return prev + " " + cur
+    return prev + cur
+
+
+def merge_wrapped_lines(text: Any, label: str = "") -> dict[str, Any]:
+    """折行合并：上一行未以句末标点收尾、下一行也不是新编号/新结构时并回去。
+
+    空行分段原样保留；纯短数字行视为被拆开的分数碎片，不并入上一行，进警告清单。
+    返回 ``{text, changed, warnings}``。
+    """
+    if not isinstance(text, str):
+        return {"text": "", "changed": False, "warnings": []}
+    out: list[str] = []
+    warnings: list[str] = []
+    prev_blank = True
+    barrier = False
+    for order, raw in enumerate(text.split("\n"), start=1):
+        line = raw.rstrip()
+        if not line.strip():
+            if out and out[-1] != "":
+                out.append("")
+            prev_blank = True
+            barrier = False
+            continue
+        cur = line.strip()
+        fragment = _is_fragment(cur)
+        if prev_blank or not out or out[-1] == "":
+            out.append(cur)
+        elif barrier or _BLOCK_HEAD.match(line) or _TERMINAL.search(out[-1]):
+            if fragment and not barrier:
+                warnings.append(
+                    "%s第 %d 行「%s」像被拆开的分数碎片，未并入上一行，请人工核对"
+                    % (label, order, cur))
+            out.append(cur)
+        elif fragment:
+            warnings.append(
+                "%s第 %d 行「%s」像被拆开的分数碎片，未并入上一行，请人工核对"
+                % (label, order, cur))
+            out.append(cur)
+        else:
+            out[-1] = _join_lines(out[-1], cur)
+        prev_blank = False
+        barrier = fragment
+    merged = "\n".join(out)
+    merged = re.sub(r"\n{3,}", "\n\n", merged).strip()
+    return {"text": merged, "changed": merged != text, "warnings": warnings}
+
+
+def normalize_math_symbols(text: Any) -> dict[str, Any]:
+    r"""只在数学段内收敛漏网记号：``\Delta ABC`` → ``\triangle ABC``，
+    ``\cosC`` → ``\cos C``；``\cosh`` 等整词命令保持原样。"""
+    if not isinstance(text, str):
+        return {"text": "", "changed": False, "rules": []}
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, _unclosed in latex_style_dict.math_spans(text):
+        pieces.append(text[cursor:start])
+        segment = text[start:end]
+        segment = _FUNC_GLUE.sub(lambda match: "\\" + match.group(1) + " ", segment)
+        segment = _DELTA_WORD.sub("\\\\triangle ", segment)
+        segment = re.sub(r"\\triangle[ \t]{2,}", "\\\\triangle ", segment)
+        pieces.append(segment)
+        cursor = end
+    pieces.append(text[cursor:])
+    out = "".join(pieces)
+    return {"text": out, "changed": out != text,
+            "rules": ["symbols"] if out != text else []}
+
+
+def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[str, Any]:
+    """识别回填的统一出口：记号 → 折行 → 作答位，一次交代改了哪几类。
+
+    返回 ``{text, changed, rules, warnings}``；``kind`` 留空时只做记号与折行。
+    """
+    if not isinstance(text, str):
+        return {"text": "", "changed": False, "rules": [], "warnings": []}
+    original = text
+    rules: list[str] = []
+    warnings: list[str] = []
+    symbols = normalize_math_symbols(text)
+    text = symbols["text"]
+    rules.extend(symbols["rules"])
+    merged = merge_wrapped_lines(text, label)
+    text = merged["text"]
+    warnings.extend(merged["warnings"])
+    if merged["changed"]:
+        rules.append("line_wrap")
+    slot = clean_answer_slot(text, kind)
+    text = slot["text"]
+    rules.extend(slot["rules"])
+    return {"text": text, "changed": text != original,
+            "rules": list(dict.fromkeys(rules)), "warnings": warnings}
