@@ -409,7 +409,7 @@ frontend = "dist/index.html"
 | `license` | 是 | 只接受 `"Apache-2.0"`；目录里还必须真有 `LICENSE` 文件 |
 | `entry` | 是 | 表，只认 `entry.frontend`：包内相对路径，必须位于 `dist/` 下，且文件真实存在 |
 | `slots` | 是 | 非空数组，取值 `question.card` / `question.detail` / `question.paper` / `answer.panel` / `stage.center`（v0.6.0，中央画布，见 §2.4）/ `sidebar.right`（右栏辅助面板，见 §2.9） |
-| `capabilities` | 是 | 非空数组，取值 `question.render` / `question.import` / `question.export` / `question.edit`（v0.6.2 录题写入）/ `paper.generate` / `handout.render` / `bank.provider` / `bank.view`（§2.6.1）/ `models.catalog`（§2.6.2）；`renderer` 必须含 `question.render` |
+| `capabilities` | 是 | 非空数组，取值 `question.render` / `question.import` / `question.export` / `question.edit`（v0.6.2 录题写入）/ `paper.generate` / `handout.render` / `bank.provider`（§2.6.1）/ `models.catalog`（§2.6.2）；`renderer` 必须含 `question.render` |
 | `permissions` | 是 | 数组，可为空；取值 `questions:read` / `questions:write` / `assets:read` / `assets:write` / `storage:plugin` / `ai:invoke` / `export:file` |
 | `author` | 否 | 字符串 |
 | `ui` | 否 | 右侧面板控件声明（v0.5.5，见下）；只允许「文本 + 指令模板」，禁止 HTML/脚本；坏控件逐条丢弃，全坏回落到底座按能力生成的默认面板 |
@@ -648,7 +648,7 @@ frontend = "dist/index.html"
 
 | 字段 | 规则 |
 | --- | --- |
-| `bus.subscribe` | 只接受宿主已定义的入站事件，未定义项逐条丢弃；缺省 `["ui.params.changed"]`。当前全集（#29 补齐，#31 增 `editor.dup_review`，4.3 增 `editor.clean_review` / `editor.clean_review_state`）：`ui.params.changed` / `layout.changed` / `stage.tab.activated` / `stage.tab.opened` / `stage.tab.closed` / `stage.tab.sleep` / `stage.selection` / `theme.changed` / `question.updated` / `system.question_updated` / `system.bank_query` / `basket.changed` / `plugin.updated` / `panel.button.click` / `editor.apply_patch` / `system.open_editor` / `system.pending_updated` / `editor.collect_files` / `editor.canvas_state` / `editor.dup_review` / `editor.clean_review` / `editor.clean_review_state` |
+| `bus.subscribe` | 只接受宿主已定义的入站事件，未定义项逐条丢弃；缺省 `["ui.params.changed"]`。当前全集（#29 补齐，#31 增 `editor.dup_review`，4.3 增 `editor.clean_review` / `editor.clean_review_state`）：`ui.params.changed` / `layout.changed` / `stage.tab.activated` / `stage.tab.opened` / `stage.tab.closed` / `stage.tab.sleep` / `stage.selection` / `theme.changed` / `question.updated` / `system.question_updated` / `basket.changed` / `plugin.updated` / `panel.button.click` / `editor.apply_patch` / `system.open_editor` / `system.pending_updated` / `editor.collect_files` / `editor.canvas_state` / `editor.dup_review` / `editor.clean_review` / `editor.clean_review_state` |
 | `bus.publish` | 只接受 `region.dock` / `region.left` / `region.right` / `stage.selection` / `editor.collect_files` / `editor.canvas_state` / `editor.dup_review` / `editor.clean_review` / `editor.clean_review_state`；**`layout.*` 与 `ui.params.*` 永远发不出去**——插件不许反过来改宿主布局或伪造面板参数；缺省 `["region.dock"]` |
 | 条目总数 | ≤12（`_BUS_MAX_TOPICS` 单源，判据只认这个常量），超出的截断；整个 `bus` 写坏（不是对象）时按缺省值兜底，不拒装 |
 
@@ -678,8 +678,6 @@ frontend = "dist/index.html"
 | --- | --- | --- |
 | `bank.list` | 分页取题 | `grade` / `difficulty` / `type` / `chapter` / `textbook` / `q` / `page` / `page_size`；`page_size` ≤100，搜索词 ≤100 字；面板的展示值「全部」由宿主翻译为「不过滤」 |
 | `bank.stats` | 年级/难度/题型/章节计数 | 只读 |
-| `bank.active_list` | 分页取题（**当前活跃题库**） | 参数与 `bank.list` 完全相同；与 `bank.get` / `bank.topics` 同源，供浏览型插件跨库查看，不按页签 id 拼路由 |
-| `bank.active_stats` | 活跃题库的年级/难度/题型/章节计数 | 与 `bank.stats` 同口径，数据源为当前活跃 provider |
 | `bank.get` | 单题全文 | `id` 必须匹配 `^[A-Za-z0-9_-]{1,80}$` |
 | `bank.sources` | 一题挂的全部原卷（一题多卷，军令 #21） | `payload.id` 同上；按挂载先后返回 `{question_id, items[]}`，第一项即主来源；`bank.get` 只给主来源，编辑态靠这里回填整组 |
 | `bank.random` | 按条件随机一题 | 无匹配时返回 404 |
@@ -705,7 +703,7 @@ frontend = "dist/index.html"
 - 方法白名单之外一律回 `UNSUPPORTED_METHOD`，插件无法借宿主访问任意 URL；
 - `text.clean_latex` 是**任何插件**都能用的确定性工具，不属于智能体专属那排，也不需要 `ai:invoke`；
 - **智能体专属的那一排**（`agent.chat` / `agent.refine` / `plugin.install_url` / `ui.params.set` /
-  `editor.apply_patch` / `stage.open_bank` / `stage.open_editor`）除白名单外还要查页签插件清单里的
+  `editor.apply_patch` / `stage.open_editor`）除白名单外还要查页签插件清单里的
   `ai:invoke` 权限，未声明一律 `PERMISSION_DENIED`——助手插件的完整边界见 §2.10；
 - 写入类方法（`bank.create` / `bank.update` / `bank.delete` / `asset.upload`）在宿主侧先查页签插件的 `permissions`，未声明 `questions:write` / `assets:write` 直接回 `FORBIDDEN`，不进入后端。
 
@@ -713,8 +711,7 @@ frontend = "dist/index.html"
 
 #### 2.6.1 题库 provider 可替换（v0.8.2，军令 #20 拆分后）——底座不写死存储引擎
 
-官方引擎 `bank-engine` 只是**默认的**题库 provider，不是唯一的；界面由独立的 `bank.view` 插件提供，
-provider 不再兼任视图。任何第三方插件只要满足三条，就能被底座当作活跃题库使用：
+官方引擎 `bank-engine` 只是**默认的**题库 provider，不是唯一的。任何第三方插件只要满足三条，就能被底座当作活跃题库使用：
 
 1. **清单声明能力** `capabilities: ["bank.provider"]`，并在 `permissions` 里声明 `questions:read`（要接受写入再加 `questions:write`）；
 2. **实现标准读方法**：`bank.list` / `bank.stats` / `bank.get` / `bank.random`（可选 `bank.topics` / `bank.topic_notes` / `bank.review`），出参结构必须逐字符合 Question dataclass 契约（含 `id` 全局身份、Markdown + LaTeX 文本、`extensions` 反向域名键）；
@@ -723,10 +720,9 @@ provider 不再兼任视图。任何第三方插件只要满足三条，就能�
 路由口径（缺一即违规）：
 
 - **谁在用**：宿主（`static/js/stage.js`）启动时向 `GET /api/bank/provider` 取「当前活跃 provider」，把 `bank.get` / `bank.topics` / `bank.create` 等**跨页签共享**的通道指向它；`bank.list` / `bank.stats` / `bank.random` 与题篮仍按**页签自己的 plugin.id** 走 `/api/bank/plugins/{plugin_id}/…`，天然多库并存。
-- **浏览型插件怎么取题**：像题库浏览视图这种**自己没有题库**的插件（声明 `bank.view`），禁止用 `bank.list` / `bank.stats`（那会按它自己的页签 id 去查一个空库），必须用 `bank.active_list` / `bank.active_stats`——这两条与 `bank.get` / `bank.topics` 同源，永远指向当前活跃 provider。官方引擎退居纯后台后，这类视图由第三方或业务插件自行提供。
 - **谁在选**：活跃 provider 落在本机 `data/workspaces/<id>/bank_provider.json`（按工作区隔离），由用户在【设置与控制台 → 工作区管理】里选；写入接口需带一次性写令牌。旧版 `org.jiuzhang.core-bank` 的配置在引擎已安装时自动映射为 `bank-engine`，读取结果带 `migrated_from` 如实回报。
 - **怎么选得上**：被设置的 id 必须**已安装**且**声明了 `bank.provider` 能力**，否则底座拒绝写入并回 400；读取时若配置的 provider 已卸载或不合规，**回退默认 provider 并如实回报 `fallback_reason`**——「插件坏了，底座还能用」（AGENTS §2）。
-- **不许写死**：底座与插件代码里不得出现官方题库插件 id 作为路由目标（打包/索引/测试夹具除外）。默认值只允许出现在 `app/core/bank_provider.py` 的 `DEFAULT_PROVIDER_ID` 与 `LEGACY_PROVIDER_IDS` 两处；`bank.view` 与录题画布不设默认 id，一律按插件清单能力（`bank.view` / `question.edit`）解析，解析不到就显式报缺，不猜。
+- **不许写死**：底座与插件代码里不得出现官方题库插件 id 作为路由目标（打包/索引/测试夹具除外）。默认值只允许出现在 `app/core/bank_provider.py` 的 `DEFAULT_PROVIDER_ID` 与 `LEGACY_PROVIDER_IDS` 两处；录题画布不设默认 id，一律按插件清单能力（`question.edit`）解析，解析不到就显式报缺，不猜。
 - **契约不变**：换 provider 不换协议。`question.json` 是唯一标准结构（§2.5 与 AGENTS §3），provider 私有数据只能写进 `extensions`，底座不解释。
 
 > **当前边界（如实说明，别当已交付）**：官方 provider 的存储层仍是 v0.6.3 冻结的 7 张关系表 + 两张版本表，`app/core/bank.py` 的结构守卫按 `bank/schema.sql` 校验。第三方若要用 JSON / MySQL / 自研结构**服务同一套 `bank.*`**，还缺一个 provider 反向 RPC 运行时（§2.2 数据源插件的预留位，与 §6.1「后端插件运行时」同源）；在那之前，可替换的是**路由与身份**，不是**存储引擎本身**。
@@ -935,7 +931,7 @@ OfficialIndexFileTest::test_03c_template_plugin_zip_passes_full_plugin_contract`
 | `editor.apply_patch` | 把改写结果交回录题插件 | 需 `ai:invoke`；由总线投递，助手拿不到目标插件实例 |
 | `plugin.install_url` | 安装卡「确认安装」这一条 URL | 只在老师当场点击后发起；不解压清单外的地址（§1.4） |
 | `ui.params.set` | 请求底座把面板控件设成某个值 | **只能设值**，不得请求点击按钮（见第 3 条） |
-| `stage.open_bank` / `stage.open_editor` | 智能跳转：开题库/录题页签并带检索词 | 宿主打开页签后发 `system.bank_query` 通知目标插件，检索词长度钳制、超时不重试 |
+| `stage.open_editor` | 智能跳转：开录题页签并带题号 | 宿主打开页签后发 `system.open_editor` 通知目标插件，题号长度钳制、超时不重试 |
 | `plugins.list` | 读已安装插件清单 | 只读；助手据此判断「种子题库在不在场」，不在场就不许谎报有例题 |
 | `workspace.state` / `draft.save` / `draft.load` | 快照与对话记忆托管 | 见第 1 条 |
 
@@ -945,10 +941,10 @@ OfficialIndexFileTest::test_03c_template_plugin_zip_passes_full_plugin_contract`
 助手插件收到后以 `origin: "panel_button"` 自己发这一轮对话。反过来，AI 想改参数只能请求 `ui.params.set`，
 并在老师手动改过同一控件时被「你刚手动改过」提示压制。
 
-**4）智能跳转是「说去哪」而不是「替你去」。** 后端把统计/检索类工具的结果装配成 `data.actions`
-（白名单只有 `open_bank` / `open_editor`，去重后最多 3 条），助手渲染成气泡下方的动作按钮；
-老师点击后才发起 `stage.open_bank`，底座打开对应插件页签并把检索词作为 `system.bank_query` 通知送达，
-题库插件自己改筛选态重查。整条链路里 AI 只产出意图，落地动作全部由用户的当场点击与底座代码完成——
+**4）智能跳转是「说去哪」而不是「替你去」。** 后端把工具结果装配成 `data.actions`
+（白名单只有 `open_editor`，去重后最多 3 条），助手渲染成气泡下方的动作按钮；
+老师点击后才发起 `stage.open_editor`，底座打开录题页签并把题号作为 `system.open_editor` 通知送达。
+整条链路里 AI 只产出意图，落地动作全部由用户的当场点击与底座代码完成——
 与出网铁律同源（AGENTS §2）。
 
 

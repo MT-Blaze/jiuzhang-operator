@@ -190,6 +190,9 @@ class ProviderChannelTest(unittest.TestCase):
         self.assertIn("bank.create", routes.SHARED_METHODS)
         self.assertIn("bank.list", routes.PER_TAB_METHODS)
         self.assertIn("basket.add", routes.PER_TAB_METHODS)
+        # 题库视图退役后，浏览型兼容命令不再出现在 provider 回报里
+        self.assertNotIn("bank.active_list", routes.SHARED_METHODS)
+        self.assertNotIn("bank.active_stats", routes.SHARED_METHODS)
         self.assertFalse(set(routes.SHARED_METHODS) & set(routes.PER_TAB_METHODS),
                          "一个方法不能既走 provider 又走页签自身 id")
 

@@ -26,7 +26,6 @@
   // payload 里自报 plugin_id 一律不认。读接口开放；写操作由宿主代取一次性令牌。
   var RELAY_METHODS = [
     "bank.list", "bank.stats", "bank.get", "bank.random", "bank.create",
-    "bank.active_list", "bank.active_stats",
     "bank.topics", "bank.topic_notes", "bank.review", "bank.update", "bank.delete",
     "bank.sources",
     "bank.engine_meta", "bank.engine_directions", "bank.engine_knowledge", "bank.engine_create",
@@ -70,7 +69,7 @@
     // 全部由宿主代办；数据库、写令牌与宿主 DOM 一道门都没开。常驻对话助手已下架。
     "agent.refine", "plugins.list", "workspace.state",
     "plugin.install_url", "ui.params.set", "editor.apply_patch",
-    "stage.overlay", "stage.open_bank", "stage.open_editor",
+    "stage.overlay", "stage.open_editor",
     "dict.catalog", "dict.open", "dict.globals_get", "dict.globals_save", "norm.list", "norm.choose", "norm.reset", "norm.corrections", "norm.decide",
     // 军令 #19：能力路由字典。任何插件都能查表与调度；目标未安装/未声明
     // 一律回明确错误，绝不悄悄落到别的插件上。
@@ -84,7 +83,7 @@
   // 别的插件即使猜对方法名，也只会拿到 PERMISSION_DENIED。
   var AI_ONLY_METHODS = [
     "agent.refine", "plugin.install_url",
-    "ui.params.set", "editor.apply_patch", "stage.open_bank", "stage.open_editor",
+    "ui.params.set", "editor.apply_patch", "stage.open_editor",
     "ai.center", "ai.account_save", "ai.account_delete",
     "ai.assign", "ai.models", "ai.recognize"
   ];
@@ -101,25 +100,6 @@
   function hasCapability(tab, capability) {
     var list = tab.plugin && tab.plugin.capabilities;
     return Array.isArray(list) && list.indexOf(capability) >= 0;
-  }
-
-  function loadBankView() {
-    if (stageState.bankViewCall) return stageState.bankViewCall;
-    stageState.bankViewCall = fetchJson("/api/plugins").then(function (data) {
-      var views = ((data && data.plugins) || []).filter(function (plugin) {
-        return plugin && plugin.enabled !== false && plugin.show_in_sidebar !== false
-          && plugin.entry_url
-          && Array.isArray(plugin.capabilities)
-          && plugin.capabilities.indexOf("bank.view") >= 0;
-      });
-      var preferred = views[0];
-      if (!preferred) stageState.bankViewCall = null;   // 没装上：下次跳转时重新查清单
-      return preferred || null;
-    }, function () {
-      stageState.bankViewCall = null;
-      return null;
-    });
-    return stageState.bankViewCall;
   }
 
   function bankProviderBase() {
@@ -528,7 +508,6 @@
       hasCapability: hasCapability,
       listCommands: listCommands,
       loadBankProvider: loadBankProvider,
-      loadBankView: loadBankView,
       pluginCatalog: pluginCatalog,
       queueCommand: queueCommand,
       relayBudget: relayBudget,

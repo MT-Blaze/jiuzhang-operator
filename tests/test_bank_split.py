@@ -316,10 +316,11 @@ class LegacyBankCopyTest(unittest.TestCase):
 class HostGateTest(unittest.TestCase):
     """宿主门禁：查重与跳转只认能力，不认插件 id。"""
 
-    def test_01_both_capabilities_are_declared_by_the_host(self) -> None:
+    def test_01_provider_capability_stays_and_bank_view_is_retired(self) -> None:
         source = (ROOT / "app" / "core" / "plugins" / "registry.py").read_text(encoding="utf-8")
         self.assertIn('"bank.provider"', source)
-        self.assertIn('"bank.view"', source)
+        # 题库视图能力已退役（#BANK-VIEW-RETIRE）：底座不再认识 bank.view
+        self.assertNotIn('"bank.view"', source)
 
     def test_02_dedupe_relay_branches_are_retired(self) -> None:
         """3.6 已下架全库查重：relay 分支与命令声明都不许回来。"""

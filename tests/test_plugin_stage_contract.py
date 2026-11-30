@@ -155,11 +155,18 @@ class BusGrantTest(unittest.TestCase):
         self.assertEqual(info["bus"]["publish"], ["region.dock"])
 
     def test_06_order18_close_topics_are_granted(self) -> None:
-        """#18-结 任务二：这五个主题必须声明即生效，不再被白名单静默丢弃。"""
-        granted = ["system.question_updated", "system.bank_query", "plugin.updated",
+        """#18-结 任务二：这四条主题必须声明即生效，不再被白名单静默丢弃。
+
+        #BANK-VIEW-RETIRE 退役题库视图后，system.bank_query 已从白名单移除；
+        它与 system.open_bank 一起都不许再被授权。
+        """
+        granted = ["system.question_updated", "plugin.updated",
                    "editor.apply_patch", "system.open_editor"]
         info = self.validate({"subscribe": granted})
         self.assertEqual(sorted(info["bus"]["subscribe"]), sorted(granted))
+        retired = self.validate({"subscribe": ["system.bank_query", "system.open_bank"]})
+        self.assertEqual(retired["bus"]["subscribe"], [],
+                         "题库视图跳转链的系统主题都不许再被授权")
 
     def test_07_official_manifests_keep_every_declared_subscription(self) -> None:
         """官方插件订的每个主题都得活过校验：漏一个就是「插件订了但底座没授权」。

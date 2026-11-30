@@ -14,7 +14,6 @@
   var PUBLISH_ALLOW = [
     "region.dock", "region.left", "region.right", "stage.selection",
     "system.open_editor", "system.return_from_editor", "system.editor_close",
-    "system.open_bank",
     // 军令 #27：录题插件在辅助栏那张 iframe 里收到的文件，转交给宿主，
     // 由宿主送进画布的收集筐（插件两帧之间不直连）。
     "editor.collect_files",

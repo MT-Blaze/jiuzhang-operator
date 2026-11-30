@@ -268,9 +268,8 @@
       return true;
     }
 
-    if (method === "bank.stats" || method === "bank.active_stats") {
-      // 浏览型插件没有自己的题库：显式要「活跃题库」的计数，不拿页签 id 去猜库
-      fetchJson((method === "bank.active_stats" ? sharedBase : base) + "/stats").then(done, fail);
+    if (method === "bank.stats") {
+      fetchJson(base + "/stats").then(done, fail);
       return true;
     }
 
@@ -285,7 +284,7 @@
       return true;
     }
 
-    if (method === "bank.list" || method === "bank.active_list") {
+    if (method === "bank.list") {
       var params = new URLSearchParams();
       params.set("grade", filterValue(payload, "grade", 32));
       params.set("difficulty", filterValue(payload, "difficulty", 32));
@@ -302,9 +301,7 @@
       if (search) params.set("q", search);
       params.set("page", String(intValue(payload, "page", 1, 1, 10000)));
       params.set("page_size", String(intValue(payload, "page_size", 20, 1, 100)));
-      // active_list 与 bank.get / bank.topics 同源：浏览端永远看当前活跃题库
-      var listBase = method === "bank.active_list" ? sharedBase : base;
-      fetchJson(listBase + "/questions?" + params.toString()).then(done, fail);
+      fetchJson(base + "/questions?" + params.toString()).then(done, fail);
       return true;
     }
 
@@ -410,7 +407,7 @@
         cleanIds.push(id);
       }
       // 题篮条目按「题库归属」记账：浏览型插件自己没有库，就要把题目记在当前
-      // 活跃 provider 名下，否则读题篮时找不到全文（与 bank.active_list 同源）。
+      // 活跃 provider 名下，否则读题篮时找不到全文（与 bank.get 同源）。
       var basketOwner = pluginId;
       if (method === "basket.active_add") basketOwner = stageState.bankProviderId;
       var addToBasket = function () {

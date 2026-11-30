@@ -1,5 +1,5 @@
 /**
- * stage_inbound.js —— stage.js 的「消息入口 + 三端分离 + 看板跳转」小节抽出来的独立模块
+ * stage_inbound.js —— stage.js 的「消息入口 + 三端分离」小节抽出来的独立模块
  * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 800 行）。
  *
  * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
@@ -10,7 +10,6 @@
   function create(deps) {
     var AI_INVOKE_PERMISSION = deps.AI_INVOKE_PERMISSION;
     var ID_RE = deps.ID_RE;
-    var OPEN_BANK_QUERY_MAX = deps.OPEN_BANK_QUERY_MAX;
     var PROTOCOL = deps.PROTOCOL;
     var activate = deps.activate;
     var busCore = deps.busCore;
@@ -18,7 +17,6 @@
     var emit = deps.emit;
     var fetchJson = deps.fetchJson;
     var hasCapability = deps.hasCapability;
-    var loadBankView = deps.loadBankView;
     var notify = deps.notify;
     var openPlugin = deps.openPlugin;
     var relay = deps.relay;
@@ -116,7 +114,6 @@
   // 题库与组卷/讲义一律只读；老师点「去编辑」时插件只发一个 system.open_editor，
   // 由宿主负责开录题插件的页签并把题号注进去——插件之间不直连（AGENTS §2）。
   var pendingEditorIntent = null;
-  var pendingBankQuery = null;
 
   function findPluginTab(pluginId) {
     for (var i = 0; i < stageState.tabs.length; i += 1) {
@@ -140,14 +137,6 @@
     var intent = pendingEditorIntent;
     pendingEditorIntent = null;
     notify(tab, "system.open_editor", { question_id: intent.question_id, from: intent.from });
-  }
-
-  /** 挂载/唤醒完成后补发检索意图：iframe 文档没就绪就 postMessage，通知会丢。 */
-  function deliverBankQuery(tab) {
-    if (!pendingBankQuery || !tab || tab.state !== "live") return;
-    var intent = pendingBankQuery;
-    pendingBankQuery = null;
-    notify(tab, "system.bank_query", { query: intent.query, question_id: intent.question_id });
   }
 
   function openEditor(payload) {
@@ -189,63 +178,11 @@
     return Array.isArray(list) && list.indexOf(AI_INVOKE_PERMISSION) >= 0;
   }
 
-  // ---------- 看板跳转：打开题库视图页签（system.open_bank） ----------
-  // 与 openEditor 同构：插件只发意图，跳转由宿主完成。军令 #20 后「数据引擎」
-  // 与「界面」分家：跳转目标是声明 bank.view 的视图插件，provider 不再开页签。
-  function findBankViewTab() {
-    for (var i = 0; i < stageState.tabs.length; i += 1) {
-      if (stageState.tabs[i].kind === "plugin" && hasCapability(stageState.tabs[i], "bank.view")) return stageState.tabs[i];
-    }
-    return null;
-  }
-
-  function openBank(payload) {
-    var raw = (payload && payload.raw) || {};
-    var questionId = typeof raw.question_id === "string" ? raw.question_id.slice(0, 80) : "";
-    if (questionId && !ID_RE.test(questionId)) {
-      dock("题库跳转带来的题目 id 不合法，已拒绝。", "bus.denied");
-      return;
-    }
-    // 军令 #15：AI 回复里的「前往题库并搜索」把检索词一并交进来，
-    // 由宿主写进目标插件（system.bank_query），插件不必自己猜要不要重开页签。
-    var query = typeof raw.query === "string" ? raw.query.trim().slice(0, OPEN_BANK_QUERY_MAX) : "";
-    if (query || questionId) {
-      pendingBankQuery = { query: query, question_id: questionId };
-    }
-    var tab = findBankViewTab();
-    if (tab) {
-      activate(tab.key);
-      if (tab.ready) deliverBankQuery(tab);   // 刚唤醒的交给 mountFrame 补发
-      dock("已跳转到题库"
-        + (query ? "，检索「" + query + "」" : "")
-        + (questionId ? "（题目 " + questionId + "）" : "") + "。", "stage.bank.opened");
-      return;
-    }
-    loadBankView().then(function (plugin) {
-      if (!plugin) {
-        pendingBankQuery = null;
-        dock("没找到题库视图插件（bank.view），跳转未完成。", "stage.bank.missing");
-        return;
-      }
-      openPlugin(plugin);
-      dock("正在打开题库"
-        + (query ? "，检索「" + query + "」" : "")
-        + (questionId ? "（题目 " + questionId + "）" : "") + "…", "stage.bank.opened");
-    }, function (error) {
-      pendingBankQuery = null;
-      dock("读插件清单失败，题库跳转未完成：" + error.message, "stage.bank.missing");
-    });
-  }
-
     return {
-      deliverBankQuery: deliverBankQuery,
       deliverEditorIntent: deliverEditorIntent,
-      findBankViewTab: findBankViewTab,
       findPluginTab: findPluginTab,
       hasAiGrant: hasAiGrant,
-      openBank: openBank,
       openEditor: openEditor,
-      pendingBankQuery: pendingBankQuery,
       pendingEditorIntent: pendingEditorIntent,
     };
   }

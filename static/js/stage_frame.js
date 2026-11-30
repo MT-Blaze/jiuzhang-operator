@@ -14,7 +14,6 @@
     var SANDBOX = deps.SANDBOX;
     var applySleepPolicy = deps.applySleepPolicy;
     var bodyEl = deps.bodyEl;
-    var deliverBankQuery = deps.deliverBankQuery;
     var deliverEditorIntent = deps.deliverEditorIntent;
     var dismissGroup = deps.dismissGroup;
     var dock = deps.dock;
@@ -139,7 +138,6 @@
             dock("插件「" + (tab.plugin.name || tab.plugin.id) + "」已挂载" + (tab.ready ? "并就绪。" : "，但未回 ready。"), "plugin.mounted");
             pushParams(tab);
             deliverEditorIntent(tab);
-            deliverBankQuery(tab);
             resolve(tab);
           })
           .catch(function (error) {

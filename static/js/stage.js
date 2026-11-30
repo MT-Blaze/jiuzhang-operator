@@ -41,8 +41,6 @@
   // id 的通行证同理：转发表、消息入口、编辑跳转三条通道都比的是这一个正则，
   // 谁都不能在自己那块里另写一份——口径分叉过一次，插件就会出现「这边认那边不认」。
   var ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
-  // 检索词的长度闸也留在组合根：跳转意图由消息入口校验，转发的却是别的模块。
-  var OPEN_BANK_QUERY_MAX = 40;
 
   // 插件能主动发的事件主题白名单已经搬进 core_bus.js：舞台只消费这一份账本。
 
@@ -67,7 +65,6 @@
     immersiveKey: "",     // 沉浸全屏中的页签 key，空串表示没沉浸
     nativeDefs: {},       // 原生页签登记表：关掉后能按原样重建（控制台可从左栏再打开）
     bankProviderId: "",
-    bankViewCall: null,
   };
 
   // 页签账本（优先级、排位、LRU）在 core_tabs.js：舞台只管画与摘。
@@ -102,7 +99,6 @@
   var stageInbound = window.JzoStageInbound.create({
     AI_INVOKE_PERMISSION: AI_INVOKE_PERMISSION,
     ID_RE: ID_RE,
-    OPEN_BANK_QUERY_MAX: OPEN_BANK_QUERY_MAX,
     PROTOCOL: PROTOCOL,
     // 循环引用：activate 归更下面的 stageFrame，本块排得靠前，只能等它就位后再取。
     activate: function () { return stageFrame.activate.apply(stageFrame, arguments); },
@@ -113,8 +109,6 @@
     fetchJson: function () { return stageHttp.fetchJson.apply(stageHttp, arguments); },
     // 循环引用：hasCapability 归更下面的 stageCommand，本块排得靠前，只能等它就位后再取。
     hasCapability: function () { return stageCommand.hasCapability.apply(stageCommand, arguments); },
-    // 循环引用：loadBankView 归更下面的 stageCommand，本块排得靠前，只能等它就位后再取。
-    loadBankView: function () { return stageCommand.loadBankView.apply(stageCommand, arguments); },
     // 循环引用：notify 归更下面的 stageFrame，本块排得靠前，只能等它就位后再取。
     notify: function () { return stageFrame.notify.apply(stageFrame, arguments); },
     // 循环引用：openPlugin 归更下面的 stageFrame，本块排得靠前，只能等它就位后再取。
@@ -124,11 +118,9 @@
     replyHost: function () { return stageCommand.replyHost.apply(stageCommand, arguments); },
     stageState: stageState,
   });
-  var deliverBankQuery = stageInbound.deliverBankQuery;
   var deliverEditorIntent = stageInbound.deliverEditorIntent;
   var findPluginTab = stageInbound.findPluginTab;
   var hasAiGrant = stageInbound.hasAiGrant;
-  var openBank = stageInbound.openBank;
   var openEditor = stageInbound.openEditor;
 
   var stageFrame = window.JzoStageFrame.create({
@@ -136,7 +128,6 @@
     PROTOCOL: PROTOCOL,
     REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
     SANDBOX: SANDBOX,
-    deliverBankQuery: deliverBankQuery,
     deliverEditorIntent: deliverEditorIntent,
     dock: dock,
     emit: emit,
@@ -256,12 +247,9 @@
   var relayIngest = stageRelayBank.relayIngest;
   var stageRelayAgent = window.JzoStageRelayAgent.create({
     AGENT_TIMEOUT_MS: AGENT_TIMEOUT_MS,
-    ID_RE: ID_RE,
-    OPEN_BANK_QUERY_MAX: OPEN_BANK_QUERY_MAX,
     broadcast: broadcast,
     dock: dock,
     fetchJson: fetchJson,
-    openBank: openBank,
     openEditor: openEditor,
     plainObject: plainObject,
     textValue: textValue,
@@ -692,8 +680,6 @@
       });
       // 存储端/输出端的「去编辑」→ 宿主开录题页签并注入题号
       bus.on("system.open_editor", function (event) { openEditor(event.payload); });
-      // 看板等只读端的「去题库」→ 宿主开活跃题库页签
-      bus.on("system.open_bank", function (event) { openBank(event.payload); });
       // 录题端「保存并返回」→ 回到发起跳转的那个页签，老师不必自己找
       bus.on("system.return_from_editor", function (event) {
         var raw = (event.payload && event.payload.raw) || {};

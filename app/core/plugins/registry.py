@@ -51,8 +51,6 @@ _CAPABILITIES = {
     "handout.render",
     # v0.8.2：声明自己可当作「活跃题库」的插件（默认是官方 bank-engine）
     "bank.provider",
-    # 军令 #20：纯视图插件——只读活跃题库、自己不持有题库，与 bank.provider 分离。
-    "bank.view",
     # 字典控制台：数据字典画布与记号标准画布各归其插件，宿主只做通用导航。
     "bank.dict",
     "question.norm",
@@ -115,11 +113,11 @@ _BUS_SUBSCRIBE = {
     "panel.button.click",
     # 录题插件的当前题：随对话一起搬进右栏的助手插件要能感知选区（AI 副驾）
     "stage.selection",
-    # #18-结 任务二：底座真在广播、插件也真在订的五个主题。以前白名单缺这几条，
+    # #18-结 任务二：底座真在广播、插件也真在订的四条主题（原五条，#BANK-VIEW-RETIRE
+    # 退役了只服务题库视图的那条 bank_query 主题）。以前白名单缺这几条，
     # 插件照着 PLUGIN_SPEC 声明照样被 _normalize_bus 静默丢弃——「声明了不算数」
     # 比不声明更坏：作者以为是权限问题，其实是清单压根没授权通道。
     "system.question_updated",
-    "system.bank_query",
     "plugin.updated",
     "editor.apply_patch",
     "system.open_editor",

@@ -9,12 +9,9 @@
 
   function create(deps) {
     var AGENT_TIMEOUT_MS = deps.AGENT_TIMEOUT_MS;
-    var ID_RE = deps.ID_RE;
-    var OPEN_BANK_QUERY_MAX = deps.OPEN_BANK_QUERY_MAX;
     var broadcast = deps.broadcast;
     var dock = deps.dock;
     var fetchJson = deps.fetchJson;
-    var openBank = deps.openBank;
     var openEditor = deps.openEditor;
     var plainObject = deps.plainObject;
     var textValue = deps.textValue;
@@ -148,18 +145,6 @@
       var patchLabel = patch.field === "solution" ? "解析" : patch.field === "answer" ? "答案" : "题干";
       dock("辅助栏请求把改写的" + patchLabel + "回填到录题表单。", "agent.patch");
       done({ ok: true, field: patch.field, id: patch.id });
-      return;
-    }
-
-    if (method === "stage.open_bank") {
-      var bankQuery = textValue(payload, "query", OPEN_BANK_QUERY_MAX);
-      var bankQuestionId = textValue(payload, "question_id", 80);
-      if (!ID_RE.test(bankQuestionId)) bankQuestionId = "";
-      openBank({
-        pluginId: "agent",
-        raw: { query: bankQuery, question_id: bankQuestionId }
-      });
-      done({ ok: true, query: bankQuery, question_id: bankQuestionId });
       return;
     }
 
