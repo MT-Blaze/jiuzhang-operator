@@ -116,7 +116,42 @@ class ChainGuardsTest(unittest.TestCase):
         self.assertEqual(entries[2]["regions"], [])
         self.assertEqual([f["page_no"] for f in ledger["failures"]], [3])
         self.assertEqual(ledger["failures"][0]["step"], "自动切题·P3")
-        self.assertTrue(notes)
+        self.assertEqual(ledger["failures"][0]["severity"], "info")
+        self.assertFalse([p for p in ledger["progress"] if p["level"] == "error"])
+        self.assertEqual(notes, [])
+
+    def test_21_chainless_before_backward_stays_error(self):
+        entries = [{"page": 1, "regions": []}]
+        ledger = new_ledger()
+        guards.apply_chain_guards(entries, {1: [{"text": "行"}]},
+                                  ledger=ledger, file="卷.pdf")
+        self.assertEqual(ledger["failures"][0]["severity"], "error")
+
+    def test_22_chainless_after_backward_is_info(self):
+        entries = [{"page": 1, "regions": [{"no": 1}, {"no": 2}]},
+                   {"page": 2, "regions": [{"no": 1}]},
+                   {"page": 3, "regions": []}]
+        ledger = new_ledger()
+        guards.apply_chain_guards(entries, {3: [{"text": "a"}, {"text": "b"}]},
+                                  ledger=ledger, file="卷.pdf")
+        severity = {f["step"]: f["severity"] for f in ledger["failures"]}
+        self.assertEqual(severity["自动切题·P2"], "info")
+        self.assertEqual(severity["自动切题·P3"], "info")
+        self.assertIn("解析页续页", ledger["failures"][-1]["reason"])
+
+    def test_23_missing_numbers_become_single_warn(self):
+        entries = [{"page": 1, "regions": [{"no": n} for n in (1, 2, 3, 4, 5, 6)]},
+                   {"page": 2, "regions": [{"no": n} for n in (8, 9, 10, 11)]},
+                   {"page": 3, "regions": [{"no": n} for n in (12, 13, 14, 15, 16, 17)]},
+                   {"page": 4, "regions": [{"no": 19}]}]
+        ledger = new_ledger()
+        guards.apply_chain_guards(entries, ledger=ledger, file="卷.pdf")
+        warns = [f for f in ledger["failures"] if f["severity"] == "warn"]
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(warns[0]["step"], "自动切题·漏题")
+        self.assertEqual(warns[0]["page_no"], 0)
+        self.assertIn("第 7、18 题", warns[0]["reason"])
+        self.assertEqual(sum(len(e["regions"]) for e in entries), 17)
 
     def test_10_increasing_pages_pass(self):
         entries = self._entries()
