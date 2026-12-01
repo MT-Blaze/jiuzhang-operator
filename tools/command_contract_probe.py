@@ -7,7 +7,7 @@
 取证对象是仓库里的四个官方插件，不装任何替身夹具（只额外装一个第三方调用方，
 用来走真实的 postMessage / command.execute 通道）：
 
-1. ``/api/plugins``：12 条命令、五类命名空间、requires_user 标记、说明与参数 schema 同源；
+1. ``/api/plugins``：12 条命令、四类命名空间（data/input/output/process）、requires_user 标记、说明与参数 schema 同源；
 2. ``command.list`` 从调用方 iframe 查表：每条都带 description / params_schema / returns；
 3. 三条数据命令（统计/检索/考向）经宿主转发到引擎 iframe 真执行，返回摘要而不是
    ``COMMAND_HEADLESS``；
@@ -351,7 +351,7 @@ def run(tag: str) -> dict:
               and str(engine.get("entry_url") or "").endswith("/dist/index.html")
               and len(engine.get("commands") or []) == 3,
               {"version": engine.get("version"), "entry": engine.get("entry_url")})
-        check("06 五个官方插件版本与仓内清单一致",
+        check("06 四个官方插件版本与仓内清单一致",
               {item.get("id"): item.get("version") for item in listing.get("plugins") or []
                if item.get("id") in OFFICIAL} == manifest_versions(),
               {item.get("id"): item.get("version") for item in listing.get("plugins") or []})
