@@ -1,8 +1,11 @@
 (function () {
   "use strict";
 
-  // 索引地址默认留空，由用户当场填入。底座不预填、不内置官方地址，也不自动拉取：
-  // 只有用户点【拉取清单】才会对该地址发起一次只读请求，且不自动换源。
+  // 官方索引默认填入，用户可改。地址只写在这一个常量里；底座仍不自动拉取、
+  // 不自动换源——只有用户点【拉取清单】才会对输入框里的那一个地址发起一次只读请求。
+  var DEFAULT_INDEX_URL =
+    "https://gh-proxy.com/https://raw.githubusercontent.com/MT-Blaze/jiuzhang-plugins/main/plugins.json";
+
   var urlInput = document.getElementById("plIndexUrl");
   var form = document.getElementById("plIndexForm");
   var fetchBtn = document.getElementById("plFetchBtn");
@@ -313,6 +316,11 @@
 
   if (form) form.addEventListener("submit", pullIndex);
 
+  // 默认值只经 JS 注入：HTML 里不写 value，用户仍可一键改掉。
+  if (urlInput && !urlInput.value) {
+    urlInput.value = DEFAULT_INDEX_URL;
+  }
+
   var demoBtn = document.getElementById("plDemoBtn");
   if (demoBtn) {
     demoBtn.addEventListener("click", function () {
@@ -325,6 +333,6 @@
 
   // 首屏不留「可用条目」下面一个空白列表
   resultHost.appendChild(
-    makePlaceholder("还没有拉取过任何地址。填入你自己信任的索引地址，点【拉取清单】即可列出可在线安装的插件；底座不预填、不自动换源。")
+    makePlaceholder("还没有拉取过任何地址。输入框已默认填入官方索引，点【拉取清单】即可列出可在线安装的插件；也可以换成你自己信任的地址。底座不自动拉取、不自动换源。")
   );
 })();

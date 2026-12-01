@@ -52,13 +52,17 @@ class IndexSectionTest(unittest.TestCase):
             self.assertIn(f'id="{element_id}"', HTML, f"索引区缺少 {element_id}，无法复用 plugins.js")
         self.assertIn('/static/js/plugins.js', HTML)
 
-    def test_02_index_input_starts_empty(self) -> None:
-        """底座不预填官方地址：设置页的索引输入框必须为空。"""
+    def test_02_index_default_is_injected_by_shared_script(self) -> None:
+        """默认值由共享脚本经 JS 注入；设置页 HTML 里不得出现地址。"""
         block = re.search(r'<input[^>]*id="plIndexUrl"[^>]*>', HTML, re.S)
         self.assertIsNotNone(block)
         self.assertNotIn("value=", block.group(0))
         self.assertNotIn("gh-proxy", HTML)
         self.assertNotIn("jiuzhang-plugins/main/plugins.json", HTML)
+
+        shared = (STATIC / "js" / "plugins.js").read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_INDEX_URL", shared)
+        self.assertRegex(shared, r"urlInput\.value\s*=\s*DEFAULT_INDEX_URL")
 
     def test_03_no_automatic_index_pull_on_load(self) -> None:
         """索引只在用户点【拉取清单】时请求；设置页脚本不主动拉清单。"""

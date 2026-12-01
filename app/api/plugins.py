@@ -213,9 +213,9 @@ def install_plugin_from_url(payload: dict[str, Any] = Body(...)) -> PluginInstal
     dependencies=[Depends(require_write_token)],
 )
 def read_plugin_index(payload: dict[str, Any] = Body(...)) -> dict:
-    """索引地址只来自前端输入框，底座不预填、不内置任何官方地址。
+    """索引地址只取前端输入框里的值（默认由前端填入官方索引，用户可改）。
 
-    只访问用户当场填入的那一个地址，不自动换源。带写令牌不是为了「改数据」，
+    只访问输入框里的那一个地址，不自动换源。带写令牌不是为了「改数据」，
     而是因为它会替用户发起外部请求，不能让浏览器里另一个页面的脚本随手驱动。
 
     同步函数不是省事：FastAPI 会把它放进线程池执行。写成 ``async def`` 会让

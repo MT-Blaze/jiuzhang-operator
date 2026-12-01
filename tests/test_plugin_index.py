@@ -34,6 +34,12 @@ from app.core.plugins.index import search as plugin_search  # noqa: E402
 
 TOKEN = "index-test-token"
 
+# 2026-12-01 主公裁决反转：输入框默认填官方索引（用户可改），拉取仍需用户点击。
+DEFAULT_INDEX_URL = (
+    "https://gh-proxy.com/https://raw.githubusercontent.com/MT-Blaze/"
+    "jiuzhang-plugins/main/plugins.json"
+)
+
 
 def _free_port() -> int:
     with socket.socket() as probe:
@@ -271,26 +277,46 @@ class PluginIndexApiTest(unittest.TestCase):
         self.assertEqual(status, 400, body)
         self.assertTrue(str(body.get("detail", "")).strip())
 
-    def test_05_pages_leave_the_index_input_empty(self) -> None:
-        """底座不预填任何官方地址：两处索引输入框都必须没有 value。"""
+    def test_05_default_index_is_injected_once_by_shared_script(self) -> None:
+        """默认值只经 JS 注入：两处 HTML 输入框不得写 value，地址全仓只许出现一处。"""
         for name in ("plugins.html", "settings.html"):
             html = (ROOT / "static" / name).read_text(encoding="utf-8")
             inputs = re.findall(r'<input[^>]*id="plIndexUrl"[^>]*>', html, re.S)
             self.assertEqual(len(inputs), 1, f"{name} 的索引输入框应当唯一")
-            self.assertNotIn("value=", inputs[0], f"{name} 仍预填了索引地址")
+            self.assertNotIn("value=", inputs[0], f"{name} 把默认值写进了 HTML")
+
+        plugins_js = (ROOT / "static" / "js" / "plugins.js").read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_INDEX_URL", plugins_js)
+        self.assertEqual(plugins_js.count(DEFAULT_INDEX_URL), 1,
+                         "官方索引地址只许写在 DEFAULT_INDEX_URL 这一处 JS 常量里")
+        self.assertRegex(plugins_js, r"urlInput\.value\s*=\s*DEFAULT_INDEX_URL",
+                         "初始化时没有把官方索引注入输入框")
 
         runtime_files = list((ROOT / "app").rglob("*.py")) + list((ROOT / "static" / "js").glob("*.js"))
         runtime_files += [ROOT / "static" / "plugins.html", ROOT / "static" / "settings.html"]
         banned = ("gh-proxy", "ghfast", "jsdelivr", "MT-Blaze/jiuzhang-plugins")
         hits = []
+        total_default = 0
         for path in runtime_files:
             text = path.read_text(encoding="utf-8", errors="replace")
-            hits.extend(f"{path.relative_to(ROOT)}: {word}" for word in banned if word in text)
-        self.assertEqual(hits, [], "运行时代码里仍残留官方索引/镜像地址")
+            spans = []
+            start = text.find(DEFAULT_INDEX_URL)
+            while start != -1:
+                spans.append((start, start + len(DEFAULT_INDEX_URL)))
+                total_default += 1
+                start = text.find(DEFAULT_INDEX_URL, start + 1)
+            for word in banned:
+                for match in re.finditer(re.escape(word), text):
+                    # 只放行完整官方默认 URL 内的命中；其它镜像与路径一律仍算违规。
+                    if any(begin <= match.start() and match.end() <= end for begin, end in spans):
+                        continue
+                    hits.append(f"{path.relative_to(ROOT)}: {word}")
+        self.assertEqual(total_default, 1, "官方索引地址必须只在 plugins.js 出现一次")
+        self.assertEqual(hits, [], "运行时代码里仍残留其它官方索引/镜像地址")
 
 
 class SingleSourceFetchTest(unittest.TestCase):
-    """只访问用户填的那一个地址：不预填、不内置、不自动换源。"""
+    """只访问输入框里的那一个地址：默认值只是初值，点击前不出网、点击后不换源。"""
 
     def test_fetch_uses_exactly_the_given_url(self) -> None:
         payload = {"index_version": "1.0", "entries": [good_entry()]}

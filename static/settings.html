@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>设置与控制 · 九章算子</title>
-  <meta name="description" content="九章算子设置与控制：工作区与教材版本、插件管理与安装、备份恢复与系统设置。所有出网请求都由用户当场点击发起，底座不自动拉取、不自动更新。">
+  <meta name="description" content="九章算子设置与控制：工作区与教材版本、插件管理与安装、备份恢复与系统设置。插件索引默认填入官方地址、可替换；所有出网请求仍由用户当场点击发起，底座不自动拉取、不自动更新。">
   <meta name="theme-color" content="#a63b2b">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
@@ -221,8 +221,8 @@
                 <section class="pl-pull st-block" id="index" aria-labelledby="pl-pull-title">
                   <h2 id="pl-pull-title">在线插件索引</h2>
                   <p class="st-note">
-                    输入框默认留空，填入你信任的 TOML 或 JSON 索引地址后再点【拉取清单】。
-                    底座只访问你填的那一个地址，不预填、不内置官方地址，也不替你换源。
+                    输入框已默认填入官方索引地址，可直接使用，也可换成你信任的 TOML 或 JSON 地址，
+                    换好后仍需点【拉取清单】才拉取。底座只访问输入框里的那一个地址，不替你换源。
                   </p>
                   <form class="pl-form" id="plIndexForm">
                     <label class="q-field pl-url-field">
