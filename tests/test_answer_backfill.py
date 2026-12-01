@@ -17,9 +17,11 @@ import unittest
 from unittest import mock
 
 from app.core.ingest import answer_backfill
+from app.core.ingest import route as ingest_route
 from app.core.ingest.intake import solutions
 from app.core.ingest.intake import text as intake_text
 from app.core.ingest.recognize import mineru_whole
+from app.core.pending import service as pending_service
 
 
 class QuickTableTest(unittest.TestCase):
@@ -306,6 +308,35 @@ class ScanBackfillTest(unittest.TestCase):
         route: dict = {}
         answer_backfill.backfill("B-001", [_item(1)], None, route)
         self.assertEqual(route, {})
+
+
+class FillScanBatchGateTest(unittest.IsolatedAsyncioTestCase):
+    """2.27.10a：扫描回填只属于扫描路，文字层卷不再吃误报警告。"""
+
+    async def _run(self, text_direct: bool) -> tuple[list, dict, list, dict]:
+        items = [_item(1)]
+        layout = {"lines_by_page": {1: ["1-4 ABBA"]}}
+        filled = {"note": "识别完成", "done": True}
+        backfill_mock = mock.MagicMock()
+        with mock.patch.object(pending_service, "list_batch_questions",
+                               return_value={"items": items}), \
+                mock.patch.object(ingest_route.recognize_router, "fill_batch",
+                                  mock.AsyncMock(return_value=filled)), \
+                mock.patch.object(ingest_route.recognize_router, "fill_text_batch",
+                                  mock.AsyncMock(return_value=filled)), \
+                mock.patch.object(answer_backfill, "backfill", backfill_mock):
+            await ingest_route.fill_scan_batch(
+                "B-001", layout=layout, text_direct=text_direct)
+        return backfill_mock.call_args_list, items, layout, filled
+
+    async def test_text_direct_skips_scan_backfill(self) -> None:
+        calls, _items, _layout, _filled = await self._run(True)
+        self.assertEqual(calls, [])
+
+    async def test_scan_path_backfills_once(self) -> None:
+        calls, items, layout, filled = await self._run(False)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].args, ("B-001", items, layout, filled))
 
 
 if __name__ == "__main__":
