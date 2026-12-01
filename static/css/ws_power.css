@@ -1,0 +1,44 @@
+/* 左栏电源按钮与停服遮罩（2026-12-01）：整块下架删本文件与 ws_power.js 即可。
+   按钮外观复用 .ws-foot-btn，这里只补本按钮的悬停色与全屏遮罩。 */
+
+.ws-power-btn:hover {
+  color: #a5382f;
+  border-color: #e3c9c3;
+  background: #f4e7e3;
+}
+
+.ws-power-btn[disabled] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.ws-power-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(24, 20, 17, 0.86);
+  color: #fff;
+}
+
+.ws-power-card {
+  max-width: 460px;
+  text-align: center;
+  outline: none;
+}
+
+.ws-power-title {
+  margin: 0 0 10px;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.ws-power-hint {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  color: #e8e2da;
+}

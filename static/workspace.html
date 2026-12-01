@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="/static/css/ws_users.css?v=20261114" />
   <!-- 字典页原地层（2026-11-11）：整块下架删本行与 stage_dict_view.js 即可 -->
   <link rel="stylesheet" href="/static/css/workspace_dict_inplace.css?v=20261113" />
+  <!-- 电源按钮（2026-12-01）：整块下架删本行、体尾 ws_power.js 引用与按钮本身即可 -->
+  <link rel="stylesheet" href="/static/css/ws_power.css?v=20261201" />
 </head>
 <body>
   <div class="ws-page">
@@ -44,6 +46,15 @@
           aria-haspopup="dialog" aria-label="切换或管理工作区">
           <span class="ws-ws-avatar" id="wsWorkspaceAvatar" aria-hidden="true">默</span>
           <span class="ws-ws-name" id="wsWorkspaceName">读取中…</span>
+        </button>
+        <!-- 电源按钮（2026-12-01）：整块下架删掉本按钮、head 的 ws_power.css 与体尾的 ws_power.js 两处引用即可 -->
+        <button class="ws-foot-btn ws-power-btn" id="wsPowerBtn" type="button"
+          aria-label="退出九章（停止服务）" title="退出九章（停止服务）">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+            <path d="M12 3.2v8.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M6.4 6.4a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="1.7"
+              stroke-linecap="round" />
+          </svg>
         </button>
         <button class="ws-foot-btn ws-console-entry" id="wsConsoleBtn" type="button"
           aria-label="打开设置与控制台" title="设置与控制台">
@@ -283,6 +294,8 @@
   <script src="/static/js/ws_users.js?v=20261114"></script>
   <!-- 启动落脚点：上次停留的插件页优先，首次打开落数据看板（须早于 workspace.js） -->
   <script src="/static/js/ws_startup.js?v=20261113"></script>
+  <!-- 电源按钮（2026-12-01）：与上面按钮、ws_power.css 三处任一删净即整块下架 -->
+  <script src="/static/js/ws_power.js?v=20261201"></script>
   <script src="/static/js/workspace.js?v=20261114"></script>
   <script src="/static/js/pwa.js?v=20261113"></script>
 </body>

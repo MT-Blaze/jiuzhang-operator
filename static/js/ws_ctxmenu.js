@@ -286,6 +286,7 @@
   }
 
   function pollPlugins() {
+    if (window.JzoPowerStopped) return;
     if (document.hidden) return;
     loadPlugins({ announce: true }).catch(function () { /* 轮询失败保持现状，下次再试 */ });
   }

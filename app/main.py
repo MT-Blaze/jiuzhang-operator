@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.health import router as health_router
+from app.api.host import router as host_router
 from app.api.plugins import router as plugins_router
 from app.api.settings import router as settings_router
 from app.api.workspaces import router as workspaces_router
@@ -183,6 +184,7 @@ def create_app() -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(workspace_rename_router)
     app.include_router(settings_router)
+    app.include_router(host_router)
 
     # 通用后端插件：按清单装载并立即挂路由；真正建库/起服务在 lifespan.start_all。
     app.state.backend_runtime = load_backends(app)
