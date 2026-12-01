@@ -26,7 +26,7 @@
 - 修改 `src/org.jiuzhang.editor/catalog.toml`：MinerU 条目 `summary` 补一句「选此项时 Word
   会原文件整卷送云端，按页计额度」；下拉提示单源自该字段，无额外 JS 改动。
 
-底座仓（jiuzhang-operator，提交见下方哈希）：
+底座仓（jiuzhang-operator，本单随该提交入库）：
 
 - 新增 `tests/test_word_mineru_direct.py`（225 行，7 例）：直送一次、文件名与字节一致、
   不走 PDF `decide`；3 题落池且占位被删、选项/答案/route 正确；接口失败 / 零题 / 无绑定
