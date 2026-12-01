@@ -24,6 +24,7 @@ from pathlib import Path
 
 from app.api.plugins import InstalledPlugin
 from app.core import toml_io
+from app.core.config import plugin_source_root
 from app.core.plugins.registry import PluginRejected, validate_plugin
 from tests.core_sources import stage_source, workspace_css, workspace_source  # noqa: E402
 
@@ -34,6 +35,9 @@ STAGE_JS = stage_source()
 PANEL_JS = (ROOT / "static" / "js" / "context_panel.js").read_text(encoding="utf-8")
 RAIL_JS = (ROOT / "static" / "js" / "ws_rail.js").read_text(encoding="utf-8")
 WORKSPACE_JS = workspace_source()
+EDITOR_DIST = (plugin_source_root() or (ROOT / "plugins")) / "org.jiuzhang.editor" / "dist"
+BATCHES_JS = (EDITOR_DIST / "ui_batches.js").read_text(encoding="utf-8")
+PLUGIN_JS = (EDITOR_DIST / "plugin.js").read_text(encoding="utf-8")
 SPEC = (ROOT / "docs" / "PLUGIN_SPEC.md").read_text(encoding="utf-8")
 
 PLUGIN_ID = "com.example.side-probe"
@@ -191,6 +195,62 @@ class HostSlotTest(unittest.TestCase):
         self.assertIn("当前页签没有右栏面板", PANEL_JS)
         self.assertIn("slotEl.hidden = false", PANEL_JS)
         self.assertNotIn("copilotEl", PANEL_JS, "兜底不许再回到宿主私有副驾那条捷径")
+
+
+class CtxPreferencePersistenceTest(unittest.TestCase):
+    """右栏手动偏好落 localStorage：F5 后照原样；自动开合不许写。"""
+
+    @staticmethod
+    def _body(name: str) -> str:
+        match = re.search(r"function %s\([^)]*\) \{(.*?)\n  \}" % name, RAIL_JS, re.S)
+        assert match, "ws_rail.js 里找不到 %s" % name
+        return match.group(1)
+
+    def test_01_storage_key_and_read_write_helpers_exist(self) -> None:
+        self.assertIn('var CTX_WANT_KEY = "jzo.ws.ctx.want";', RAIL_JS)
+        read_body = self._body("readCtxWant")
+        write_body = self._body("writeCtxWant")
+        self.assertIn("window.localStorage.getItem(CTX_WANT_KEY)", read_body)
+        self.assertIn("window.localStorage.setItem(CTX_WANT_KEY", write_body)
+        for body in (read_body, write_body):
+            self.assertIn("try {", body)
+            self.assertIn("catch (e)", body, "localStorage 不可用必须静默退回，不许抛错")
+
+    def test_02_init_reads_preference_into_memory_flags(self) -> None:
+        self.assertIn("var savedCtxWant = readCtxWant();", RAIL_JS)
+        self.assertIn('ctxUserWantsOpen = savedCtxWant === "1";', RAIL_JS)
+        self.assertIn("ctxTouched = true;", RAIL_JS)
+
+    def test_03_only_manual_toggle_writes_preference(self) -> None:
+        self.assertIn("writeCtxWant(open);", self._body("manualCtx"))
+        self.assertNotIn("writeCtxWant", self._body("autoOpenCtx"),
+                         "插件自动拉起不许改老师的偏好")
+        self.assertNotIn("writeCtxWant", self._body("collapseCtxIfAuto"),
+                         "住户搬走自动收回不许改老师的偏好")
+        self.assertNotIn("localStorage", self._body("autoOpenCtx"))
+        self.assertNotIn("localStorage", self._body("collapseCtxIfAuto"))
+
+
+class OpenBatchResumeTest(unittest.TestCase):
+    """F5 后重开未完成批次要恢复观看；已完成/无路由不添定时器。"""
+
+    @staticmethod
+    def _open_body() -> str:
+        start = BATCHES_JS.index("function openBatch(batchId)")
+        end = BATCHES_JS.index("function backToList", start)
+        return BATCHES_JS[start:end]
+
+    def test_01_unfinished_route_resumes_watch(self) -> None:
+        body = self._open_body()
+        self.assertIn("state.route.done === false", body)
+        self.assertIn('typeof deps.watchRoute === "function"', body)
+        self.assertIn("deps.watchRoute([id]);", body)
+
+    def test_02_lazy_dependency_avoids_initialization_order_trap(self) -> None:
+        self.assertIn(
+            "watchRoute: function () { return uiIntake.watchRoute.apply(uiIntake, arguments); },",
+            PLUGIN_JS,
+            "组合根执行时 uiIntake 还没建，必须懒取")
 
 
 if __name__ == "__main__":

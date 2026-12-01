@@ -139,6 +139,8 @@ class LandingTest(WordMineruCase):
         note = str(rows["route"].get("note") or "")
         self.assertIn("Word 直送 MinerU 整卷成功 3 题", note)
         self.assertIn("公式按 MinerU 返回", note)
+        self.assertTrue(rows["route"].get("done"), "成功也必须写完成旗标")
+        self.assertEqual(rows["route"].get("phase"), "done")
 
 
 class FailureTest(WordMineruCase):
@@ -148,7 +150,10 @@ class FailureTest(WordMineruCase):
         rows = pending_service.list_batch_questions(batch_id)
         self.assertEqual([item["id"] for item in rows["items"]],
                          [staged["saved_ids"][0]], "占位必须原样留着")
-        return rows["route"]
+        route = rows["route"]
+        self.assertTrue(route.get("done"), "失败也必须写完成旗标，前端才能收摊")
+        self.assertEqual(route.get("phase"), "done")
+        return route
 
     async def test_interface_failure_keeps_placeholder(self) -> None:
         with mock.patch.object(ai_center, "find_mineru", return_value=_binding()), \

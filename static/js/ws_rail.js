@@ -73,6 +73,29 @@
   var ctxTouched = false;        // 手动拨过没有
   var ctxAutoOpened = false;     // 当前这次展开是不是插件自动拉的
 
+  // 右栏偏好持久化（可整块下架）：只记老师亲手开/关，F5 后照原样；自动开合不写。
+  var CTX_WANT_KEY = "jzo.ws.ctx.want";
+
+  function readCtxWant() {
+    try {
+      return window.localStorage.getItem(CTX_WANT_KEY);
+    } catch (e) {
+      return null;  // 隐私模式/存储被禁：静默退回内存偏好
+    }
+  }
+
+  function writeCtxWant(open) {
+    try {
+      window.localStorage.setItem(CTX_WANT_KEY, open ? "1" : "0");
+    } catch (e) { /* 存储不可用就只记内存，绝不抛错 */ }
+  }
+
+  var savedCtxWant = readCtxWant();
+  if (savedCtxWant === "1" || savedCtxWant === "0") {
+    ctxTouched = true;
+    ctxUserWantsOpen = savedCtxWant === "1";
+  }
+
   /** 插件占了右栏时调用：只拉起一次，且绝不覆盖老师的手动折叠。 */
   function autoOpenCtx() {
     if (!wsPage || ctxOpen() || mqMobile.matches) return;
@@ -111,6 +134,7 @@
     ctxTouched = true;
     ctxUserWantsOpen = open;
     ctxAutoOpened = false;
+    writeCtxWant(open);
     setCtx(open);
   }
 

@@ -133,7 +133,7 @@ def _files(count: int) -> list[tuple[str, bytes]]:
 
 class BatchMockTest(unittest.TestCase):
     def _run(self, count: int, server: _BatchServer, *, wait: float = 900.0,
-             on_progress=None) -> list[dict]:
+             on_progress=None, on_stage=None) -> list[dict]:
         clock = _FakeClock()
         with mock.patch.object(mineru_extract, "_request",
                                side_effect=server.request), \
@@ -141,7 +141,8 @@ class BatchMockTest(unittest.TestCase):
                                   side_effect=server.put):
             return mineru_extract.extract_batch(
                 _files(count), BASE, TOKEN, wait=wait,
-                sleep=clock.sleep, clock=clock.clock, on_progress=on_progress)
+                sleep=clock.sleep, clock=clock.clock, on_progress=on_progress,
+                on_stage=on_stage)
 
     def test_01_n_files_map_back_in_input_order(self) -> None:
         server = _BatchServer(3, rows_plan=[[
@@ -272,6 +273,37 @@ class BatchMockTest(unittest.TestCase):
             outcomes = mineru_extract.extract_batch(_files(2), BASE, TOKEN)
         self.assertTrue(all(not outcome["ok"] for outcome in outcomes))
         self.assertIn("数量与文件数不符", outcomes[0]["detail"])
+
+    def test_14_stage_events_follow_apply_upload_wait_download_done(self) -> None:
+        events: list[dict] = []
+        server = _BatchServer(1, rows_plan=[[{"data_id": "0", "state": "done"}]],
+                              zip_text={0: "# 甲"})
+        outcomes = self._run(1, server, on_stage=events.append)
+        self.assertTrue(outcomes[0]["ok"])
+        self.assertEqual([event["stage"] for event in events],
+                         ["apply", "upload", "wait", "download", "done"])
+        self.assertTrue(all(event["elapsed"] >= 0 for event in events))
+
+    def test_15_wait_stage_repeats_every_twenty_seconds_when_state_stays(self) -> None:
+        events: list[dict] = []
+        server = _BatchServer(1, rows_plan=[[{"data_id": "0", "state": "running"}]])
+        self._run(1, server, wait=60.0, on_stage=events.append)
+        waits = [event for event in events if event["stage"] == "wait"]
+        self.assertGreaterEqual(len(waits), 3, "state 不变也要每 20 秒报一次")
+        times = [event["elapsed"] for event in waits]
+        self.assertTrue(any(later - earlier >= mineru_extract.STAGE_HEARTBEAT_SECONDS
+                            for earlier, later in zip(times, times[1:])))
+        self.assertTrue(all(event["state"] == "running" for event in waits[1:]))
+
+    def test_16_stage_callback_error_is_swallowed(self) -> None:
+        def boom(_event: dict) -> None:
+            raise RuntimeError("运行日志面板挂了")
+
+        server = _BatchServer(1, rows_plan=[[{"data_id": "0", "state": "done"}]],
+                              zip_text={0: "# 甲"})
+        outcomes = self._run(1, server, on_stage=boom)
+        self.assertTrue(outcomes[0]["ok"])
+        self.assertEqual(outcomes[0]["markdown"], "# 甲")
 
     def test_13_single_extract_regression_untouched(self) -> None:
         """单题重认路仍走 extract()：一次 POST 单元素、urls[0]、单份轮询。"""

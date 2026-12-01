@@ -122,6 +122,36 @@ class HeartbeatRelayTest(unittest.TestCase):
         self.assertFalse(relay({"note": "  "}))
         self.assertEqual(ledger["progress"], [])
 
+    def test_stage_progress_speaks_pipeline_stage_elapsed_and_eta(self) -> None:
+        relay, clock, ledger = self._relay()
+        snapshot = {"note": "整卷等待", "recognize_progress": {
+            "phase": "mineru_whole_wait", "pipeline": "PDF整卷→MinerU 云端",
+            "stage": "wait", "stage_text": "云端解析中",
+            "eta_text": "预计约 9 分钟，上限 15 分钟",
+            "done": 0, "total": 19}}
+        self.assertTrue(relay(snapshot))
+        text = ledger["progress"][-1]["text"]
+        self.assertIn("PDF整卷→MinerU 云端 · 云端解析中", text)
+        self.assertIn("已回 0/19", text)
+        self.assertIn("已用 0 秒", text)
+        self.assertIn("预计约 9 分钟，上限 15 分钟", text)
+        self.assertEqual(ledger["progress"][-1]["phase"], "mineru_whole_wait")
+        clock.tick(252.0)
+        self.assertTrue(relay(snapshot), "等待期同阶段满 5 秒再证明一次后台还活着")
+        self.assertIn("已用 4 分 12 秒", ledger["progress"][-1]["text"])
+
+    def test_stage_progress_without_total_omits_returned_count(self) -> None:
+        relay, _clock, ledger = self._relay()
+        self.assertTrue(relay({"note": "Word 上传", "recognize_progress": {
+            "phase": "word_mineru_upload", "pipeline": "Word 整卷→MinerU 云端",
+            "stage": "upload", "stage_text": "上传原文件",
+            "eta_text": "预计 3–10 分钟，上限 15 分钟",
+            "done": 0, "total": 0}}))
+        text = ledger["progress"][-1]["text"]
+        self.assertIn("Word 整卷→MinerU 云端 · 上传原文件（已用 0 秒；", text)
+        self.assertNotIn("已回", text)
+        self.assertIn("预计 3–10 分钟，上限 15 分钟", text)
+
 
 class LandingStepTest(unittest.TestCase):
     def test_step_is_every_question_under_twenty(self) -> None:
@@ -187,6 +217,8 @@ class TextPathBroadcastTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("失败 0", summary[0]["text"])
         seqs = [int(row["seq"]) for row in rows]
         self.assertEqual(seqs, sorted(seqs), "seq 必须单调递增")
+        self.assertTrue(route.get("done"), "文字直取完也要写完成旗标")
+        self.assertEqual(route.get("phase"), "done")
         self.assertNotIn("failures", route, "成功批次不许挂失败痕")
         items = service.list_batch_questions(group["batch_id"])["items"]
         self.assertEqual(len(items), 10)
