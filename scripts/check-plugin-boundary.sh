@@ -22,7 +22,12 @@ PATTERNS=("fetch(" "parent.document" "localStorage")
 fail=0
 
 for pattern in "${PATTERNS[@]}"; do
-  hits=$(grep -rnF "${EXCLUDES[@]}" "${SCOPE_INCLUDES[@]}" -- "$pattern" "$PLUGIN_SRC" 2>/dev/null)
+  if [ "$pattern" = "fetch(" ]; then
+    # 词边界匹配，避免把 Python 的 _fetch( / WholePrefetch( 误判成浏览器请求。
+    hits=$(grep -rnE "${EXCLUDES[@]}" "${SCOPE_INCLUDES[@]}" -- '\bfetch[[:space:]]*\(' "$PLUGIN_SRC" 2>/dev/null)
+  else
+    hits=$(grep -rnF "${EXCLUDES[@]}" "${SCOPE_INCLUDES[@]}" -- "$pattern" "$PLUGIN_SRC" 2>/dev/null)
+  fi
   count=$(printf '%s' "$hits" | grep -c . || true)
   if [ "$count" -ne 0 ]; then
     echo "[FAIL] 插件侧三查命中：$pattern（$count 处，必须为 0）"
