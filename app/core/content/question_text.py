@@ -202,7 +202,7 @@ _EMPTY_SLOT = re.compile(r"\\left\s*\(\s*\\right\s*\)|[（(][ \t\u3000]*[）)]")
 _PAREN_TOKEN = re.compile(r"\\paren\*?(?:\[[^\]]*\])?")
 _EMPTY_UNDERLINE = re.compile(
     r"\\underline\s*\{\s*(?:\\q?quad|\\;|\\,|\\:|\\ )*\s*\}")
-_UNDERSCORE_RUN = re.compile(r"_{2,}")
+_UNDERSCORE_RUN = re.compile(r"_{2,}|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
 _FULLWIDTH_UNDERSCORE_RUN = re.compile(r"[＿]{2,}")
 _MULTI_MARK = "（多选）"
 

@@ -40,14 +40,25 @@ __all__ = [
 # 这里不再重复规则表：编辑器【清洗当前题 LaTeX】与查重比对共用同一张表。
 
 _OPTION_LINE = re.compile(
-    r"^\s*(?:[（(]\s*([A-HＡ-Ｈ])\s*[)）]|([A-HＡ-Ｈ])\s*[.．、:：)）])\s*(.*)$"
+    r"^\s*(?:[（(]\s*([A-HＡ-Ｈ])\s*[)）]"
+    r"|([A-HＡ-Ｈ])\s*(?:[（(](?=\s*[0-9A-Za-z\\])|[.．、:：)）]))\s*(.*)$"
 )
 # 行内选项：边界含空白与右括号（「（ ）A.」这种紧贴写法），`A=`/`A =` 不算标记。
+# 括号当分隔符仅在后面跟着数字/字母/反斜杠时才算（`D( 6'` 认，数学里的 `A(1)` 不无条件当标签）。
 _OPTION_INLINE = re.compile(
-    r"(?:^|[\s；;：:（(）)】\]\}，,、])([A-HＡ-Ｈ])\s*[.．、:：)）]\s*")
+    r"(?:^|[\s；;：:（(）)】\]\}，,、])([A-HＡ-Ｈ])\s*"
+    r"(?:[（(](?=\s*[0-9A-Za-z\\])|[.．、:：)）])\s*")
 # 行内选项至少凑齐 A–D 四连号才拆；只写两三个的当正文，不硬拆。
 _INLINE_MIN_OPTIONS = 4
 _LONE_LETTER = re.compile(r"^[A-HＡ-Ｈ]$")
+# 标签后紧跟括号（`D(`/`D（`）：拆出来了就给调用方一条说明，不静默。
+_PAREN_BIND = re.compile(r"[A-HＡ-Ｈ]\s*[（(]")
+_PAREN_OPTION_NOTE = "选项标签含括号分隔（如 D(），已按 A～D 拆出选项"
+# Q11 严格兜底：末尾单行 display 块（`$$…$$` 或 `\[…\]`）＋空括号收尾题干。
+_DISPLAY_LINE = re.compile(r"^\s*(?:\$\$(.+?)\$\$|\\\[(.+?)\\\])\s*$")
+_EMPTY_PAREN_TAIL = re.compile(r"[（(]\s*[）)]$")
+_TAIL_OPTION_NOTE = ("检测到 4 个尾部 $$ 公式块且题干以空括号收尾，"
+                     "已按 A～D 还原为选项；只恢复定界符，未改公式内容")
 
 _ANSWER_PATTERNS = (
     re.compile(r"【\s*答\s*案\s*】\s*([^\n]*)"),
@@ -61,7 +72,7 @@ _INLINE_SECTION = re.compile(
     r"|^[ \t]*(?:#{1,6}[ \t]|[一二三四五六七八九十]+、)", re.M)
 _HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _IMAGE_REF = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|!\[[^\]]*\]\([^)]*\)")
-_BLANK = re.compile(r"_{2,}|＿{2,}|\\underline\{\s*\}")
+_BLANK = re.compile(r"_{2,}|＿{2,}|\\underline\{\s*\}|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
 
 
 def _line_math_state(text: str) -> list[bool]:
@@ -105,6 +116,38 @@ def _consecutive(labels: list[str]) -> bool:
     return bool(labels) and labels == [chr(ord("A") + index) for index in range(len(labels))]
 
 
+def _paren_separator(segment: str) -> bool:
+    """标签后紧跟括号当分隔符（`D(`/`D（`）；`(A)` 这种包标签的括号不算。"""
+    return bool(_PAREN_BIND.search(segment))
+
+
+def _tail_display_options(text: str) -> dict[str, Any] | None:
+    """Q11 严格兜底：末尾恰好 4 个单行 display 块、题干以空括号收尾，才按 A～D 还原。
+
+    只恢复定界符（``$$x$$`` → ``$x$``），不改公式内容；不满足一律不还原、不猜。
+    """
+    lines = text.split("\n")
+    blocks: list[str] = []
+    index = len(lines) - 1
+    while index >= 0 and not lines[index].strip():
+        index -= 1
+    while index >= 0:
+        match = _DISPLAY_LINE.match(lines[index])
+        if not match:
+            break
+        blocks.append(match.group(1) if match.group(1) is not None else match.group(2))
+        index -= 1
+    if len(blocks) != 4:
+        return None
+    stem = "\n".join(lines[: index + 1]).strip()
+    if not stem or not _EMPTY_PAREN_TAIL.search(stem.split("\n")[-1].strip()):
+        return None
+    options = [{"label": chr(ord("A") + position), "text": "$" + inner + "$"}
+               for position, inner in enumerate(reversed(blocks))]
+    return {"stem": stem, "options": options, "split": True, "tail": "",
+            "option_note": _TAIL_OPTION_NOTE}
+
+
 def split_options(text: str) -> dict[str, Any]:
     """把「A. … B. …」这类选项从题干里剥出来；剥不出合法序列就原样返回。"""
     if not isinstance(text, str) or not text.strip():
@@ -133,6 +176,7 @@ def split_options(text: str) -> dict[str, Any]:
     if first >= 0:
         options: list[dict[str, str]] = []
         labels: list[str] = []
+        paren = False
         tail_start = len(lines)
         for index in range(first, len(lines)):
             match = _OPTION_LINE.match(lines[index])
@@ -150,11 +194,15 @@ def split_options(text: str) -> dict[str, Any]:
                 tail_start = index
                 break
             labels.append(label)
+            paren = paren or _paren_separator(lines[index][match.start():match.start(3)])
             options.append({"label": label, "text": match.group(3).strip()})
         if len(options) >= 2 and options[0]["text"]:
             stem = "\n".join(lines[:first]).strip()
             tail = "\n".join(lines[tail_start:]).strip()
-            return {"stem": stem, "options": options, "split": True, "tail": tail}
+            result = {"stem": stem, "options": options, "split": True, "tail": tail}
+            if paren:
+                result["option_note"] = _PAREN_OPTION_NOTE
+            return result
 
     matches = []
     for match in _OPTION_INLINE.finditer(text):
@@ -195,7 +243,14 @@ def split_options(text: str) -> dict[str, Any]:
                            for option in options)
         if all(option["text"] for option in options) and not lone_letters:
             stem = text[: run[0].start(1)].strip()
-            return {"stem": stem, "options": options, "split": True, "tail": tail}
+            result = {"stem": stem, "options": options, "split": True, "tail": tail}
+            if any(_paren_separator(text[item.start(1):item.end()]) for item in run):
+                result["option_note"] = _PAREN_OPTION_NOTE
+            return result
+
+    fallback = _tail_display_options(text)
+    if fallback is not None:
+        return fallback
 
     return {"stem": text.strip(), "options": [], "split": False, "tail": ""}
 
@@ -220,7 +275,7 @@ def extract_answer(text: str) -> dict[str, Any]:
 
 
 def count_blanks(stem: str) -> int:
-    """数填空题的空：连续下划线或 `\\underline{}` 都算一个空。"""
+    """数填空题的空：连续下划线、孤立单个 ``_`` 或 `\\underline{}` 都算一个空。"""
     if not isinstance(stem, str):
         return 0
     return len(_BLANK.findall(stem))
@@ -351,4 +406,5 @@ def parse_question(text: str) -> dict[str, Any]:
         "answer": answer,
         "blanks": count_blanks(stem),
         "issues": issues,
+        "option_note": split.get("option_note", ""),
     }
