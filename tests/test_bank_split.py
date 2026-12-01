@@ -79,7 +79,7 @@ class ManifestBoundaryTest(unittest.TestCase):
 
     def test_01_engine_is_the_single_merged_package(self) -> None:
         manifest = _manifest(ENGINE)
-        self.assertEqual("4.0.0", manifest.get("version"))
+        self.assertEqual("4.0.1", manifest.get("version"))
         self.assertNotIn("headless", manifest, "三合一后不再有纯后台形态")
         self.assertIs(manifest.get("uninstallable"), False, "引擎必须带免死金牌")
         self.assertIs(manifest.get("default_view"), True, "看板仍是默认启动页")

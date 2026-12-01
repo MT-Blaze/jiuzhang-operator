@@ -470,7 +470,7 @@ class OfficialPluginCommandsTest(unittest.TestCase):
 
     EXPECTED = {
         "org.jiuzhang.bank-engine": {
-            "version": "4.0.0",
+            "version": "4.0.1",
             "min_host_version": "1.2.1",
             "commands": [
                 "org.jiuzhang.action.data.bank_stats",

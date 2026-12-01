@@ -20,7 +20,7 @@ description: 九章算子模块结构、依赖与构建发布约束。改动 app
 ## 2. 版本单一事实源（L0）
 
 1. **[L0] 底座版本唯一源**：`app/__init__.py:8` `__version__ = "1.2.0"`；消费点 `app/main.py`、`app/core/plugins/lifecycle/update.py`；`/healthz` 回同一个值（`app/api/health.py`，含 `boot_id`）。前端与文档只许盖章，不许写死（`tests/test_version_consistency.py`）。
-2. **[L0] 插件版本三处取更严**：`plugin.toml` 顶层 `version` + `min_host_version` + `[engine]` 节 `host_version`（现仅兄弟仓 `org.jiuzhang.dashboard/plugin.toml:30`），拦截逻辑 `app/core/plugins/lifecycle/update.py`。
+2. **[L0] 插件版本三处取更严**：`plugin.toml` 顶层 `version` + `min_host_version`；`[engine]` 节 `host_version` 仅为存量兼容（`app/core/plugins/lifecycle/update.py` 仍读，当前无插件声明），新插件不得新增；拦截逻辑 `app/core/plugins/lifecycle/update.py`。
 3. **[L1] 探针与测试禁止写死插件版本**（`tests/test_version_consistency.py` 会抓），插件升级不得让存量测试变红。
 4. **[L0] 底座不随包发布插件索引**：仓库与发行包都不得含 `plugins.toml`。官方索引地址只许作为输入框默认值出现在 `static/js/plugins.js` 的 `DEFAULT_INDEX_URL` 一处（2026-12-01 主公裁决；由 JS 注入、HTML 不写死，用户可改，拉取仍需点击【拉取清单】、不自动换源），不得内置镜像或插件 zip 地址。索引只由插件仓库发布，底座只访问输入框里的那一个地址（口径出处 `docs/AGENTS.md` §9.1 L0 第 4 条）。
 

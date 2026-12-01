@@ -107,6 +107,18 @@ class NativeDomHygieneTest(unittest.TestCase):
         # 官方形状 "p" + 序号 + "_" + 时间戳36进制；带点号的插件 id 拼 id 会被宿主拒发
         self.assertIn('"p" + seq + "_" + Date.now().toString(36)', PLUGIN_JS)
 
+    def test_04_command_execute_branch_wired(self) -> None:
+        """宿主把 command.execute 转发到看板 iframe：三条数据命令必须真有回执。"""
+        self.assertIn('msg.method === "command.execute"', PLUGIN_JS)
+        branch = PLUGIN_JS.split('msg.method === "command.execute"', 1)[1]
+        branch = branch.split("theme.changed", 1)[0]
+        for command_id in ("org.jiuzhang.action.data.bank_stats",
+                           "org.jiuzhang.action.data.bank_search",
+                           "org.jiuzhang.action.data.bank_topics"):
+            self.assertIn(command_id, branch)
+        self.assertIn("UNSUPPORTED_COMMAND", branch)
+        self.assertIn("reply(event.source, msg.id", branch)
+
 
 class DashboardUiContractTest(unittest.TestCase):
     def test_01_four_stat_cards(self) -> None:

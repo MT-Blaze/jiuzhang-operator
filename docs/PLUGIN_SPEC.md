@@ -1301,15 +1301,15 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 | 插件 id | 名称 | 版本 | 形态 | 通道 | 命令数 |
 | --- | --- | --- | --- | --- | --- |
-| `org.jiuzhang.bank-engine` | 九章题库 | 4.0.0 | 引擎＋字典＋看板三合一，`bank.provider` / `bank.dict` / `question.render` | iframe（数据命令另走 Host API） | 3 |
+| `org.jiuzhang.bank-engine` | 九章题库 | 4.0.1 | 引擎＋字典＋看板三合一，`bank.provider` / `bank.dict` / `question.render` | iframe（数据命令另走 Host API） | 3 |
 | `org.jiuzhang.paper-gen` | 组卷排版 | 1.0.1 | iframe 视图 | iframe | 2 |
 | `org.jiuzhang.handout` | 讲义排版 | 1.0.1 | iframe 视图 | iframe | 3 |
 | `org.jiuzhang.editor` | 录题工作台 | 2.27.7 | iframe 视图 | iframe | 4 |
 
-合计 12 条命令。`bank-engine` 4.0.0 撤销 #SPLIT-03：字典页与数据看板并回同一插件，
+合计 12 条命令。`bank-engine` 4.0.1 撤销 #SPLIT-03：字典页与数据看板并回同一插件，
 插件 id 与库名 `org.jiuzhang.bank-engine.v2.db` 保持不变、零数据迁移；旧 `bank-ui`、
-`bank-console`、`dashboard` 目录均已删除（§2.6.1、§2.7）。三条 `data.*` 命令仍只读，
-由后端执行，不随界面改动。
+`bank-console`、`dashboard` 目录均已删除（§2.6.1、§2.7）。三条 `data.*` 命令仍只读；
+4.0.1 补齐 command.execute 真执行，宿主转发给插件、插件转后端只读查询，不随界面改动。
 
 **3）`org.jiuzhang.bank-engine`（九章题库：引擎＋字典＋看板三合一）。**
 

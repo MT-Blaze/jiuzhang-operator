@@ -4,12 +4,13 @@
 用法：``.venv/Scripts/python.exe tools/command_contract_probe.py <out_dir_tag>``
 （脚本自己在 8787 起隔离服务，跑完关掉；工作区数据与插件目录都在临时目录里）
 
-取证对象是仓库里的五个官方插件，不装任何替身夹具（只额外装一个第三方调用方，
+取证对象是仓库里的四个官方插件，不装任何替身夹具（只额外装一个第三方调用方，
 用来走真实的 postMessage / command.execute 通道）：
 
 1. ``/api/plugins``：12 条命令、五类命名空间、requires_user 标记、说明与参数 schema 同源；
 2. ``command.list`` 从调用方 iframe 查表：每条都带 description / params_schema / returns；
-3. 无界面引擎命令经宿主转发回 ``COMMAND_HEADLESS``，不假装执行；
+3. 三条数据命令（统计/检索/考向）经宿主转发到引擎 iframe 真执行，返回摘要而不是
+   ``COMMAND_HEADLESS``；
 4. 录题命令用数据库行号冒充题目 id：插件按 ``q_`` 公开 id 口径拒绝；
 5. 高副作用命令（保存当前题目）先弹确认卡，点「拒绝」回 ``COMMAND_DENIED``；
 6. 设置页「命令能力字典」表头含「说明」，行数与字典一致且说明列非空。
@@ -69,6 +70,7 @@ EXPECTED_IDS = [
 ]
 DATA_CMD = "org.jiuzhang.action.data.bank_stats"
 SEARCH_CMD = "org.jiuzhang.action.data.bank_search"
+TOPICS_CMD = "org.jiuzhang.action.data.bank_topics"
 CONFIRM_CMD = "org.jiuzhang.action.input.save_question"
 OPEN_CMD = "org.jiuzhang.action.input.open_question"
 HOST_VERSION = re.search(
@@ -310,13 +312,13 @@ def run(tag: str) -> dict:
             [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "uvicorn", "app.main:app",
              "--host", "127.0.0.1", "--port", str(PORT)],
             cwd=str(ROOT), env=env, stdout=log_path.open("wb"), stderr=subprocess.STDOUT)
-        check("01 隔离底座起来了（只装仓库里的五个官方插件）", wait_port(60), f"log={log_path}")
+        check("01 隔离底座起来了（只装仓库里的四个官方插件）", wait_port(60), f"log={log_path}")
 
         status, listing = call("GET", "/api/plugins", key="plugins")
         commands = {item.get("id"): item for item in listing.get("commands") or []}
         evidence["registry_ids"] = sorted(commands)
         evidence["commands_rejected"] = listing.get("commands_rejected")
-        check("02 /api/plugins 收齐五个官方插件的 14 条命令，零丢弃",
+        check("02 /api/plugins 收齐四个官方插件的 12 条命令，零丢弃",
               status == 200 and sorted(commands) == EXPECTED_IDS
               and (listing.get("commands_rejected") or []) == [],
               {"ids": sorted(commands), "rejected": listing.get("commands_rejected")})
@@ -343,9 +345,12 @@ def run(tag: str) -> dict:
               ]), flagged)
         engine = next((item for item in listing.get("plugins") or []
                        if item.get("id") == "org.jiuzhang.bank-engine"), {})
-        check("05 引擎是无界面插件且照常出现在字典里（headless + show_in_sidebar:false）",
-              engine.get("headless") is True and engine.get("show_in_sidebar") is False
-              and len(engine.get("commands") or []) == 3, engine.get("version"))
+        check("05 引擎是有界面插件：带看板入口、占左栏、三槽位、三条命令",
+              engine.get("headless") is False and engine.get("show_in_sidebar") is True
+              and engine.get("slots") == ["question.card", "stage.center", "sidebar.right"]
+              and str(engine.get("entry_url") or "").endswith("/dist/index.html")
+              and len(engine.get("commands") or []) == 3,
+              {"version": engine.get("version"), "entry": engine.get("entry_url")})
         check("06 五个官方插件版本与仓内清单一致",
               {item.get("id"): item.get("version") for item in listing.get("plugins") or []
                if item.get("id") in OFFICIAL} == manifest_versions(),
@@ -393,14 +398,43 @@ def run(tag: str) -> dict:
               == "org.jiuzhang.bank-engine",
               {cid: item.get("plugin_id") for cid, item in list(official_listed.items())[:3]})
 
-        data_run = caller.evaluate(
-            "(args) => window.probeCall('command.execute', args)",
-            {"command_id": DATA_CMD, "context": {}})
-        evidence["data_command"] = data_run
-        check("11 无界面引擎不经 iframe 假装执行，回 COMMAND_HEADLESS 指路 Host API",
-              data_run.get("ok") is False
-              and (data_run.get("error") or {}).get("code") == "COMMAND_HEADLESS",
-              data_run.get("error"))
+        def run_command(command_id: str, context: dict) -> tuple[dict, dict, dict]:
+            """调 command.execute；宿主外层包 {command_id, plugin_id, result}，里层才是插件回执。"""
+            outcome = caller.evaluate(
+                "(args) => window.probeCall('command.execute', args)",
+                {"command_id": command_id, "context": context})
+            outer = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
+            body = outer.get("result") if isinstance(outer.get("result"), dict) else {}
+            return outcome, outer, body
+
+        stats_run, stats_outer, stats = run_command(DATA_CMD, {})
+        search_run, search_outer, search = run_command(
+            SEARCH_CMD, {"query": "函数", "limit": 3})
+        topics_run, topics_outer, topics = run_command(TOPICS_CMD, {})
+        evidence["data_commands"] = {
+            "stats": {"outer": stats_outer, "body_keys": sorted(stats)},
+            "search": {"outer": search_outer, "body": search},
+            "topics": {"outer": topics_outer, "body": topics},
+        }
+        runs = (stats_run, search_run, topics_run)
+        search_items = search.get("items") if isinstance(search.get("items"), list) else []
+        topics_items = topics.get("items") if isinstance(topics.get("items"), list) else []
+        check("11 三条数据命令经宿主转发到引擎 iframe 真执行（统计/检索/考向）",
+              all(run.get("ok") is True for run in runs)
+              and all((run.get("error") or {}).get("code") != "COMMAND_HEADLESS" for run in runs)
+              and type(stats.get("total")) is int
+              and all(isinstance(stats.get(key), list)
+                      for key in ("grades", "difficulties", "types", "chapters", "textbooks"))
+              and isinstance(search.get("items"), list)
+              and all(set(item) <= {"id", "type", "difficulty", "stem"}
+                      and isinstance(item.get("stem"), str) and len(item["stem"]) <= 120
+                      for item in search_items)
+              and len(search_items) <= 3
+              and isinstance(topics.get("items"), list)
+              and topics.get("total") == len(topics_items),
+              {"stats_total": stats.get("total"), "search_n": len(search_items),
+               "topics_n": len(topics_items),
+               "codes": [(run.get("error") or {}).get("code") for run in runs]})
 
         bad_id = caller.evaluate(
             "(args) => window.probeCall('command.execute', args)",

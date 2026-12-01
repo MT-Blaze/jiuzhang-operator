@@ -141,3 +141,40 @@
 4. `tools/command_contract_probe.py`（检查 05/11 断言引擎 headless 与
    `COMMAND_HEADLESS`）与 `.qoder/rules/R01-module-build.md`（仍提 dashboard `[engine]`）
    已知过期，均不在本卡范围，未改，留待后续。
+
+## [VERIFY] 2026-12-01 · 4.0.1 三条数据命令补 command.execute
+
+本小节对应 `debt-20261201` 卡：只补插件侧 command.execute 处理器、升 4.0.1、重打 zip，
+并把底座侧过期探针/R01/测试/文档对齐；路由、库结构与数据路径零改。
+
+- 插件仓（HEAD 1c1fdd8）：`dist/plugin.js` 新增 command.execute 分支，
+  `bank_stats`（bank.stats）/`bank_search`（bank.list，query≤100、grade/difficulty/type
+  白名单、limit→page_size 1–20 缺省 5、page=1、items 瘦身为 id/type/difficulty/stem≤120）/
+  `bank_topics`（bank.topics，parent_id≤64、search→q≤60）三条真回执，未知命令回
+  `UNSUPPORTED_COMMAND`、后端失败回 `INTERNAL_ERROR`；分支不依赖 DOM 与激活态。
+  `plugin.js` 实测 503 行（wc -l），处 451–550 报警区，本次只记录不拆。
+  版本 4.0.1（plugin.toml / index.html 三处 ?v= / plugins.json 一致）；
+  `backend/bank_engine/__init__.py` 头注释 35 表→46 表。
+- 重打发行包 `plugins/org.jiuzhang.bank-engine.zip`：1,021,791 字节 / 250 项 /
+  包内 4.0.1 / 无 `__pycache__`·pyc·db·models·model_prefs；sha256
+  `bc45efd488a4ca12858c1225f157403c8ae3a424c8560a65488a032371f46132`。
+- 底座仓（HEAD 3a4387d）：`tools/command_contract_probe.py` 文档与 01/02 文案改
+  「四个官方插件 / 12 条命令」，check05 改断言有界面（headless False、占左栏、
+  三槽位、入口 `/dist/index.html`、三命令），check11 改真执行三条数据命令并校验
+  返回形状，新增 `TOPICS_CMD`；`.qoder/rules/R01-module-build.md` §2.2 第 2 条改为
+  「plugin.toml 顶层 version + min_host_version，`[engine]` host_version 仅存量兼容」；
+  `docs/PLUGIN_SPEC.md` 表行与概述改 4.0.1 并注明补齐 command.execute 真执行；
+  `tests/test_bank_split.py` 真实清单版本改 4.0.1；`tests/test_dashboard_plugin.py`
+  新增 command.execute 静态护栏。
+- 定向单测：`dashboard_plugin + bank_split + command_registry + dict_inplace +
+  dock_copy_contract + plugin_suite` **116/116 OK**（rc=0）。
+- 快门禁 `bash scripts/check-quick-gate.sh`：**PASS 5/5**；静态红线 ERROR 0 /
+  WARN 15 / INFO 3；体积预警 21 份（含 `bank-engine/dist/plugin.js=503`）。
+- 真机探针 `.venv/Scripts/python.exe tools/command_contract_probe.py 4.0.1`：
+  **18/18 PASS**（00–17 共 18 条判据，卡面写 17/17 系少算一条）；
+  check11 实测 `stats_total=0 / search_n=0 / topics_n=1`，三条均无
+  `COMMAND_HEADLESS`；产物 `.system_generated/command_contract_probe/4.0.1/probe.toml`。
+  本轮证据目录 `.system_generated/bank-merge/debt-20261201/`。
+- 未决：`bank_topics` 的 `parent_id` 在插件清单/命令 schema 中标 ≤64，但宿主 relay
+  `textValue(..., 20)` 与后端 `Query(max_length=20)` 仍按 20 截断；空 `parent_id`
+  路径（探针覆盖）正常，非空长 id 的 64↔20 口径差未在本卡修，留作残债。
