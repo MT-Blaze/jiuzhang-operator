@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from app.core.ingest import service
-from app.core.ingest.recognize import mineru, mineru_batching, shared
+from app.core.ingest.recognize import mineru, mineru_batching, mineru_whole, shared
 
 
 class MinerUFailureAggregateTest(unittest.TestCase):
@@ -39,6 +39,8 @@ class MinerUFailureAggregateTest(unittest.TestCase):
             {"ok": True, "markdown": "有题"},
         ]
         with mock.patch.object(shared, "item_image_bytes", return_value=b"png"), \
+             mock.patch.object(mineru_whole, "try_whole",
+                               new=mock.AsyncMock(return_value=None)), \
              mock.patch.object(mineru_batching, "extract_in_batches",
                                return_value=outcomes), \
              mock.patch.object(service, "build_documents",

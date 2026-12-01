@@ -30,7 +30,7 @@ from unittest import mock
 
 from app.core import wire
 from app.core.ai.platform import center as ai_center
-from app.core.ingest.recognize import mineru, mineru_extract
+from app.core.ingest.recognize import mineru, mineru_extract, mineru_whole
 from app.core.ingest.recognize import shared as recognize_shared
 
 BASE = "https://mineru.test"
@@ -422,6 +422,8 @@ class RunBatchTest(unittest.IsolatedAsyncioTestCase):
 
         fake_batch.files = None
         return fake_batch, [
+            mock.patch.object(mineru_whole, "try_whole",
+                              new=mock.AsyncMock(return_value=None)),
             mock.patch.object(recognize_shared, "item_image_bytes",
                               side_effect=image_bytes or [b"png"] * len(self.items)),
             mock.patch.object(mineru_extract, "extract_batch", side_effect=fake_batch),
@@ -469,7 +471,7 @@ class RunBatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["filled_indexes"], [0, 2])
         self.assertIn("只有 2/3", result["detail"])
-        self.assertTrue(any("第 2/3 题 MinerU 没成功" in note and "坏图" in note
+        self.assertTrue(any("第 2/3 题 MinerU 没回填" in note and "坏图" in note
                             for note in outcome["notes"]))
 
     async def test_03_missing_image_skips_before_send(self) -> None:

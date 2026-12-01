@@ -33,7 +33,8 @@ from app.core.ai.platform import center as ai_center
 from app.core.ingest.quality import question_reasons, triage_documents
 from app.core.ingest.layout import router as layout_router
 from app.core.ingest.recognize import (ai as recognize_ai, mineru as recognize_mineru,
-                                       mineru_extract, router as recognize_router)
+                                       mineru_extract, mineru_whole as recognize_mineru_whole,
+                                       router as recognize_router)
 from tests.catalog_fixture import CatalogIsolated
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -298,6 +299,8 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         items = [item("p_mine%02d" % index, clean_doc(index)) for index in range(2)]
         with mock.patch.object(service, "list_batch_questions",
                                return_value={"items": items}), \
+                mock.patch.object(recognize_mineru_whole, "try_whole",
+                                  new=mock.AsyncMock(return_value=None)), \
                 mock.patch.object(recognize_ai.ai_recognize, "recognize") as recognize, \
                 mock.patch.object(recognize_mineru.recognize_shared, "item_image_bytes",
                                   return_value=b""):
@@ -342,6 +345,8 @@ class MineruPerQuestionTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(service, "list_batch_questions",
                                return_value={"items": items}), \
+                mock.patch.object(recognize_mineru_whole, "try_whole",
+                                  new=mock.AsyncMock(return_value=None)), \
                 mock.patch.object(service, "save_draft",
                                   side_effect=lambda rows, **kwargs: saved.extend(rows)), \
                 mock.patch.object(recognize_mineru.recognize_shared, "item_image_bytes",

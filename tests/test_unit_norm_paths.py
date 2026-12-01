@@ -33,7 +33,7 @@ from app.core.content import unit_norm  # noqa: E402
 from app.core.ingest.intake import text as intake_text  # noqa: E402
 from app.core.ingest.recognize import (  # noqa: E402
     ai as recognize_ai, local as recognize_local, mineru, mineru_local,
-    shared as recognize_shared, vlm_local,
+    mineru_whole, shared as recognize_shared, vlm_local,
 )
 
 
@@ -163,6 +163,8 @@ class MineruPathTest(unittest.IsolatedAsyncioTestCase):
         binding = SimpleNamespace(base_url="http://fake", api_key="k", model="mineru")
         with mock.patch.object(recognize_shared, "item_image_bytes",
                                return_value=b"png"), \
+             mock.patch.object(mineru_whole, "try_whole",
+                               new=mock.AsyncMock(return_value=None)), \
              mock.patch.object(mineru.mineru_batching, "extract_in_batches",
                                return_value=[{"ok": True,
                                               "markdown": self.MARKDOWN}]), \

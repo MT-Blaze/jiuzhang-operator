@@ -22,7 +22,7 @@ from unittest import mock
 from app.core import wire
 from app.core.ai.platform import center as ai_center
 from app.core.ingest.recognize import (mineru, mineru_batching, mineru_extract,
-                                       shared as recognize_shared)
+                                       mineru_whole, shared as recognize_shared)
 
 BASE = "https://mineru.test"
 TOKEN = "fixture-key"
@@ -294,6 +294,8 @@ class RunBatchNoticeTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(recognize_shared, "item_image_bytes",
                                side_effect=[b"png"] * count), \
+                mock.patch.object(mineru_whole, "try_whole",
+                                  new=mock.AsyncMock(return_value=None)), \
                 mock.patch.object(mineru_extract, "extract_batch",
                                   side_effect=fake_batch), \
                 mock.patch("app.core.ingest.service.build_documents",

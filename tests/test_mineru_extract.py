@@ -28,6 +28,7 @@ import unittest
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 from app.core import wire
 from app.core.ingest.recognize import mineru_extract
@@ -184,6 +185,78 @@ class UploadWireTest(unittest.TestCase):
         self.assertIn("403", outcome["detail"])
         self.assertNotIn("Signature", outcome["detail"])
         self.assertNotIn(SIGNED_QUERY, outcome["detail"])
+
+
+class ResultDownloadRetryTest(unittest.TestCase):
+    """结果包下载退避重试：每包 3 次、每次 180s、退避 2s/5s；整卷与单题共用。"""
+
+    def test_retries_three_times_with_backoff(self) -> None:
+        sleeps: list[float] = []
+        blob = _zip_with_markdown("# 题")
+        attempts = {"n": 0}
+
+        def request(_url, *, method="GET", token="", payload=None, timeout=30):
+            attempts["n"] += 1
+            self.assertEqual(method, "GET")
+            self.assertEqual(timeout, mineru_extract.RESULT_DOWNLOAD_TIMEOUT)
+            if attempts["n"] < 3:
+                raise TimeoutError("The read operation timed out")
+            return blob
+
+        with mock.patch.object(mineru_extract, "_request", side_effect=request):
+            outcome = mineru_extract._download_markdown("https://m/zip", sleeps.append)
+        self.assertTrue(outcome["ok"])
+        self.assertEqual(sleeps, [2.0, 5.0])
+        self.assertEqual(attempts["n"], 3)
+
+    def test_all_attempts_fail_reports_download_failure(self) -> None:
+        def request(*_args, **_kwargs):
+            raise TimeoutError("The read operation timed out")
+
+        with mock.patch.object(mineru_extract, "_request",
+                               side_effect=request) as called:
+            outcome = mineru_extract._download_markdown("https://m/zip", lambda _s: None)
+        self.assertFalse(outcome["ok"])
+        self.assertIn("结果包下载/解压失败", outcome["detail"])
+        self.assertIn("timed out", outcome["detail"])
+        self.assertEqual(called.call_count, 3)
+
+    def test_empty_markdown_fails_without_retry(self) -> None:
+        with mock.patch.object(mineru_extract, "_request",
+                               return_value=_zip_with_markdown("")) as called:
+            outcome = mineru_extract._download_markdown("https://m/zip", lambda _s: None)
+        self.assertFalse(outcome["ok"])
+        self.assertIn("没有 Markdown", outcome["detail"])
+        self.assertEqual(called.call_count, 1)
+
+    def test_single_extract_uses_shared_retry(self) -> None:
+        sleeps: list[float] = []
+        blob = _zip_with_markdown("# 题")
+        zip_calls = {"n": 0}
+
+        def request(url, *, method="GET", token="", payload=None, timeout=30):
+            if method == "POST":
+                return wire.dumps({"code": 0, "data": {
+                    "batch_id": "b1",
+                    "file_urls": ["https://m/upload/obj?x=1"]}}).encode("utf-8")
+            if "/extract-results/batch/" in url:
+                return wire.dumps({"code": 0, "data": {"extract_result": [{
+                    "state": "done", "full_zip_url": "https://m/zip"}]}}).encode("utf-8")
+            zip_calls["n"] += 1
+            self.assertEqual(timeout, mineru_extract.RESULT_DOWNLOAD_TIMEOUT)
+            if zip_calls["n"] < 3:
+                raise TimeoutError("The read operation timed out")
+            return blob
+
+        with mock.patch.object(mineru_extract, "_request", side_effect=request), \
+                mock.patch.object(mineru_extract, "_put_raw"):
+            outcome = mineru_extract.extract(
+                "卷.pdf", b"%PDF", "https://m", "k", wait=10,
+                sleep=sleeps.append, clock=lambda: 0.0)
+        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(zip_calls["n"], 3)
+        self.assertIn(2.0, sleeps)
+        self.assertIn(5.0, sleeps)
 
 
 if __name__ == "__main__":
