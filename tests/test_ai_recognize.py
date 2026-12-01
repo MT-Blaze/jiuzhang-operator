@@ -27,6 +27,8 @@ from app.core import wire
 from app.core.ai.platform import center as ai_center
 from app.core.ai.recognition import recognize as ai_recognize
 from app.core.ai.recognition.exam_source import build_exam_source
+from app.core.ingest.recognize import vlm_local
+from app.core.ingest.intake import media
 
 IMAGE = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
 BINDING = ai_center.TaskBinding(
@@ -231,6 +233,24 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["question"]["answer"], "$m_{1}=1$")
         self.assertEqual(result["question"]["solution"], r"由 $$m_{1}\,m_{2}=2$$ 得证。")
         self.assertEqual(result["question"]["stem"], context["stem"], "题干必须原样保留")
+
+
+class PromptTranscriptOnlyTest(unittest.TestCase):
+    """自动识别只转录：答案与解析只能照抄原图，手动【解析本题】不受影响。"""
+
+    def test_ocr_prompt_forbids_solving(self) -> None:
+        self.assertIn("图里没有", ai_recognize.SYSTEM_PROMPT)
+        self.assertIn("绝不自己解题", ai_recognize.SYSTEM_PROMPT)
+
+    def test_solve_prompt_still_answers_for_manual_button(self) -> None:
+        self.assertIn("只负责补答案与解析", ai_recognize.SOLVE_SYSTEM_PROMPT)
+
+    def test_local_vlm_prompt_forbids_solving(self) -> None:
+        self.assertIn("图里没有", vlm_local.QUESTION_PROMPT)
+        self.assertIn("绝不自己解题", vlm_local.QUESTION_PROMPT)
+
+    def test_media_prompt_forbids_self_answering(self) -> None:
+        self.assertIn("绝不自行解答", media.OCR_SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":
