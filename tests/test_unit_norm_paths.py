@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """识别/入库路径单位归一接线（#UNIT-NORM-04）。
 
-所有路径的最终题目 dict 都从 ``intake.text._document`` 出：文字直取、本地 VLM、
-MinerU 云端/本地、云端 OCR/VLM 共用这一处归一。本模块用假传输层钉住：
+所有路径的最终题目 dict 都从 ``intake.text._document`` 出：文字/Word 拆题、
+本地 VLM、MinerU 云端/本地、云端 OCR/VLM 共用这一处归一。本模块用假传输层钉住：
 stem 含 ``3cm`` 最终为 ``$3\\,\\mathrm{cm}$``、answer 原样、单字母冲突落
 ``unit_pending``、已有公式不重包、重复归一一字不变。
 
@@ -32,7 +32,7 @@ from app.core.ai.recognition import recognize as ai_recognize  # noqa: E402
 from app.core.content import unit_norm  # noqa: E402
 from app.core.ingest.intake import text as intake_text  # noqa: E402
 from app.core.ingest.recognize import (  # noqa: E402
-    ai as recognize_ai, local as recognize_local, mineru, mineru_local,
+    ai as recognize_ai, mineru, mineru_local,
     mineru_whole, shared as recognize_shared, vlm_local,
 )
 
@@ -65,19 +65,6 @@ class CommonAssemblyTest(unittest.TestCase):
         pending = _editor(documents[0])["unit_pending"]
         self.assertEqual(pending[0]["kind"], "unit_conflict")
         self.assertIn("3m", documents[0]["stem"])
-
-
-class LocalPathTest(unittest.TestCase):
-    def test_01_text_direct_document_is_normalized(self) -> None:
-        document = recognize_local.build_document(
-            {"text": "1. 长 3m"}, 1, "1", "asset-1", "测试卷")
-        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$")
-
-    def test_02_text_direct_pending_is_kept(self) -> None:
-        document = recognize_local.build_document(
-            {"text": "1. 已知 m>0，长 3m"}, 1, "1", "asset-1", "测试卷")
-        self.assertEqual(_editor(document)["unit_pending"][0]["kind"],
-                         "unit_conflict")
 
 
 class VlmLocalPathTest(unittest.TestCase):

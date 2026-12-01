@@ -136,7 +136,7 @@ class AutoSplitPagesTest(unittest.TestCase):
             ],
         }]
 
-    def test_each_region_becomes_a_pending_shell_with_its_crop(self) -> None:
+    def test_each_crop_becomes_pending_shell(self) -> None:
         pages = self._pages()
         crops = {1: [
             {"index": 0, "no": 1, "region": pages[0]["regions"][0],
@@ -158,12 +158,11 @@ class AutoSplitPagesTest(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[0]["page_no"], 1)
         shell = items[0]["question"]
-        # 题块文字直接填成题干与选项，题号只留在 source 里。
-        self.assertEqual(shell["stem"], "已知集合 A\\paren")
-        self.assertEqual(shell["type"], "single_choice")
-        self.assertEqual([option["key"] for option in shell["options"]], ["A", "B"])
+        # 每个 crop 都落一道显性占位壳，正文交切图识别，不从文本层取。
+        self.assertEqual(shell["type"], "solution")
+        self.assertIn("请对照题图录入", shell["stem"])
         self.assertEqual(shell["source"]["question_no"], "1")
-        self.assertEqual(items[1]["question"]["stem"], "第二题")
+        self.assertIn("第 2 题", items[1]["question"]["stem"])
         self.assertEqual(shell["images"][0]["id"], "img_auto_1_0")
         self.assertTrue(items[0]["assets"][0]["data_url"].startswith("data:image/png;base64,"))
         # 框与待审题绑定后写回批次页图：重开批次时框才知道自己「已入池」。
@@ -171,11 +170,11 @@ class AutoSplitPagesTest(unittest.TestCase):
         self.assertEqual(pages[0]["regions"][1]["pending_id"], "p_auto0002")
         set_pages.assert_called_once_with("B-001", pages)
 
-    def test_region_without_text_falls_back_to_placeholder(self) -> None:
-        """题块里一个字都读不到时才落占位提示，绝不编题干。"""
-        shell = ingest_route.auto_split_shell(3, 7, "img_auto_3_6", "模拟1",
-                                         {"no": 7, "text": ""})
+    def test_shell_is_explicit_placeholder(self) -> None:
+        """自动切题壳永远是显性占位，绝不编题干。"""
+        shell = ingest_route.auto_split_shell(3, 7, "img_auto_3_6", "模拟1")
         self.assertIn("第 7 题", shell["stem"])
+        self.assertIn("请对照题图录入", shell["stem"])
         self.assertEqual(shell["type"], "solution")
         self.assertEqual(shell["images"][0]["id"], "img_auto_3_6")
 
@@ -220,7 +219,7 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
             }])
         set_pages.assert_called_once_with("B-001", pages)
         auto_split.assert_called_once_with("模拟1.pdf", b"%PDF", "B-001", pages,
-                                           mock.ANY, mock.ANY, text_direct=False)
+                                           mock.ANY, mock.ANY)
         save.assert_not_called()
 
     async def test_page_skip_notes_reach_the_batch_log(self) -> None:

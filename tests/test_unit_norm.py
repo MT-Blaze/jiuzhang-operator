@@ -4,7 +4,7 @@
 覆盖任务卡 A–G：符号/多字符单位整段进公式、中文单位文本＋NBSP、范围/公差/
 尺寸三种连接、角度与温度、单字母单位的题内角色与局部证据（含冲突 pending）、
 保护边界（公式/``\\text``/URL/代码/题号/日期/百分位）、幂等、题目字段范围，
-以及文字直取与本地 VLM 两条接线。
+以及本地 VLM 接线（PDF 直取组合路已下架，不再测文字直取）。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_unit_norm``
 """
@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.core.content import scan_text, unit_norm  # noqa: E402
-from app.core.ingest.recognize import local, shared, vlm_local  # noqa: E402
+from app.core.ingest.recognize import shared, vlm_local  # noqa: E402
 
 NB = "\u00a0"
 
@@ -432,19 +432,7 @@ class IdempotenceTest(unittest.TestCase):
 
 
 class WiringTest(unittest.TestCase):
-    """两条已知路径的接线：文字直取与本地 VLM。"""
-
-    def test_51_text_direct_path_normalizes_units(self) -> None:
-        document = local.build_document(
-            {"text": "1. 长 3m"}, 1, "1", "asset-1", "测试卷")
-        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$")
-
-    def test_52_text_direct_path_surfaces_pending(self) -> None:
-        document = local.build_document(
-            {"text": "1. 已知 m>0，长 3m"}, 1, "1", "asset-1", "测试卷")
-        self.assertIn("3m", document["stem"])
-        pending = document["extensions"]["org.jiuzhang.editor"]["unit_pending"]
-        self.assertEqual(len(pending), 1)
+    """已知路径接线：本地 VLM。"""
 
     def test_53_vlm_path_normalizes_after_notation(self) -> None:
         payload = ('{"stem":"长 3m","options":[],"answer":"3cm",'

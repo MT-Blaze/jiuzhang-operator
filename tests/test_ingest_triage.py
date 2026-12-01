@@ -3,11 +3,10 @@
 
 钉住六件事：
 1. 版面/识别两套引擎的白名单单源在插件 catalog；老四通道名仍能映射；
-   识别自动＝按卷型分流（不再是步骤队列），具体档选谁只走谁；
+   识别自动＝默认整题座整页扫描（不再是步骤队列），具体档选谁只走谁；
 2. 五特征（连续空选项 / 掉变量句式 / 内联小图多但无公式 / 长文无符号 / 公式图未补）各报各的；
 3. 每次解析静默打一行 ``[STAT] 本次解析总题数: X, 坏题数: Y, 坏题率: Z%``；
-4. 坏题率只供统计口径：自动＋文字卷走组合路，坏题/无坐标走整题兜底，
-   不再按 30% 阈值切换全量 OCR（T6 拍板）；
+4. 坏题率只供统计口径：PDF 一律整页扫描，不再按 30% 阈值切换全量 OCR（T6 拍板）；
 5. MinerU 引擎整批一次发送单题截图（绝不发整卷 PDF），轮询进度逐轮写回路由；
 6. 双下拉框带原生 title，只影响下一次解析，且单文件不超过 400 行。
 
@@ -106,7 +105,7 @@ class EngineConstantTest(CatalogIsolated):
         self.assertEqual(layout_router.normalize_engine(None), layout_router.LAYOUT_AUTO)
 
     def test_02_recognize_matrix_auto_splits_specific_single(self) -> None:
-        # T6：自动不再是步骤队列，按卷型分流（纯图→整题座；文字→组合路）。
+        # T6＋#SCAN-ONLY：自动不再是步骤队列，PDF 一律整页交默认整题座。
         self.assertEqual(recognize_router.plan("auto"), ())
         self.assertEqual(recognize_router.plan("cloud_vision"), ("ai",))
         self.assertEqual(recognize_router.plan("mineru"), ("mineru",))
@@ -249,7 +248,7 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         return {"route": route, "saved": saved,
                 "local": local, "recognize": recognize}
 
-    async def test_auto_text_pdf_scans_every_question(self) -> None:
+    async def test_auto_pdf_scans_every_question(self) -> None:
         docs = [clean_doc(index) for index in range(8)] + [
             broken_doc("empty_options"), broken_doc("dropped_var")]
         with self.assertLogs("app.core.ingest.route", level="INFO") as captured:

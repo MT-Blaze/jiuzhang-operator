@@ -18,8 +18,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
 
 import unittest
 
-from app.core.content import scan_text
-from app.core.ingest.recognize import inline_backfill as ib, missing_math_images as mm
+from app.core.ingest.recognize import missing_math_images as mm
 from app.core.ingest.render import regions
 
 PAGE_W, PAGE_H = 600.0, 800.0
@@ -212,22 +211,6 @@ class ReplaceFractionTest(unittest.TestCase):
     def test_empty_latex_rejected(self) -> None:
         first, _second, _single = _detect()
         self.assertIsNone(mm.replace_fraction(self.STEM, first, " "))
-
-    def test_normalized_stem_after_single_variable(self) -> None:
-        # 产品口径题干已 scan_text 归一且先回填了行内变量 x，分数簇仍能定位。
-        stem = scan_text.parse_scan_text(self.STEM)["stem"]
-        stem, filled = ib.backfill_stem(
-            stem, [{"line_text": self.STEM.split("\n")[0],
-                    "inserts": [(5, 6, "x")]}])
-        self.assertEqual(filled, 1)
-        first, second, _single = _detect()
-        stem = mm.replace_fraction(stem, first, r"\frac{1}{x}")
-        self.assertIsNotNone(stem)
-        stem = mm.replace_fraction(stem, second, r"\frac{2}{1-x}")
-        self.assertEqual(
-            stem,
-            "已知 $x$ $\\in (0, 1)$，则 $\\frac{1}{x}$\n$+$\n$\\frac{2}{1-x}$\n"
-            "的最小值为（ ）")
 
 
 if __name__ == "__main__":

@@ -311,9 +311,9 @@ class ScanBackfillTest(unittest.TestCase):
 
 
 class FillScanBatchGateTest(unittest.IsolatedAsyncioTestCase):
-    """2.27.10a：扫描回填只属于扫描路，文字层卷不再吃误报警告。"""
+    """2.27.11：PDF 一律扫描路，版面有答案区就必回填一次。"""
 
-    async def _run(self, text_direct: bool) -> tuple[list, dict, list, dict]:
+    async def test_scan_fill_backfills_once(self) -> None:
         items = [_item(1)]
         layout = {"lines_by_page": {1: ["1-4 ABBA"]}}
         filled = {"note": "识别完成", "done": True}
@@ -322,21 +322,11 @@ class FillScanBatchGateTest(unittest.IsolatedAsyncioTestCase):
                                return_value={"items": items}), \
                 mock.patch.object(ingest_route.recognize_router, "fill_batch",
                                   mock.AsyncMock(return_value=filled)), \
-                mock.patch.object(ingest_route.recognize_router, "fill_text_batch",
-                                  mock.AsyncMock(return_value=filled)), \
                 mock.patch.object(answer_backfill, "backfill", backfill_mock):
-            await ingest_route.fill_scan_batch(
-                "B-001", layout=layout, text_direct=text_direct)
-        return backfill_mock.call_args_list, items, layout, filled
-
-    async def test_text_direct_skips_scan_backfill(self) -> None:
-        calls, _items, _layout, _filled = await self._run(True)
-        self.assertEqual(calls, [])
-
-    async def test_scan_path_backfills_once(self) -> None:
-        calls, items, layout, filled = await self._run(False)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].args, ("B-001", items, layout, filled))
+            await ingest_route.fill_scan_batch("B-001", layout=layout)
+        self.assertEqual(len(backfill_mock.call_args_list), 1)
+        self.assertEqual(backfill_mock.call_args_list[0].args,
+                         ("B-001", items, layout, filled))
 
 
 if __name__ == "__main__":
