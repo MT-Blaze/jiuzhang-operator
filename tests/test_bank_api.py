@@ -1235,9 +1235,10 @@ class BankApiContractTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(target, [item["id"] for item in listed["items"]])
 
+        # 键缺失 = 保持原关系；显式空数组才是清空。
         status, cleared = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}", "PATCH",
-            {"question": {"taxonomy": {}}}, token=True,
+            {"question": {"taxonomy": {"exam_point_ids": []}}}, token=True,
         )
         self.assertEqual(status, 200, cleared)
         self.assertNotIn("exam_point_ids", cleared.get("taxonomy") or {})
@@ -1344,7 +1345,8 @@ class BankApiContractTest(unittest.TestCase):
         # 清空也要落得住：旧标签与旧教材名不能因为 extensions 里还留着就复活
         status, cleared = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions/{created['id']}", "PATCH",
-            {"question": {"tags": [], "taxonomy": {}}}, token=True,
+            {"question": {"tags": [], "taxonomy": {
+                "exam_point_ids": [], "knowledge_point_ids": []}}}, token=True,
         )
         self.assertEqual(status, 200, cleared)
         self.assertNotIn("tags", cleared)

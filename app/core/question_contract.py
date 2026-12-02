@@ -177,36 +177,81 @@ class Taxonomy:
     section: str | None = None
     topic: str | None = None
     exam_point_ids: tuple[str, ...] | None = None
+    knowledge_point_ids: tuple[str, ...] | None = None
+    # 编码 → 中文名：回显给前端胶囊用，写库时由后端按编码重新解析，名称不入关系表。
+    exam_point_names: dict[str, str] | None = None
+    knowledge_names: dict[str, str] | None = None
     @classmethod
     def from_document(cls, data: Any, path: str, errors: list[str]) -> Taxonomy:
         # topic_ids 是旧版考点字段名，只读兼容；写出一律用 exam_point_ids。
-        allowed = {"textbook", "chapter", "section", "topic", "exam_point_ids", "topic_ids"}
+        allowed = {"textbook", "chapter", "section", "topic", "exam_point_ids", "topic_ids",
+                   "exam_direction_ids", "knowledge_point_ids", "exam_point_names",
+                   "knowledge_names"}
         mapping = _mapping(data, path, errors, allowed) or {}
         values = {
             key: _text(mapping[key], f"{path}.{key}", errors, minimum=1, maximum=64)
             if key in mapping else None
             for key in ("textbook", "chapter", "section", "topic")
         }
-        exam_point_ids = None
-        raw_ids = mapping.get("exam_point_ids")
-        if raw_ids is None:
-            raw_ids = mapping.get("topic_ids")
-        if raw_ids is not None:
-            items = _sequence(raw_ids, f"{path}.exam_point_ids", errors, maximum=8)
-            if items is not None:
-                for index, item in enumerate(items):
-                    _text(item, f"{path}.exam_point_ids[{index}]", errors, minimum=1, maximum=64)
-                _unique(items, f"{path}.exam_point_ids", errors)
-                exam_point_ids = tuple(items)
-        return cls(exam_point_ids=exam_point_ids, **values)
+
+        def ids_of(raw_key: str, *aliases: str) -> tuple[str, ...] | None:
+            raw_ids = mapping.get(raw_key)
+            for alias in aliases:
+                if raw_ids is not None:
+                    break
+                raw_ids = mapping.get(alias)
+            if raw_ids is None:
+                return None
+            items = _sequence(raw_ids, f"{path}.{raw_key}", errors, maximum=8)
+            if items is None:
+                return None
+            for index, item in enumerate(items):
+                _text(item, f"{path}.{raw_key}[{index}]", errors, minimum=1, maximum=64)
+            _unique(items, f"{path}.{raw_key}", errors)
+            return tuple(item for item in items if isinstance(item, str) and item.strip())
+
+        def names_of(key: str) -> dict[str, str] | None:
+            if key not in mapping:
+                return None
+            raw = mapping[key]
+            if not isinstance(raw, dict):
+                errors.append(f"{path}.{key}: 必须是对象")
+                return None
+            names: dict[str, str] = {}
+            for code, name in raw.items():
+                if not isinstance(code, str) or not code.strip():
+                    errors.append(f"{path}.{key}: 键必须是非空编码")
+                    continue
+                if not isinstance(name, str) or not name.strip():
+                    errors.append(f"{path}.{key}.{code}: 名称必须是非空字符串")
+                    continue
+                if len(code) > 64 or len(name) > 120:
+                    errors.append(f"{path}.{key}.{code}: 编码最长 64、名称最长 120")
+                    continue
+                names[code] = name
+            return names
+
+        return cls(
+            exam_point_ids=ids_of("exam_point_ids", "topic_ids", "exam_direction_ids"),
+            knowledge_point_ids=ids_of("knowledge_point_ids"),
+            exam_point_names=names_of("exam_point_names"),
+            knowledge_names=names_of("knowledge_names"),
+            **values,
+        )
     def as_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {}
         for key in ("textbook", "chapter", "section", "topic"):
             value = getattr(self, key)
             if value is not None:
                 document[key] = value
-        if self.exam_point_ids is not None:
-            document["exam_point_ids"] = list(self.exam_point_ids)
+        for key in ("exam_point_ids", "knowledge_point_ids"):
+            value = getattr(self, key)
+            if value is not None:
+                document[key] = list(value)
+        for key in ("exam_point_names", "knowledge_names"):
+            value = getattr(self, key)
+            if value is not None:
+                document[key] = dict(value)
         return document
 
 

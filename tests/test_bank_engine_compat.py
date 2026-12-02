@@ -163,6 +163,97 @@ class StatusRevisionTombstoneTest(_EngineCase):
         self.assertEqual(2, int(row[1]))
 
 
+class TaxonomyRoundTripTest(_EngineCase):
+    """考点/知识点回显与编辑保护：名称回显、缺键保留、空数组清空、导入对称。"""
+
+    def _points(self) -> tuple[str, str, str, str]:
+        con = sqlite3.connect(self.db_path)
+        try:
+            row = con.execute(
+                "SELECT ep.code, ep.name, kp.code, kp.name "
+                "FROM dim_exam_points ep JOIN dim_knowledge_points kp "
+                "ON kp.subject_id = ep.subject_id LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row, "种子库必须同时有同科考点与知识点")
+        return tuple(str(item) for item in row)
+
+    def test_echo_names_and_update_without_taxonomy_keeps_relations(self) -> None:
+        exam_code, exam_name, knowledge_code, knowledge_name = self._points()
+        document = _doc("考点知识点回显题：$x^2=1$。")
+        document["taxonomy"] = {
+            "exam_point_ids": [exam_code],
+            "knowledge_point_ids": [knowledge_code],
+        }
+        created = self._create(document)
+        loaded = bank.get_question(PLUGIN_ID, created["id"])
+        taxonomy = loaded["taxonomy"]
+        self.assertEqual([exam_code], taxonomy["exam_point_ids"])
+        self.assertEqual([knowledge_code], taxonomy["knowledge_point_ids"])
+        self.assertEqual({exam_code: exam_name}, taxonomy["exam_point_names"])
+        self.assertEqual({knowledge_code: knowledge_name}, taxonomy["knowledge_names"])
+
+        # 只改题干：文档没提 taxonomy，关系必须原样保留。
+        updated = bank.update_question(
+            PLUGIN_ID, created["id"], {"stem": "考点知识点回显题改：$x^2=1$。"}
+        )
+        self.assertEqual([exam_code], updated["taxonomy"]["exam_point_ids"])
+        self.assertEqual([knowledge_code], updated["taxonomy"]["knowledge_point_ids"])
+
+        # 只清考点：知识点仍在；键缺失不等于清空。
+        cleared = bank.update_question(
+            PLUGIN_ID, created["id"], {"taxonomy": {"exam_point_ids": []}}
+        )
+        self.assertNotIn("exam_point_ids", cleared["taxonomy"])
+        self.assertEqual([knowledge_code], cleared["taxonomy"]["knowledge_point_ids"])
+
+        # 再只清知识点：两类关系都清掉，但不会误伤别的字段。
+        cleared = bank.update_question(
+            PLUGIN_ID, created["id"], {"taxonomy": {"knowledge_point_ids": []}}
+        )
+        cleared_taxonomy = cleared.get("taxonomy") or {}
+        self.assertIn(cleared_taxonomy.get("knowledge_point_ids"), (None, []))
+        self.assertNotIn("exam_point_ids", cleared_taxonomy)
+
+    def test_export_import_restores_knowledge_and_accepts_legacy_exam_fields(self) -> None:
+        exam_code, _, knowledge_code, _ = self._points()
+        document = _doc("导入导出考点知识点题：$\\sqrt2$。")
+        document["taxonomy"] = {
+            "exam_point_ids": [exam_code],
+            "knowledge_point_ids": [knowledge_code],
+        }
+        created = self._create(document)
+        exported = bank.export_documents(PLUGIN_ID)
+        self.assertEqual(
+            [knowledge_code], exported[0]["taxonomy"]["knowledge_point_ids"]
+        )
+
+        # 清空两类关系后，用导出的文档整题导回：两类关系都要回来。
+        bank.update_question(
+            PLUGIN_ID, created["id"],
+            {"taxonomy": {"exam_point_ids": [], "knowledge_point_ids": []}},
+        )
+        report = bank.import_questions(PLUGIN_ID, exported, mode="upsert")
+        self.assertEqual(0, report["dropped_knowledge"])
+        restored = bank.get_question(PLUGIN_ID, created["id"])
+        self.assertEqual([exam_code], restored["taxonomy"]["exam_point_ids"])
+        self.assertEqual([knowledge_code], restored["taxonomy"]["knowledge_point_ids"])
+
+        # 旧文档的 topic_ids / exam_direction_ids 仍能恢复考点，且不误删知识点。
+        bank.update_question(
+            PLUGIN_ID, created["id"], {"taxonomy": {"exam_point_ids": []}}
+        )
+        legacy = json.loads(json.dumps(exported))
+        legacy[0]["taxonomy"].pop("exam_point_ids", None)
+        legacy[0]["taxonomy"]["exam_direction_ids"] = [exam_code]
+        legacy[0]["taxonomy"].pop("knowledge_point_ids", None)
+        bank.import_questions(PLUGIN_ID, legacy, mode="upsert")
+        restored = bank.get_question(PLUGIN_ID, created["id"])
+        self.assertEqual([exam_code], restored["taxonomy"]["exam_point_ids"])
+        self.assertEqual([knowledge_code], restored["taxonomy"]["knowledge_point_ids"])
+
+
 class DashboardAndTransferTest(_EngineCase):
     def test_dashboard_and_heatmap_share_the_engine_counts(self) -> None:
         self._create(_doc("看板题一：$1+1=2$。"))
