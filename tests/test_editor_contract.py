@@ -633,8 +633,59 @@ class EditorMetaStripContractTest(unittest.TestCase):
         self.assertIn("TYPE_LABELS[type]", strip)
         self.assertNotIn("scoreText", strip, "题库已去掉分值，只读条不许再画")
         self.assertNotIn("data.score", strip, "题库已去掉分值，只读条不许再读")
-        self.assertIn("DIFFICULTY_LABELS[difficulty]", strip)
+        self.assertIn('difficulty ? (DIFFICULTY_LABELS[difficulty] || difficulty) : "—"', strip,
+                      "字典没到就显示占位，只有字典里有的 code 才显示名称")
         self.assertIn('strip.setAttribute("role", "note")', strip)
+
+    def test_01b_difficulty_names_come_from_the_engine_dictionary(self) -> None:
+        """难度只剩一个真源：dict_difficulties；本地不许留任何名称、兜底或 L1–L5 写死表。"""
+        core = read("core_state.js")
+        js = read("plugin.js")
+        engine = read("ui_engine_meta.js")
+        for foreign in ("L1 概念理解", "L2 基础运算", "L3 性质应用", "L4 综合应用", "L5 探究创新"):
+            self.assertNotIn(foreign, core, "难度名称必须完全来自 dict_difficulties")
+        self.assertIn("var DIFFICULTY_VALUES = [];", core,
+                      "字典没回来前 code 表必须为空，不许写死 L1–L4")
+        self.assertIn("var DIFFICULTY_LABELS = {};", core)
+        self.assertIn('hostCall("bank.engine_meta", {})', engine)
+        self.assertIn("coreState.DIFFICULTY_VALUES.length = 0", engine,
+                      "引擎返回几档就重建几档（含 L5），顺序按库里的 sort_order")
+        self.assertIn("coreState.DIFFICULTY_VALUES.push(code)", engine)
+        self.assertIn("coreState.DIFFICULTY_LABELS[code]", engine,
+                      "引擎返回的 name 要就地覆盖空表，meta strip 与下拉共用同一份引用")
+        self.assertIn("refreshPreferences();", engine)
+        self.assertIn("renderAll();", engine,
+                      "字典晚到后要重画渲染栏，不能继续显示占位")
+        self.assertIn("uiEngineMeta.load();", js)
+        save = read("core_save.js")
+        self.assertIn("difficultyCode(meta.difficulty)", save)
+        self.assertNotIn('? meta.difficulty : "L1"', save,
+                         "字典晚到前不得把已有 L5 悄悄降成 L1")
+        selection = read("core_selection.js")
+        self.assertIn('String(question.difficulty || "").trim() || DIFFICULTY_VALUES[0] || ""',
+                      selection)
+        settings = read("ui_settings.js")
+        self.assertIn('pending.textContent = saved;', settings,
+                      "录题偏好里未识别的旧 code 也只原样显示 code，不翻成库外名称")
+
+    def test_01c_narrow_panel_and_caret_stay_usable(self) -> None:
+        """三格等分自适应；待审核不许折行；所有可编辑面光标固定墨色。"""
+        css = read("plugin.css")
+        grid = css_rule(css, ".ep-head-grid")
+        self.assertIn("flex-wrap: wrap", grid)
+        mini = css_rule(css, ".ep-mini")
+        self.assertIn("flex-direction: column", mini)
+        self.assertIn("flex: 1 1 86px", mini)
+        self.assertNotIn("flex: 0 0 84px", mini, "三格不许再按固定宽度写死")
+        badge = css_rule(css, ".ep-badge")
+        self.assertIn("white-space: nowrap", badge)
+        self.assertIn("flex: 0 0 auto", badge)
+        self.assertIn("caret-color: #111111 !important", css,
+                      "白/透明光标必须被统一收口")
+        self.assertIn("caret-color: #000000 !important", css,
+                      "聚焦态再用纯黑实心光标，避免系统反色")
+        self.assertIn("color-scheme: light", css,
+                      "浅色页面要锁死原生控件配色，系统深色模式不许把光标刷白")
 
     def test_04_render_has_no_self_invented_numbering(self) -> None:
         """题号完全以原卷为准：渲染区不许再按数组下标补 ``1. 2. 3.``。"""
@@ -882,27 +933,29 @@ class EditorPanelTest(unittest.TestCase):
         js = read("plugin.js")
         check = js[js.index("function validateForSave("):js.index("  function saveItem(")]
         for required in ("parsed.errors", "doc.stem", "choice_keys", "STEM_MAX",
-                         "meta.year", "TOPIC_LIMIT"):
+                         "meta.year", "EXAM_POINT_LIMIT"):
             self.assertIn(required, check, f"保存前校验缺少 {required}")
         self.assertIn("单选题答案只能有一个字母", check)
         self.assertIn("多选题答案至少两个字母", check)
         self.assertIn("return problems", check)
 
     def test_09_topics_are_loaded_lazily_and_mount_is_capped(self) -> None:
-        """考向大纲树已下线（UI 极致瘦身令 2026-11-02）：懒加载只剩幽灵胶囊这一条路。"""
+        """考点大纲树已下线（UI 极致瘦身令 2026-11-02）：懒加载只剩幽灵胶囊这一条路。"""
         js = read("plugin.js")
         html = read("index.html")
         for gone in ("function topicNode(", "function loadChildren(",
                      "function loadTopicRoots(", 'id="epTopicTree"', ".ep-tree",
                      ".ep-topic-expander"):
-            self.assertNotIn(gone, js + html, f"{gone} 已随考向大纲树退场")
-        self.assertIn('ctx.hostCall("bank.engine_directions", { q: query, limit: GHOST_TOPIC_LIMIT })', js,
-                      "考向候选直查引擎的 dim_exam_directions，不再按层爬旧大纲")
-        self.assertIn('ctx.hostCall("bank.engine_knowledge", { q: query, limit: GHOST_TOPIC_LIMIT })', js,
+            self.assertNotIn(gone, js + html, f"{gone} 已随考点大纲树退场")
+        self.assertIn("ctx.hostCall(\"bank.engine_exam_points\", payload)", js,
+                      "考点候选直查引擎的 dim_exam_points，不再按层爬旧大纲")
+        self.assertIn("ctx.hostCall(\"bank.engine_knowledge\", payload)", js,
                       "知识点候选同样来自引擎的 dim_knowledge_points")
-        self.assertIn("var TOPIC_LIMIT = 8", js)
-        toggle = fn_body(js, "toggleTopic")
-        self.assertIn("ids.length >= TOPIC_LIMIT", toggle, "挂载数量必须有上限")
+        self.assertIn("payload.subject_id = subjectId", js,
+                      "候选必须按当前学科收口，不许混出别科条目")
+        self.assertIn("var EXAM_POINT_LIMIT = 8", js)
+        toggle = fn_body(js, "toggleExamPoint")
+        self.assertIn("ids.length >= EXAM_POINT_LIMIT", toggle, "挂载数量必须有上限")
         self.assertIn("先摘掉一个。", toggle)
 
     def test_10_meta_and_receipts_are_host_held_drafts(self) -> None:
@@ -2356,12 +2409,14 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         # 回车取第一条（候选与高亮都在响应式状态里）
         self.assertIn("if (ui[kind].items.length) {", js)
         self.assertIn("pickGhostItem(kind, ui[kind].active >= 0 ? ui[kind].active : 0);", js)
-        # 候选来自引擎单表：考向查 dim_exam_directions，知识点查 dim_knowledge_points。
-        self.assertIn("hostCall(\"bank.engine_directions\", { q: query, limit: GHOST_TOPIC_LIMIT })", js)
-        self.assertIn("hostCall(\"bank.engine_knowledge\", { q: query, limit: GHOST_TOPIC_LIMIT })", js)
+        # 候选来自引擎单表：考点查 dim_exam_points，知识点查 dim_knowledge_points。
+        self.assertIn("hostCall(\"bank.engine_exam_points\", payload)", js)
+        self.assertIn("hostCall(\"bank.engine_knowledge\", payload)", js)
+        self.assertIn("payload.subject_id = subjectId", js,
+                      "当前学科名要换成 subject_id 再查字典")
         # 宿主每 10 秒最多放 80 个请求：候选条数有上限。
-        self.assertIn("var GHOST_TOPIC_LIMIT = 8;", js)
-        self.assertIn("rows.slice(0, GHOST_TOPIC_LIMIT)", js)
+        self.assertIn("var GHOST_EXAM_POINT_LIMIT = 8;", js)
+        self.assertIn("rows.slice(0, GHOST_EXAM_POINT_LIMIT)", js)
         # 打字别一口一个请求：等手停下来再查。
         self.assertIn("var GHOST_SEARCH_DELAY_MS = 180;", js)
         # UI 极致瘦身令（2026-11-02）：空胶囊是唯一的「这里能点」提示，移出鼠标只许睡回去
@@ -2446,7 +2501,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         tags = fn_body(js, "loadTags")
         self.assertIn("if (seq !== tagMenuSeq) return [];", tags)
         self.assertIn("ghostState.tag.seq !== seq", js)
-        self.assertIn("ghostState.topic.seq !== seq", js)
+        self.assertIn("ghostState.examPoint.seq !== seq", js)
 
     def test_13_the_machine_only_text_does_not_take_up_the_dock(self) -> None:
         """置信度占位与指标挂载点只给机器看：不许占段三的高度。"""
@@ -2714,9 +2769,9 @@ class EditorBusinessSettingsTest(unittest.TestCase):
     def test_04_preset_difficulty_is_the_default_for_new_questions(self) -> None:
         js = read("ui_panel.js")
         self.assertIn("presetDifficulty()", js)
-        self.assertIn('difficulty: d.difficulty || presetDifficulty() || "L1"', js,
-                      "识别没给难度时必须先落老师预设")
-        self.assertIn("merged.difficulty || presetDifficulty() || \"L1\"", js)
+        self.assertIn('difficulty: d.difficulty || presetDifficulty() || DIFFICULTY_VALUES[0] || ""', js,
+                      "识别没给难度时必须先落老师预设，再退字典第一档（不写死 L1）")
+        self.assertIn('merged.difficulty || presetDifficulty() || DIFFICULTY_VALUES[0] || ""', js)
 
     def test_05_autosave_toggle_guards_the_idle_save(self) -> None:
         js = read("ui_batches.js")

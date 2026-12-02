@@ -128,7 +128,7 @@
   "answer": { "kind": "choice", "choice_keys": ["A"], "final": "A" },
   "solution": "解析（Markdown + LaTeX）",
   "grade": "高一",
-  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "topic_ids": ["tp_kx..."] },
+  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "exam_point_ids": ["tp_kx..."] },
   "source": { "paper_title": "...", "question_no": "12", "year": 2024, "region": "黑吉辽", "body": "三省六校", "scene_type": "校考题", "exam_type": "高三联考", "school_id": "sch_xxx", "school_ids": ["sch_xxx"] },
   "images": ["/static/uploads/xxx.png"],
   "extensions": { "org.example.yourplugin": { "...": "私有数据只放这里，键用反向域名" } },
@@ -196,8 +196,8 @@ result：落库后的完整题目。宿主随后广播 `system.question_updated`
 payload：`{"id": "q_...", "question": {补丁字段, "clear_flags": ["answer_absent"]}, "sources": [...]}`。
 只接受题目内容补丁与清除审核标记。来源卷与标签这轮起可改：`question.source` 是主来源，
 显式传 `null` 表示清空主来源；`sources`（可选）是额外原卷，**给了就整组重挂**（空数组 = 只留主来源），
-不给则保持原挂载。`question.taxonomy` 同样整组重挂：`topic_ids` 之外可带
-`textbook` / `chapter` / `section` 名称，没挂考向时这三个名字会随题保留。
+不给则保持原挂载。`question.taxonomy` 同样整组重挂：`exam_point_ids`（旧版字段名 `topic_ids` 仍可读入）之外可带
+`textbook` / `chapter` / `section` 名称，没挂考点时这三个名字会随题保留。
 result：更新后的完整题目；宿主广播 `system.question_updated`（`action:"update"`）。
 
 ### 2.8 `bank.delete` — 删除题目（活跃公共题库，需 `questions:write`）
@@ -217,9 +217,9 @@ result：
   "total": 18, "parent_id": "tp_bo..." }
 ```
 
-`layer` ∈ `textbook`（册）/ `chapter`（章）/ `section`（节）/ `topic`（考向）。
+`layer` ∈ `textbook`（册）/ `chapter`（章）/ `section`（节）/ `topic`（考点）。
 
-### 2.10 `bank.topic_notes` — 考向教研笔记（活跃公共题库）
+### 2.10 `bank.topic_notes` — 考点教研笔记（活跃公共题库）
 
 payload：`{"topic_id": "tp_kx..."}`。result：
 
@@ -407,8 +407,8 @@ payload = { command_id, context, from, trace }
 | ✍ `POST /api/bank/plugins/{plugin_id}/questions` | 新增：`{"question": {...}, "sources": [...]}` → 201 |
 | ✍ `PATCH /api/bank/plugins/{plugin_id}/questions/{question_id}` | 审核回写：`{"question": {..., "clear_flags": [...], "source": {...}\|null}, "sources": [...]}` |
 | ✍ `DELETE /api/bank/plugins/{plugin_id}/questions/{question_id}` | 删题（级联摘关联、保留共享节点） |
-| `GET /api/bank/plugins/{plugin_id}/topics?parent_id=&q=&textbook_id=` | 大纲树懒展开；根层与搜索按教材版本过滤，考向并集照常出现 |
-| `GET /api/bank/plugins/{plugin_id}/topics/{topic_id}/notes` | 考向教研笔记 |
+| `GET /api/bank/plugins/{plugin_id}/topics?parent_id=&q=&textbook_id=` | 大纲树懒展开；根层与搜索按教材版本过滤，考点并集照常出现 |
+| `GET /api/bank/plugins/{plugin_id}/topics/{topic_id}/notes` | 考点教研笔记 |
 | `GET /api/bank/plugins/{plugin_id}/review?flag=&page=&page_size=` | 待审队列 |
 | `GET /api/bank/plugins/{plugin_id}/random?...筛选同 list` | 随机一题（无匹配 404） |
 | `GET /api/bank/export` | 导出当前工作区题库为标准交换包 `.json`（`Content-Disposition: attachment`；`{format, format_version, schema_version, exported_at, plugin_id, count, questions}`） |

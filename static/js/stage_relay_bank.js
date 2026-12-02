@@ -9,7 +9,7 @@
 
   function create(deps) {
     var ID_RE = deps.ID_RE;
-    var TOPIC_ID_RE = deps.TOPIC_ID_RE;
+    var EXAM_POINT_ID_RE = deps.EXAM_POINT_ID_RE;
     var bankProviderBase = deps.bankProviderBase;
     var emit = deps.emit;
     var fetchJson = deps.fetchJson;
@@ -100,15 +100,15 @@
       return true;
     }
 
-    if (method === "bank.engine_directions" || method === "bank.engine_knowledge") {
+    if (method === "bank.engine_exam_points" || method === "bank.engine_knowledge") {
       var engineParams = new URLSearchParams();
       var engineQuery = textValue(payload, "q", 100);
       if (engineQuery) engineParams.set("q", engineQuery);
       engineParams.set("limit", String(intValue(payload, "limit", 20, 1, 60)));
       var engineSubject = intValue(payload, "subject_id", 0, 0, 9999);
       if (engineSubject) engineParams.set("subject_id", String(engineSubject));
-      var enginePath = method === "bank.engine_directions"
-        ? "/api/bank/engine/exam-directions"
+      var enginePath = method === "bank.engine_exam_points"
+        ? "/api/bank/engine/exam-points"
         : "/api/bank/engine/knowledge-points";
       fetchJson(enginePath + "?" + engineParams.toString()).then(done, fail);
       return true;
@@ -292,8 +292,8 @@
       params.set("chapter", filterValue(payload, "chapter", 64));
       params.set("textbook", filterValue(payload, "textbook", 64));
       var topic = textValue(payload, "topic", 20);
-      if (topic && !TOPIC_ID_RE.test(topic)) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考向节点 id 不合法" });
+      if (topic && !EXAM_POINT_ID_RE.test(topic)) {
+        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考点节点 id 不合法" });
         return true;
       }
       if (topic) params.set("topic", topic);
@@ -324,8 +324,8 @@
       if (randomSearch) randomParams.set("q", randomSearch);
       var randomTopic = textValue(payload, "topic", 20);
       if (randomTopic) {
-        if (!TOPIC_ID_RE.test(randomTopic)) {
-          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考向节点 id 不合法" });
+        if (!EXAM_POINT_ID_RE.test(randomTopic)) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考点节点 id 不合法" });
           return true;
         }
         randomParams.set("topic", randomTopic);
@@ -337,7 +337,7 @@
     if (method === "bank.topics") {
       var topicParams = new URLSearchParams();
       var parentId = textValue(payload, "parent_id", 20);
-      if (parentId && !TOPIC_ID_RE.test(parentId)) {
+      if (parentId && !EXAM_POINT_ID_RE.test(parentId)) {
         replyHost(tab, message, false, { code: "BAD_REQUEST", message: "大纲节点 parent_id 不合法" });
         return true;
       }
@@ -350,8 +350,8 @@
 
     if (method === "bank.topic_notes") {
       var noteTopic = textValue(payload, "topic_id", 20);
-      if (!TOPIC_ID_RE.test(noteTopic)) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考向节点 topic_id 不合法" });
+      if (!EXAM_POINT_ID_RE.test(noteTopic)) {
+        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考点节点 topic_id 不合法" });
         return true;
       }
       fetchJson(sharedBase + "/topics/" + encodeURIComponent(noteTopic) + "/notes").then(done, fail);

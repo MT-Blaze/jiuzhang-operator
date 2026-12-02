@@ -59,8 +59,8 @@
 | 31 | 已实现 | 答案空、解析非空时只从末段「故答案为／故选／综上／因此」摘；无收口或互相矛盾留空 | `answer_forms.py:283`；`scan_text.py:311` | `test_answer_forms`；`test_scan_text` |
 | 32 | 登记不做（既定裁决） | 模型配置面已定 7 链路单道、单源继承；不另立解题槽选择器，避免配置面分裂 | `app/core/ai/platform/center.py:35`；`ingest/model_prefs.py` | — |
 | 33 | 登记不做（既定裁决） | 同上：三槽拆分与 7 链路单道冲突，维持单源继承 | `app/core/ai/platform/center.py:35` | — |
-| 34 | 登记不做（既定裁决） | 考向树已下线，自动打考向没有可落的树；强行做会复活已砍能力 | 标准表 34 行；`ui_topics.js` 不在线 | — |
-| 35 | 登记不做（既定裁决） | 考向树已下线（`ui_topics.js:5`），逐级下钻无依据 | `plugins/org.jiuzhang.editor/dist/ui_topics.js:5` | — |
+| 34 | 登记不做（既定裁决） | 考点树已下线，自动打考点没有可落的树；强行做会复活已砍能力 | 标准表 34 行；`ui_topics.js` 不在线 | — |
+| 35 | 登记不做（既定裁决） | 考点树已下线（`ui_topics.js:5`），逐级下钻无依据 | `plugins/org.jiuzhang.editor/dist/ui_topics.js:5` | — |
 | 37 | 暂缓（实测欠账） | 思考档位默认值要按题型分桶实测准确率／耗时；本卡无出网，登记实测欠账，与 #20 同批 | `app/core/ai/platform/client.py:63` | — |
 | 38 | 登记不做 | 标准表 38 行已自标「范围外登记」；成品库不在本次录题链路范围 | `docs/question-cutting-pipeline.md` 标准表 38 行；`org.jiuzhang.paper-gen` | — |
 | 40 | 暂缓（待 UI 卡，需目验） | 收样按钮与私有抽屉未见实现；需插件卡定入口与存储 | `plugins/org.jiuzhang.editor/dist/ui_approve.js`（无收样动作） | — |

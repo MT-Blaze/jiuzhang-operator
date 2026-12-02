@@ -85,7 +85,7 @@ def _doc(question_id: str, *, stem: str, qtype: str = "single_choice",
     if solution is not None:
         document["solution"] = solution
     if taxonomy:
-        document["taxonomy"] = {"topic_ids": taxonomy}
+        document["taxonomy"] = {"exam_point_ids": taxonomy}
     if images:
         document["images"] = images
     return document
@@ -162,7 +162,7 @@ class DedupeCase(unittest.TestCase):
             subject = int(con.execute(
                 "SELECT id FROM dict_subjects ORDER BY id LIMIT 1").fetchone()[0])
             con.executemany(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order, subject_id)"
+                "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
                 " VALUES (?, ?, ?, ?, ?)",
                 [(9001, "不等式性质", KX_A, 0, subject),
                  (9002, "对数比较", KX_B, 1, subject),
@@ -290,7 +290,7 @@ class ScanTest(DedupeCase):
         self.assertEqual(first["answer"]["choice_keys"], ["A"])
         self.assertEqual(first["difficulty"], "L2")
         self.assertEqual(first["source"]["paper_title"], "2026 级高一期中")
-        self.assertEqual(first["taxonomy"]["topic_ids"], [KX_A])
+        self.assertEqual(first["taxonomy"]["exam_point_ids"], [KX_A])
         self.assertIn("org.jiuzhang.editor", first["extensions"])
 
     def test_10_differing_fields_lights_up_every_real_difference(self) -> None:
@@ -348,8 +348,8 @@ class MergeTest(DedupeCase):
             with self.assertRaises(BankNotFound):
                 self._row(copy_id)
         kept = self._row(self.q("q_dup00001"))
-        self.assertEqual(kept["taxonomy"]["topic_ids"], [KX_A, KX_B, KX_C],
-                         "副本独有的考向要搬到保留项上，且排在原挂载之后")
+        self.assertEqual(kept["taxonomy"]["exam_point_ids"], [KX_A, KX_B, KX_C],
+                         "副本独有的考点要搬到保留项上，且排在原挂载之后")
         sources = self.bank.question_sources(PLUGIN_ID, self.q("q_dup00001"))["items"]
         self.assertEqual({(item["paper_title"], item["question_no"]) for item in sources},
                          {("2026 级高一期中", "1"), ("2025 级高一期末", "7")},

@@ -9,7 +9,7 @@
 
 1. ``/api/plugins``：12 条命令、四类命名空间（data/input/output/process）、requires_user 标记、说明与参数 schema 同源；
 2. ``command.list`` 从调用方 iframe 查表：每条都带 description / params_schema / returns；
-3. 三条数据命令（统计/检索/考向）经宿主转发到引擎 iframe 真执行，返回摘要而不是
+3. 三条数据命令（统计/检索/考点）经宿主转发到引擎 iframe 真执行，返回摘要而不是
    ``COMMAND_HEADLESS``；
 4. 录题命令用数据库行号冒充题目 id：插件按 ``q_`` 公开 id 口径拒绝；
 5. 高副作用命令（保存当前题目）先弹确认卡，点「拒绝」回 ``COMMAND_DENIED``；
@@ -419,7 +419,7 @@ def run(tag: str) -> dict:
         runs = (stats_run, search_run, topics_run)
         search_items = search.get("items") if isinstance(search.get("items"), list) else []
         topics_items = topics.get("items") if isinstance(topics.get("items"), list) else []
-        check("11 三条数据命令经宿主转发到引擎 iframe 真执行（统计/检索/考向）",
+        check("11 三条数据命令经宿主转发到引擎 iframe 真执行（统计/检索/考点）",
               all(run.get("ok") is True for run in runs)
               and all((run.get("error") or {}).get("code") != "COMMAND_HEADLESS" for run in runs)
               and type(stats.get("total")) is int

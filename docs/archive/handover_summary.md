@@ -69,7 +69,7 @@
 ### 关键数据事实
 
 - 引擎库：`data/banks/org.jiuzhang.bank-engine.v2.db`，user_version=10，40 表。
-- 教材版本 196、教材册 479、章节 3519、知识点 11388、考向 567、学校 347。
+- 教材版本 196、教材册 479、章节 3519、知识点 11388、考点 567、学校 347。
 - 版本→学段过滤仍走 `dao_dimensions.list_textbook_versions(stage=...)`，
   数据已保证：每个版本声明的每个学段都有至少一册锚点。
 

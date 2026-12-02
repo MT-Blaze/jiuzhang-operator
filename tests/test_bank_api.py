@@ -89,7 +89,7 @@ def _document(index: int, grade: str, difficulty: str, outline: dict | None = No
             "chapter": outline["chapter_name"],
             "section": outline["section_name"],
             "topic": outline["kx_name"],
-            "topic_ids": [outline["kx"], outline["kx2"]],
+            "exam_point_ids": [outline["kx"], outline["kx2"]],
         }
     # 每 17 题造一道带灌库审核标记的题，供「待审任务」页签取数
     if index % 17 == 3:
@@ -101,9 +101,9 @@ def _document(index: int, grade: str, difficulty: str, outline: dict | None = No
 
 
 def _seed_outline(db_path: Path) -> dict:
-    """v15 维度表里造 册→章→节→双考向；第一题挂双考向的 taxonomy 由导入文档带入。
+    """v15 维度表里造 册→章→节→双考点；第一题挂双考点的 taxonomy 由导入文档带入。
 
-    副考向是刻意留的：读路径少回传一个挂载，插件「读—改—写」就会静默摘掉它，
+    副考点是刻意留的：读路径少回传一个挂载，插件「读—改—写」就会静默摘掉它，
     只有一题两挂的夹具才能把这条底线测出来。
     """
     outline = {
@@ -121,7 +121,7 @@ def _seed_outline(db_path: Path) -> dict:
     con = sqlite3.connect(db_path)
     try:
         for table in ("question_exam_map", "question_knowledge_map", "knowledge_exam_map",
-                      "chapter_knowledge_map", "legacy_textbook_map", "dim_exam_directions",
+                      "chapter_knowledge_map", "legacy_textbook_map", "dim_exam_points",
                       "dim_textbook_chapters", "dim_textbooks", "dim_textbook_versions"):
             con.execute("DELETE FROM " + table)
         subject_id = int(con.execute(
@@ -155,7 +155,7 @@ def _seed_outline(db_path: Path) -> dict:
             (90000005, outline["kx2_name"], outline["kx2"]),
         ):
             con.execute(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order,"
+                "INSERT INTO dim_exam_points (id, name, code, sort_order,"
                 " subject_id, chapter_id) VALUES (?, ?, ?, 0, ?, 90000003)",
                 (row_id, name, code, subject_id),
             )
@@ -220,7 +220,7 @@ def _legacy_fixture_documents(fixture: Path) -> list[dict]:
             children.setdefault(parent, []).append(topic_id)
 
     def kx_under(node_id: str) -> list[str]:
-        """旧库允许题挂章/节：v15 只认考向，按子树展开；叶子节用其补挂的考向编码。"""
+        """旧库允许题挂章/节：v15 只认考点，按子树展开；叶子节用其补挂的考点编码。"""
         result: list[str] = []
         stack = [node_id]
         while stack:
@@ -245,16 +245,16 @@ def _legacy_fixture_documents(fixture: Path) -> list[dict]:
                 raw_tags = value.get("tags")
                 if isinstance(raw_tags, list):
                     tags = [str(item) for item in raw_tags]
-        topic_ids: list[str] = []
+        exam_point_ids: list[str] = []
         for topic_id in topic_by_question.get(str(row["id"]), []):
             if topic_id not in topics:
                 continue
-            topic_ids.extend(
+            exam_point_ids.extend(
                 [topic_id] if topic_id.startswith("tp_kx") else kx_under(topic_id)
             )
-        topic_ids = list(dict.fromkeys(topic_ids))[:8]
-        if topic_ids:
-            taxonomy["topic_ids"] = topic_ids
+        exam_point_ids = list(dict.fromkeys(exam_point_ids))[:8]
+        if exam_point_ids:
+            taxonomy["exam_point_ids"] = exam_point_ids
         raw_options = wire.loads(row["options"] or "[]")
         options = []
         for item in raw_options if isinstance(raw_options, list) else []:
@@ -324,7 +324,7 @@ def _legacy_fixture_documents(fixture: Path) -> list[dict]:
 
 
 def _seed_legacy_outline(db_path: Path, fixture: Path) -> None:
-    """把夹具的 5 册/18 章/84 节/594 考向搬进 v15 维度表。"""
+    """把夹具的 5 册/18 章/84 节/594 考点搬进 v15 维度表。"""
     legacy = sqlite3.connect(fixture)
     legacy.row_factory = sqlite3.Row
     try:
@@ -336,7 +336,7 @@ def _seed_legacy_outline(db_path: Path, fixture: Path) -> None:
     con = sqlite3.connect(db_path)
     try:
         for table in ("question_exam_map", "question_knowledge_map", "knowledge_exam_map",
-                      "chapter_knowledge_map", "legacy_textbook_map", "dim_exam_directions",
+                      "chapter_knowledge_map", "legacy_textbook_map", "dim_exam_points",
                       "dim_textbook_chapters", "dim_textbooks", "dim_textbook_versions"):
             con.execute("DELETE FROM " + table)
         subject_id = int(con.execute(
@@ -396,7 +396,7 @@ def _seed_legacy_outline(db_path: Path, fixture: Path) -> None:
                     (chapter_id, str(row["name"]), f"legacy_chapter_{chapter_order}",
                      int(row["sort_order"] or 0), parent_book, parent),
                 )
-        direction_order = 0
+        exam_point_order = 0
         seen_names: set[str] = set()
         parent_of = {str(row["id"]): str(row["parent_id"] or "") for row in rows}
         with_kx: set[str] = set()
@@ -411,19 +411,19 @@ def _seed_legacy_outline(db_path: Path, fixture: Path) -> None:
             topic_id = str(row["id"])
             if not topic_id.startswith("tp_kx"):
                 continue
-            direction_order += 1
+            exam_point_order += 1
             name = str(row["name"])
             if name in seen_names:
-                name = f"{name}·{direction_order}"
+                name = f"{name}·{exam_point_order}"
             seen_names.add(name)
             con.execute(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order,"
+                "INSERT INTO dim_exam_points (id, name, code, sort_order,"
                 " subject_id, chapter_id) VALUES (?, ?, ?, ?, ?, ?)",
-                (73000000 + direction_order, name, topic_id,
+                (73000000 + exam_point_order, name, topic_id,
                  int(row["sort_order"] or 0), subject_id,
                  chapter_map.get(str(row["parent_id"] or ""))),
             )
-        # 旧库允许把题直接挂在没有子考向的节上：v15 题只能挂考向，给这类叶子节补一条考向。
+        # 旧库允许把题直接挂在没有子考点的节上：v15 题只能挂考点，给这类叶子节补一条考点。
         fallback_order = 0
         for row in rows:
             topic_id = str(row["id"])
@@ -435,7 +435,7 @@ def _seed_legacy_outline(db_path: Path, fixture: Path) -> None:
                 name = f"{name}·节{fallback_order}"
             seen_names.add(name)
             con.execute(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order,"
+                "INSERT INTO dim_exam_points (id, name, code, sort_order,"
                 " subject_id, chapter_id) VALUES (?, ?, ?, ?, ?, ?)",
                 (74000000 + fallback_order, name, topic_id,
                  int(row["sort_order"] or 0), subject_id, chapter_map[topic_id]),
@@ -603,7 +603,7 @@ class BankApiContractTest(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_list_and_random_by_topic_subtree(self) -> None:
-        """点册/考向都要能取到挂在末级节点上的题，且出参 taxonomy 来自路径树。"""
+        """点册/考点都要能取到挂在末级节点上的题，且出参 taxonomy 来自路径树。"""
         status, data = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions?" + self._query(topic=self.outline["book"])
         )
@@ -611,8 +611,8 @@ class BankApiContractTest(unittest.TestCase):
         self.assertEqual(data["total"], 1)
         item = data["items"][0]
         self.assertEqual(item["id"], "q_test_000001")
-        self.assertEqual(item["taxonomy"]["topic_ids"], [self.outline["kx"], self.outline["kx2"]],
-                         "读路径必须把主考向之外的副挂载一并回传（副考向排在主考向之后）")
+        self.assertEqual(item["taxonomy"]["exam_point_ids"], [self.outline["kx"], self.outline["kx2"]],
+                         "读路径必须把主考点之外的副挂载一并回传（副考点排在主考点之后）")
         self.assertEqual(item["taxonomy"]["textbook"], "人教A版·必修第一册")
         self.assertEqual(item["taxonomy"]["section"], "1.1 集合的概念")
 
@@ -682,21 +682,21 @@ class BankApiContractTest(unittest.TestCase):
             f"/api/bank/plugins/{PLUGIN_ID}/questions", "POST",
             {"question": self._editor_question(
                 stem="挂纲失败题：$\\mathbb{R}$ 上的恒等式",
-                taxonomy={"topic_ids": ["tp_kxdeadc0de"]})},
+                taxonomy={"exam_point_ids": ["tp_kxdeadc0de"]})},
             token=True,
         )
         self.assertEqual(status, 422, data)
-        self.assertIn("考向编码不在字典里", wire.dumps(data, ensure_ascii=False))
+        self.assertIn("考点编码不在字典里", wire.dumps(data, ensure_ascii=False))
 
         status, created = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions", "POST",
             {"question": self._editor_question(
                 stem="挂纲成功题：$\\varnothing$ 与 $\\{\\varnothing\\}$ 的区别",
-                taxonomy={"topic_ids": [self.outline["kx"]]})},
+                taxonomy={"exam_point_ids": [self.outline["kx"]]})},
             token=True,
         )
         self.assertEqual(status, 201, created)
-        self.assertEqual(created["taxonomy"]["topic_ids"], [self.outline["kx"]])
+        self.assertEqual(created["taxonomy"]["exam_point_ids"], [self.outline["kx"]])
 
     def test_grade_filter_matches_exactly(self) -> None:
         status, data = self._request(
@@ -1066,7 +1066,7 @@ class BankApiContractTest(unittest.TestCase):
         kx = self.outline["kx"]
         status, created = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions", "POST",
-            {"question": self._rich_choice(taxonomy={"topic_ids": [kx]})}, token=True,
+            {"question": self._rich_choice(taxonomy={"exam_point_ids": [kx]})}, token=True,
         )
         self.assertEqual(status, 201, created)
         qid = created["id"]
@@ -1086,14 +1086,14 @@ class BankApiContractTest(unittest.TestCase):
             self.assertIsNotNone(deleted_at, "v15 删题走软删，deleted_at 必须落时间")
             self.assertEqual(
                 con.execute(
-                    "SELECT COUNT(*) FROM dim_exam_directions WHERE code = ?", (kx,)
+                    "SELECT COUNT(*) FROM dim_exam_points WHERE code = ?", (kx,)
                 ).fetchone()[0], 1, "删一题不得删共享大纲节点")
             self.assertEqual(
                 con.execute(
                     "SELECT COUNT(*) FROM question_exam_map m"
-                    " JOIN dim_exam_directions d ON d.id = m.exam_direction_id"
+                    " JOIN dim_exam_points d ON d.id = m.exam_point_id"
                     " WHERE m.question_id = 'q_test_000001' AND d.code = ?", (kx,)
-                ).fetchone()[0], 1, "原题仍挂在同一考向")
+                ).fetchone()[0], 1, "原题仍挂在同一考点")
         finally:
             con.close()
 
@@ -1214,18 +1214,18 @@ class BankApiContractTest(unittest.TestCase):
                             for item in listed["items"]))
 
     def test_z12_update_can_remount_topics(self) -> None:
-        """考向挂载可由输入端改写：挂上真考向后按该考向取题要捞得到；清空则整组摘掉。"""
+        """考点挂载可由输入端改写：挂上真考点后按该考点取题要捞得到；清空则整组摘掉。"""
         target = "q_test_000002"
         status, before = self._request(f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}")
         self.assertEqual(status, 200)
-        self.assertNotIn("topic_ids", before.get("taxonomy") or {})
+        self.assertNotIn("exam_point_ids", before.get("taxonomy") or {})
 
         status, fixed = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}", "PATCH",
-            {"question": {"taxonomy": {"topic_ids": [self.outline["kx"]]}}}, token=True,
+            {"question": {"taxonomy": {"exam_point_ids": [self.outline["kx"]]}}}, token=True,
         )
         self.assertEqual(status, 200, fixed)
-        self.assertEqual(fixed["taxonomy"]["topic_ids"], [self.outline["kx"]])
+        self.assertEqual(fixed["taxonomy"]["exam_point_ids"], [self.outline["kx"]])
         self.assertEqual(fixed["taxonomy"]["section"], "1.1 集合的概念")
 
         status, listed = self._request(
@@ -1240,27 +1240,27 @@ class BankApiContractTest(unittest.TestCase):
             {"question": {"taxonomy": {}}}, token=True,
         )
         self.assertEqual(status, 200, cleared)
-        self.assertNotIn("topic_ids", cleared.get("taxonomy") or {})
+        self.assertNotIn("exam_point_ids", cleared.get("taxonomy") or {})
         status, after = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions?"
             + self._query(topic=self.outline["kx"], page_size=5)
         )
         self.assertEqual(status, 200)
-        # 摘掉这道题后，该考向子树只剩夹具里预挂的 q_test_000001
+        # 摘掉这道题后，该考点子树只剩夹具里预挂的 q_test_000001
         self.assertEqual(after["total"], 1)
         self.assertEqual([item["id"] for item in after["items"]], ["q_test_000001"])
 
     def test_z12b_secondary_topics_survive_read_modify_write(self) -> None:
-        """读—改—写整圈回来：插件原样回传 taxonomy 时，副考向一个都不许丢。
+        """读—改—写整圈回来：插件原样回传 taxonomy 时，副考点一个都不许丢。
 
         锁的是「读路径只回首个挂载、写路径先 DELETE 再按入参重插」这条静默丢数路径——
-        老师用录题插件改个题干，副考向就该原地蒸发，单靠 z12 那种「只挂一个」的夹具测不出来。
+        老师用录题插件改个题干，副考点就该原地蒸发，单靠 z12 那种「只挂一个」的夹具测不出来。
         """
         target = "q_test_000001"
         both = [self.outline["kx"], self.outline["kx2"]]
         status, before = self._request(f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}")
         self.assertEqual(status, 200)
-        self.assertEqual(before["taxonomy"]["topic_ids"], both)
+        self.assertEqual(before["taxonomy"]["exam_point_ids"], both)
 
         status, saved = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}", "PATCH",
@@ -1268,29 +1268,29 @@ class BankApiContractTest(unittest.TestCase):
             token=True,
         )
         self.assertEqual(status, 200, saved)
-        self.assertEqual(saved["taxonomy"]["topic_ids"], both, "逐字回传后副考向必须还在")
+        self.assertEqual(saved["taxonomy"]["exam_point_ids"], both, "逐字回传后副考点必须还在")
         status, after = self._request(f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}")
-        self.assertEqual(after["taxonomy"]["topic_ids"], both, "重新读取也要是两条")
+        self.assertEqual(after["taxonomy"]["exam_point_ids"], both, "重新读取也要是两条")
 
         status, listed = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions?"
             + self._query(topic=self.outline["kx2"], page_size=10)
         )
         self.assertEqual(status, 200, listed)
-        self.assertIn(target, [item["id"] for item in listed["items"]], "副考向子树要捞得到这道题")
+        self.assertIn(target, [item["id"] for item in listed["items"]], "副考点子树要捞得到这道题")
 
         con = sqlite3.connect(self.seed_path)
         try:
             rows = {
                 str(row[0]) for row in con.execute(
                     "SELECT d.code FROM question_exam_map m"
-                    " JOIN dim_exam_directions d ON d.id = m.exam_direction_id"
+                    " JOIN dim_exam_points d ON d.id = m.exam_point_id"
                     " WHERE m.question_id = ?", (target,)
                 )
             }
         finally:
             con.close()
-        self.assertEqual(rows, set(both), "主副考向都必须留在关系表里，不得被顶掉或复制")
+        self.assertEqual(rows, set(both), "主副考点都必须留在关系表里，不得被顶掉或复制")
 
     # ---------- 军令 #21 任务三：旧题库三条录题路径 + 一题多卷 + 原生上传 ----------
     def test_z15_tags_and_taxonomy_names_round_trip(self) -> None:
@@ -1715,7 +1715,7 @@ class LegacyWideTableSeedTest(unittest.TestCase):
         con = sqlite3.connect(engine_path)
         try:
             self.assertEqual(
-                int(con.execute("PRAGMA user_version").fetchone()[0]), 15
+                int(con.execute("PRAGMA user_version").fetchone()[0]), 16
             )
             self.assertNotIn(
                 "bank_questions",

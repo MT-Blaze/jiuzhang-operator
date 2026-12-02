@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """core-bank v0.8.2 结构迁移的命令行入口（升级实现只在 ``app.core.bank.engine.schema`` 一处）。
 
-user_version 1 → 2：考向改成各教材版本的**并集**（topics 里 tp_kx 不绑版本），
-版本身份另立 textbooks，跨版本归属走 node_topic_map「版本目录节点 → 考向」。
+user_version 1 → 2：考点改成各教材版本的**并集**（topics 里 tp_kx 不绑版本），
+版本身份另立 textbooks，跨版本归属走 node_topic_map「版本目录节点 → 考点」。
 现网只有人教A版，本脚本把它登记为默认版本，并让映射表能独立还原当前这棵树。
 
 用法：
@@ -125,11 +125,11 @@ def main() -> int:
         else:
             print(f"[CHECK] {path.name}")
         print(f"       user_version={report['user_version']} · 题 {report['questions']} · "
-              f"考向 {report['taxonomy']}（并集）· 目录节点 {report['outline_nodes']} · "
+              f"考点 {report['taxonomy']}（并集）· 目录节点 {report['outline_nodes']} · "
               f"新表={report['has_new_tables']} · textbook_id 列={report.get('textbook_id_column')}")
         print(f"       默认版本={report.get('default_textbook')} · 映射行={report.get('map_rows')} · "
               f"还原不出的父子={report.get('tree_reproducible')} · "
-              f"被绑版本的考向={report.get('bound_taxonomy')} · "
+              f"被绑版本的考点={report.get('bound_taxonomy')} · "
               f"无版本归属的目录节点={report.get('unowned_outline')}")
     return 1 if failures else 0
 

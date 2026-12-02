@@ -193,7 +193,7 @@
   var CLEAN_TEXT_MAX = stageCommand.CLEAN_TEXT_MAX;
   var RELAY_MAX_PER_WINDOW = stageCommand.RELAY_MAX_PER_WINDOW;
   var RELAY_METHODS = stageCommand.RELAY_METHODS;
-  var TOPIC_ID_RE = stageCommand.TOPIC_ID_RE;
+  var EXAM_POINT_ID_RE = stageCommand.EXAM_POINT_ID_RE;
   var bankProviderBase = stageCommand.bankProviderBase;
   var executeCommand = stageCommand.executeCommand;
   var hasCapability = stageCommand.hasCapability;
@@ -226,7 +226,7 @@
   var relayModels = stageRelayIo.relayModels; var stageRelayT6 = window.JzoStageRelayT6.create({ fetchJson: fetchJson, intValue: intValue, replyHost: replyHost, textValue: textValue, withWriteToken: withWriteToken }); var relayT6 = stageRelayT6.relayT6; var stageRelayNorm = window.JzoStageRelayNorm.create({ fetchJson: fetchJson, intValue: intValue, replyHost: replyHost, textValue: textValue, withWriteToken: withWriteToken }); var relayNorm = stageRelayNorm.relayNorm;
   var stageRelayBank = window.JzoStageRelayBank.create({
     ID_RE: ID_RE,
-    TOPIC_ID_RE: TOPIC_ID_RE,
+    EXAM_POINT_ID_RE: EXAM_POINT_ID_RE,
     bankProviderBase: bankProviderBase,
     emit: emit,
     fetchJson: fetchJson,

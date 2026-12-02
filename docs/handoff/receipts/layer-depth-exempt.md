@@ -32,7 +32,7 @@
 
 - `tools/audit_code.py:172`：`path.relative_to(root).parts` 用作规则作用域判断（`test-token-leak` 只看 `app/static/plugins/schemas`），**不判深度**。
 - `tools/clean_for_release.py:159`：`len(parts) > 2` 是发版打包路径判据，非目录分层规则。
-- 其余命中均为业务语义（考向层别、UI 浮层、图片位深等），与 §4 深度封顶无关。
+- 其余命中均为业务语义（考点层别、UI 浮层、图片位深等），与 §4 深度封顶无关。
 - `scripts/check-quick-gate.sh` 六项（命名规约／插件三查与依赖方向／插件包结构／索引全等／静态红线／版本单源）**均不含目录深度检查**。
 
 结论：深度封顶≤3 层自始就是纸面铁律，无脚本硬校验；故仅落 AGENTS.md 条款，**不改任何脚本、不补单测**（卡令分支：无脚本即回单写明，不动脚本）。

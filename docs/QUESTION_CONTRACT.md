@@ -37,7 +37,7 @@
 - `options[]`：`key`（A–H）、`content`、可选 `image_ids`（≤4）。
 - `answer`：`kind`（choice/text/expression/proof/unknown）、`choice_keys`、`content`、`final`。
   单选恰好 1 个选项字母，多选 2–8 个；text/expression/proof 必须给 `content`。
-- `taxonomy`：`textbook` / `chapter` / `section` / `topic` / `topic_ids`。
+- `taxonomy`：`textbook` / `chapter` / `section` / `topic` / `exam_point_ids`；旧文档里的 `topic_ids` 仍按考点读入。
 - `source`：年份、地区、主体、学校 ID、场景、考试类型、原卷标题与题号；
   学校名不再作为新写入字段，只存 `school_id` / `school_ids`。
 - `images[]`：`id`、`role`、`uri`（只收 `asset://img_*` 或 `/static/uploads/`）、

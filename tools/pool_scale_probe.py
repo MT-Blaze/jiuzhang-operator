@@ -113,7 +113,7 @@ def doc(stem: str, answer: str = "A") -> dict:
             "solution": "由韦达定理，两根之和为 $5$。", "tags": ["基础"],
             "source": {"paper_title": "S6d 规模探针卷", "question_no": "1", "year": 2024,
                        "exam_type": "一模"},
-            "taxonomy": {"topic": "S6d 考向", "topic_ids": ["t_s6d_scale"]}}
+            "taxonomy": {"topic": "S6d 考点", "exam_point_ids": ["t_s6d_scale"]}}
 
 
 def original_stem(i: int) -> str:

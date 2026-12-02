@@ -738,19 +738,19 @@ frontend = "dist/index.html"
 5. **三态规则是通用契约留底座**：Python 录题路由同步要用三态闸口，问不了沙箱 iframe，所以规则解释器与闸口（`_gate` 不静默）留在底座；模型清单/说明/门槛/勾选全归插件 catalog＋prefs。
 6. **自动分流与重认取席也归目录（T6）**：catalog 可带 `[auto]` 段（`image_seat`/`text_formula_seat`）声明自动分流的默认座；老师在配置页「自动分流默认」改座经 `models.prefs_save` 落 `auto_image_seat`/`auto_text_formula_seat`（选「自动」沿用 `[auto]`）。entry 可声明 `capability = "formula"`：不进识别下拉，只供审核重认与组合路公式座取席。默认座未就绪＝显性失败清单＋人话引导，绝不静默换座。配套宿主转发：`models.vlm_status`（只读安装进度）/`models.vlm_install`（点击发起，写令牌＋questions:write）/`pending.reidentify`（审核重认写口，同权限），实现在 `static/js/stage_relay_t6.js`（整块下架：删该文件＋workspace.html script 行＋stage.js 两处点名）。
 
-### 2.7 多版本教材与考向并集（v0.8.2 地基）
+### 2.7 多版本教材与考点并集（v0.8.2 地基）
 
 主公定调的终极架构：**一个老师的题库要同时挂多套教材目录**。三条硬规则，存储层已把不变量钉进 CHECK：
 
-1. **考向表是并集**：`topics` 里层别为 `tp_kx` 的考向节点**不属于任何教材版本**——
-   `ck_topics_taxonomy_shared CHECK (substr(id,1,5) <> 'tp_kx' OR textbook_id IS NULL)` 直接拒掉「把考向绑版本」。
-   谁有新考向，就往这个池子里加；**同一考向全库只有一行**。
+1. **考点表是并集**：`topics` 里层别为 `tp_kx` 的考点节点**不属于任何教材版本**——
+   `ck_topics_taxonomy_shared CHECK (substr(id,1,5) <> 'tp_kx' OR textbook_id IS NULL)` 直接拒掉「把考点绑版本」。
+   谁有新考点，就往这个池子里加；**同一考点全库只有一行**。
 2. **大纲树是子集视图**：`textbooks` 一行一个教材版本（人教A版 / 苏教版 / 北师大版…），
    `topics` 里 `tp_bo` / `tp_ch` / `tp_se` 是**版本目录节点**，必须带 `textbook_id`；
    左侧大纲树按版本取，取到的就是该版本的子集，不是全库。
 3. **跨版本靠映射表**：`node_topic_map(outline_node_id, topic_id, textbook_id, sort_order)` 是
-   「版本目录节点 → 考向」的多对多。同一考向可以同时出现在人教A版第三章和苏教版第五章下；
-   题目本身**一行都不复制**——题目只经 `question_topics` 指向考向，换版本不改题目、不改题-考向关联。
+   「版本目录节点 → 考点」的多对多。同一考点可以同时出现在人教A版第三章和苏教版第五章下；
+   题目本身**一行都不复制**——题目只经 `question_topics` 指向考点，换版本不改题目、不改题-考点关联。
    两条 CHECK 把方向钉死：`outline_node_id` 只许 `tp_bo/tp_ch/tp_se`，`topic_id` 只许 `tp_kx`。
 
 **接入第二个教材版本的正确姿势**（苏教版来了该做什么，只此一条路）：
@@ -761,11 +761,11 @@ INSERT INTO textbooks (id, name, publisher, edition, is_default, created_at, upd
 INSERT INTO topics (id, parent_id, textbook_id, name, path, …)              -- ② 只加它自己的
      VALUES ('tp_boYYYYYYYY', NULL, 'tb_xxxxxxxx', '必修第一册', …);        --    目录节点
 INSERT INTO node_topic_map (outline_node_id, topic_id, textbook_id, sort_order, created_at)
-     VALUES ('tp_boYYYYYYYY', 'tp_kx…', 'tb_xxxxxxxx', 0, …);               -- ③ 指向既有考向
+     VALUES ('tp_boYYYYYYYY', 'tp_kx…', 'tb_xxxxxxxx', 0, …);               -- ③ 指向既有考点
 ```
 
-**禁止**：复制考向节点、给考向填 `textbook_id`、把题目按版本再录一遍、
-在 `node_topic_map` 里挂「章→章」「节→节」这类非考向目标（CHECK 会拒）。
+**禁止**：复制考点节点、给考点填 `textbook_id`、把题目按版本再录一遍、
+在 `node_topic_map` 里挂「章→章」「节→节」这类非考点目标（CHECK 会拒）。
 
 **结构版本与升级**：`PRAGMA user_version = 2`。老库（v0.6.3 七表）由底座首启就地升级
 （`app/core/bank.py` 的 `upgrade_structure`），也可离线跑 `tools/migrate_bank_v082.py --apply`；
@@ -1287,7 +1287,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 - **数据类型**：`string` 按字计数；`enum` 只接受列出的字面值（中文值逐字匹配）；
   `integer` 不接受字符串数字；`array` 不接受单值；
 - **标识口径**：题目 id 只认标准结构里的 `q_` 公开 id（正则 `^q_[A-Za-z0-9_-]{1,78}$`），
-  考向/大纲节点只认 `tp_` 公开 id。**任何命令都不接受数据库行号（`rowid`）、表名、列名、
+  考点/大纲节点只认 `tp_` 公开 id。**任何命令都不接受数据库行号（`rowid`）、表名、列名、
   SQL 片段、文件路径或环境变量名**——这些不是标准结构的一部分，传了也不会被解释；
 - **风险分级**：`只读`（不落库、不改编辑内容）＜`视图`（只改本插件筛选/排版态）＜
   `写库`（改题目数据）≈`系统动作`（打印/覆盖正在编辑的内容）。`requires_user: true`
@@ -1319,7 +1319,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 | --- | --- | --- | --- | --- |
 | `org.jiuzhang.action.data.bank_stats` | 题库统计 | 无（`{}`） | `{total, grades:[{id,name,count}], difficulties:[{id,name,count}], types:[{id,name,count}], chapters:[{id,name,count}], textbooks:[{id,name,count}]}` | 只读 |
 | `org.jiuzhang.action.data.bank_search` | 题库检索 | `query` string ≤100；`grade` enum `高一/高二/高三`；`difficulty` enum `L1/L2/L3/L4`；`type` enum `single_choice/multiple_choice/fill_blank/solution`；`limit` integer 1–20（缺省 5） | `{total, items:[{id, type, difficulty, stem}]}`；`stem` 截到 120 字，`total` 是命中总数而非返回条数 | 只读 |
-| `org.jiuzhang.action.data.bank_topics` | 考向大纲 | `parent_id` string ≤64；`textbook_id` string ≤64；`search` string ≤60 | `{items:[{id, parent_id, name, layer, has_children, question_count, note_count}]}`；不给 `parent_id` 返回顶层 | 只读 |
+| `org.jiuzhang.action.data.bank_topics` | 考点大纲 | `parent_id` string ≤64；`textbook_id` string ≤64；`search` string ≤60 | `{items:[{id, parent_id, name, layer, has_children, question_count, note_count}]}`；不给 `parent_id` 返回顶层 | 只读 |
 
 - `bank_stats` 的 `grades` 来自来源表（没标注年级的题不计入），`chapters`/`textbooks`
   按大纲子树汇总题量；
@@ -1389,7 +1389,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 5. **结果是摘要，不是全量导出**：官方命令最多回 64 KB；要批量数据请分页走 Host API，
    不要把命令当数据库游标用；
 6. **同一条命令只做声明里的事**：调用方不得假设 `generate_paper` 会顺手导题库、
-   `save_question` 会顺手清标记、`export_paper` 会顺手改考向树。
+   `save_question` 会顺手清标记、`export_paper` 会顺手改考点树。
 
 **9）自查（第三方二开最短路径）。**
 
@@ -1424,7 +1424,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 2. **底层保留键直接拒**：`sql` / `table` / `column` / `rowid` / `db_path` / `path` /
    `file` / `token` / `secret` / `password` / `workspace_id` 等一律不进 `context`；
 3. **公开 id 白名单**：键名形如 `id` / `*_id` / `*_ids` 的值只能是
-   `q_`（题目）/ `tp_`（考向）/ `tb_`（教材）开头的公开 id；数据库行号、纯数字主键
+   `q_`（题目）/ `tp_`（考点）/ `tb_`（教材）开头的公开 id；数据库行号、纯数字主键
    一律按 `CONTEXT_INVALID` 拒绝——**严禁把底层数据库 id 透传过去**；
 4. **类型与边界**：整数不认布尔、数字必须有限、字符串计长（含 `maxLength`）、
    数组计项（含 `maxItems`）、枚举精确匹配；不符合返回 `CONTEXT_INVALID`；

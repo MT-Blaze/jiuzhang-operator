@@ -32,7 +32,7 @@
   的 `format` select（格式一/格式二）——`ui.params.set` 只认清单声明过的 select 键，没这一步格式切换就无通道；
   `bus.subscribe` 5 条（+ `stage.selection` / `system.question_updated`）；根 `plugins.json` 版本与描述逐字同步。
 - 辅助栏（`#epRoot`）四段：**进度与状态**（第 N/M 题、● 待审核/已入库、置信度标「假数据占位」）
-  → **元数据表单**（题型 AI 预填且注明「可人工改」/难度 L1–L4/年级/来源随手填/考向懒展开树/标签）
+  → **元数据表单**（题型 AI 预填且注明「可人工改」/难度 L1–L4/年级/来源随手填/考点懒展开树/标签）
   → **审核动作**（【保存本题】【另存为新题】真可用，【通过入库】【打回修改】【跳过】disabled + `aria-disabled`
   + 话术「下一军令」）→ 双格式切换按钮。辅助栏里 **0 个 textarea、0 个 `.ed-q-block`**（源码与预览一律不回右栏）。
 - 画布：中栏 textarea 打开 `readOnly`；格式二按环境拆框（`.ed-box` / `.ed-box-env` 锁死 `\begin{…}`、`\item`、
@@ -53,7 +53,7 @@
   `org.jiuzhang.core-bank.grade` → `org.jiuzhang.editor` → `org.jiuzhang.legacy`），契约根字段 `grade`
   在写路径上没人读，只交根字段老师填的年级静默丢失。插件保留根字段（契约）并补写
   `extensions["org.jiuzhang.editor"].grade`，与 v1 录题插件同键。
-- 无障碍：考向行/展开钮触控目标 ≥44px，`.ep-chip-x` 用 `::after` 扩热区；写库中按钮 `disabled` + `aria-busy` 同步。
+- 无障碍：考点行/展开钮触控目标 ≥44px，`.ep-chip-x` 用 `::after` 扩热区；写库中按钮 `disabled` + `aria-busy` 同步。
 - 证据：`tests/test_editor_contract.py` 56 条全绿；`test_clean_latex` 9（2 skip）、`test_command_registry` 33、
   `test_plugin_bus_parity` 5、`test_stage_canvas` 27 全绿；真机探针 `tools/editor_probe.py` 重写为 v2 判据，
   **45/45 通过**（`.system_generated/editor_probe/s2-4/probe.json`，控制台与页面错误 0），
@@ -140,7 +140,7 @@
 
 ## 本阶段已改动文件（阶段 2）
 - `plugins/org.jiuzhang.editor/plugin.json`：1.2.0、描述、`ai:invoke`、`ui.controls.format`、subscribe 5 条、三条命令描述改 v2 口径。
-- `plugins/org.jiuzhang.editor/dist/plugin.js`：面板实例整段（表单/考向树/审核动作/状态位）、格式二拆框与重组、
+- `plugins/org.jiuzhang.editor/dist/plugin.js`：面板实例整段（表单/考点树/审核动作/状态位）、格式二拆框与重组、
   `saveItem()` 写库分支、`validateForSave()`、`explainHostError()`、`applyDraftSelection()` 冷启动兜底、
   `consumeReceipts()` 重试 + 画布回显、变式 `data-variant-id`、`questionFromParsed()` 年级双写。
 - `plugins/org.jiuzhang.editor/dist/index.html`：`#epRoot` 辅助栏表单结构（进度/元数据/审核/格式切换）。

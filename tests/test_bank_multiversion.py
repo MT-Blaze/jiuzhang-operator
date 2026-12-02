@@ -2,14 +2,14 @@
 
 v15 不再有 ``topics`` / ``node_topic_map`` 那套 v1 表，版本身份搬到
 ``dim_textbook_versions`` → ``dim_textbooks`` → ``dim_textbook_chapters``，
-考向 ``dim_exam_directions`` 只按学科归并、**不带 textbook_id**，跨版本共享；
+考点 ``dim_exam_points`` 只按学科归并、**不带 textbook_id**，跨版本共享；
 旧 ``tb_`` ID 经 ``legacy_textbook_map`` 稳定换算。守住的底线：
 
-1. **考向是并集**：``dim_exam_directions`` 没有 textbook_id 列，考向不属于任何单一版本；
+1. **考点是并集**：``dim_exam_points`` 没有 textbook_id 列，考点不属于任何单一版本；
 2. **版本目录单挂**：章/节经 ``textbook_id`` 只属于一册，外键与自环 CHECK 生效；
 3. **旧 ID 稳定映射**：``legacy_textbook_map`` 一册一行，重启/迁移不重排；
 4. **v14→v15 升级无损且幂等**：审核字段、扩展表、旧 ID 映射补齐，题目行数不变；
-5. **换教材版本不复制考向**：新版本只加自己的目录与映射行。
+5. **换教材版本不复制考点**：新版本只加自己的目录与映射行。
 
 原用例 → 新用例映射见各测试 docstring。运行：
 ``.venv/Scripts/python.exe -m unittest tests.test_bank_multiversion``
@@ -82,23 +82,23 @@ class MultiversionSchemaTest(unittest.TestCase):
         cls.modules = _engine_modules()
         cls.schema = cls.modules["paths"].schema_path().read_text(encoding="utf-8")
 
-    def test_01_schema_declares_versions_books_chapters_and_union_directions(self) -> None:
-        """原 #01：并集与版本归属由结构声明，考向不带 textbook_id。"""
+    def test_01_schema_declares_versions_books_chapters_and_union_exam_points(self) -> None:
+        """原 #01：并集与版本归属由结构声明，考点不带 textbook_id。"""
         for table in ("dim_textbook_versions", "dim_textbooks",
-                      "dim_textbook_chapters", "dim_exam_directions",
+                      "dim_textbook_chapters", "dim_exam_points",
                       "legacy_textbook_map"):
             self.assertIn(f"CREATE TABLE {table}", self.schema)
-        directions = self.schema.split("CREATE TABLE dim_exam_directions", 1)[1]
-        directions = directions.split(";", 1)[0]
-        self.assertNotIn("textbook_id", directions, "考向是并集，不许绑版本")
+        exam_points = self.schema.split("CREATE TABLE dim_exam_points", 1)[1]
+        exam_points = exam_points.split(";", 1)[0]
+        self.assertNotIn("textbook_id", exam_points, "考点是并集，不许绑版本")
 
-    def test_02_engine_layer_knows_the_v15_tables(self) -> None:
-        """原 #02：结构守卫和版本号认 v15 新表。"""
+    def test_02_engine_layer_knows_the_v16_tables(self) -> None:
+        """原 #02：结构守卫和版本号认 v16 新表。"""
         paths = self.modules["paths"]
         builder = self.modules["builder"]
-        self.assertEqual(paths.SCHEMA_VERSION, 15)
+        self.assertEqual(paths.SCHEMA_VERSION, 16)
         for table in ("dim_textbook_versions", "dim_textbooks", "dim_textbook_chapters",
-                      "dim_exam_directions", "legacy_textbook_map"):
+                      "dim_exam_points", "legacy_textbook_map"):
             self.assertIn(table, builder.BASE_TABLES,
                           f"结构守卫没把 {table} 当必需表，缺表库会被静默打开")
 
@@ -135,14 +135,14 @@ class MultiversionSchemaTest(unittest.TestCase):
                     con.execute(
                         "INSERT INTO legacy_textbook_map (legacy_id, textbook_id)"
                         " VALUES ('tb_bbbbbbbb', 19101)")
-                # 考向编码全局唯一
+                # 考点编码全局唯一
                 con.execute(
-                    "INSERT INTO dim_exam_directions (id, name, code, sort_order, subject_id)"
-                    " VALUES (19301, '共享考向', 'tp_kx00019301', 0, ?)", (subject,))
+                    "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
+                    " VALUES (19301, '共享考点', 'tp_kx00019301', 0, ?)", (subject,))
                 with self.assertRaises(sqlite3.IntegrityError):
                     con.execute(
-                        "INSERT INTO dim_exam_directions (id, name, code, sort_order, subject_id)"
-                        " VALUES (19302, '重复考向', 'tp_kx00019301', 1, ?)", (subject,))
+                        "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
+                        " VALUES (19302, '重复考点', 'tp_kx00019301', 1, ?)", (subject,))
                 con.rollback()
             finally:
                 con.close()
@@ -197,7 +197,7 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertFalse(report.created, "合法 v14 库应原地升级，不该重建")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(15, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(16, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             for table in ("question_extensions", "legacy_textbook_map", "bank_meta"):
@@ -264,8 +264,8 @@ class UpgradeStructureTest(unittest.TestCase):
                 con_migrated.close()
             self.assertEqual(expected, actual, f"{table} 迁移后与新建库结构不一致")
 
-    def test_07_second_textbook_reuses_the_same_directions(self) -> None:
-        """原 #07：新版本接入只加自己的目录与映射，考向零复制。"""
+    def test_07_second_textbook_reuses_the_same_exam_points(self) -> None:
+        """原 #07：新版本接入只加自己的目录与映射，考点零复制。"""
         path = self._fresh()
         con = sqlite3.connect(path)
         con.execute("PRAGMA foreign_keys = ON")
@@ -287,21 +287,21 @@ class UpgradeStructureTest(unittest.TestCase):
                 "INSERT INTO dim_textbook_chapters (id, name, code, sort_order,"
                 " textbook_id, parent_id) VALUES (19202, 'B章', 'test_b_ch1', 0, 19102, NULL)")
             con.execute(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order, subject_id)"
-                " VALUES (19302, '共享考向乙', 'tp_kx00019302', 0, ?)", (subject,))
+                "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
+                " VALUES (19302, '共享考点乙', 'tp_kx00019302', 0, ?)", (subject,))
             con.commit()
             self.assertEqual(19302, con.execute(
-                "SELECT MAX(id) FROM dim_exam_directions").fetchone()[0])
-            # 考向总数由两本教材共享，不随版本增加而复制
+                "SELECT MAX(id) FROM dim_exam_points").fetchone()[0])
+            # 考点总数由两本教材共享，不随版本增加而复制
             self.assertEqual(1, con.execute(
-                "SELECT COUNT(*) FROM dim_exam_directions WHERE code LIKE 'tp_kx000193%'"
+                "SELECT COUNT(*) FROM dim_exam_points WHERE code LIKE 'tp_kx000193%'"
             ).fetchone()[0])
             self.assertEqual([], con.execute("PRAGMA foreign_key_check").fetchall())
         finally:
             con.close()
 
     def test_08_unrecognised_structure_is_backed_up_and_rebuilt(self) -> None:
-        """原 #08：认不出的老库不硬迁，先留备份再按 v15 重建。"""
+        """原 #08：认不出的老库不硬迁，先留备份再按 v16 重建。"""
         path = self.dir / "wide.db"
         con = sqlite3.connect(path)
         con.execute("CREATE TABLE bank_questions (id TEXT PRIMARY KEY, raw TEXT NOT NULL)")
@@ -315,7 +315,7 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertEqual(1, len(backups), "重建前必须留下 .invalid-*.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(15, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(16, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertIn("question_extensions", names)
@@ -336,7 +336,7 @@ class UpgradeStructureTest(unittest.TestCase):
 
 
 class TopicVersionScopeTest(unittest.TestCase):
-    """大纲树按教材版本过滤：目录节点分版本，考向并集照常出现。"""
+    """大纲树按教材版本过滤：目录节点分版本，考点并集照常出现。"""
 
     TB_A = "tb_aaaaaaaa"
     TB_B = "tb_bbbbbbbb"
@@ -381,10 +381,10 @@ class TopicVersionScopeTest(unittest.TestCase):
                 [(19201, "A章", "test_a_ch1", 0, 19101),
                  (19202, "B章", "test_b_ch1", 0, 19102)],
             )
-            # 共享考向不挂任何章节：跨版本并集
+            # 共享考点不挂任何章节：跨版本并集
             con.execute(
-                "INSERT INTO dim_exam_directions (id, name, code, sort_order, subject_id)"
-                " VALUES (19301, '共享考向', 'tp_kx00019301', 0, ?)", (subject,))
+                "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
+                " VALUES (19301, '共享考点', 'tp_kx00019301', 0, ?)", (subject,))
             con.commit()
         finally:
             con.close()
@@ -411,13 +411,13 @@ class TopicVersionScopeTest(unittest.TestCase):
         default_id = next(item["id"] for item in books if item["is_default"])
         self.assertIn(default_id, {item["id"] for item in books})
 
-    def test_02_search_keeps_shared_directions_but_hides_other_version_outline(self) -> None:
-        """原 TopicScope#02：共享考向换版本仍命中，别的版本目录不串台。"""
+    def test_02_search_keeps_shared_exam_points_but_hides_other_version_outline(self) -> None:
+        """原 TopicScope#02：共享考点换版本仍命中，别的版本目录不串台。"""
         shared_a = self.bank.topics(PLUGIN_ID, search="共享", textbook_id=self.TB_A)
         shared_b = self.bank.topics(PLUGIN_ID, search="共享", textbook_id=self.TB_B)
-        self.assertEqual([item["name"] for item in shared_a], ["共享考向"])
-        self.assertEqual([item["name"] for item in shared_b], ["共享考向"],
-                         "考向是并集，不属于任何单一版本，换版本搜索仍应命中")
+        self.assertEqual([item["name"] for item in shared_a], ["共享考点"])
+        self.assertEqual([item["name"] for item in shared_b], ["共享考点"],
+                         "考点是并集，不属于任何单一版本，换版本搜索仍应命中")
         self.assertEqual(self.bank.topics(PLUGIN_ID, search="B章", textbook_id=self.TB_A), [])
         self.assertEqual([item["name"] for item in self.bank.topics(
             PLUGIN_ID, search="B章", textbook_id=self.TB_B)], ["B章"])
@@ -435,7 +435,7 @@ class TopicVersionScopeTest(unittest.TestCase):
                          "v15 大纲搜索不再认拼音首字母")
         self.assertEqual(self.bank.topics(PLUGIN_ID, search="zhang"), [])
         self.assertEqual([item["name"] for item in self.bank.topics(
-            PLUGIN_ID, search="共享")], ["共享考向"])
+            PLUGIN_ID, search="共享")], ["共享考点"])
 
 
 if __name__ == "__main__":

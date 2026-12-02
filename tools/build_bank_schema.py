@@ -43,7 +43,7 @@ EXPECTED_TABLES = (
     "question_topics",
     "question_sources",
     "bank_meta",
-    # v0.8.2 多版本地基：教材版本登记表 + 版本目录节点→考向 映射表
+    # v0.8.2 多版本地基：教材版本登记表 + 版本目录节点→考点 映射表
     "textbooks",
     "node_topic_map",
 )

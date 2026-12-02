@@ -65,7 +65,7 @@ def _bank_question_count(workspace_id: str | None) -> int:
 def active_textbook_id(plugin_id: str) -> str:
     """当前工作区生效的教材版本：工作区偏好优先，失效或未选时回落默认版本。
 
-    大纲树按这个 ID 只展示对应版本的目录节点；考向并集不受影响。
+    大纲树按这个 ID 只展示对应版本的目录节点；考点并集不受影响。
     老库没有 textbooks 表时如实回空串，让调用方按「不过滤」处理。
     """
     workspaces = _load_workspaces()

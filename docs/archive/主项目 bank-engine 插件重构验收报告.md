@@ -60,12 +60,12 @@ plugins/org.jiuzhang.bank-engine/
 | `paths.py` | schema 与数据库路径口径；开发树以仓库插件源码为准，发行包回落工作区安装副本 | 23 |
 | `seeding.py` | 种子元组 → 单表 `executemany`，插入后校验 13 张核心表计数 | 148 |
 | `builder.py` | 在 `.part` 临时库建表灌种，校验通过后原子替换；坏库先备份为 `.invalid-<时间>.bak` | 161 |
-| `models.py` | 题目、考向、知识点、教材、章节等 Dataclass 对象映射 | 172 |
+| `models.py` | 题目、考点、知识点、教材、章节等 Dataclass 对象映射 | 172 |
 | `dao_base.py` | 连接、分片、`IN` 查询、字典映射、维度批量回表 | 135 |
-| `dao_questions.py` | 按考向 / 按知识点分页查题、整题装配 | 309 |
-| `dao_dimensions.py` | 考向列表、知识点树、教材与章节 | 305 |
+| `dao_questions.py` | 按考点 / 按知识点分页查题、整题装配 | 309 |
+| `dao_dimensions.py` | 考点列表、知识点树、教材与章节 | 305 |
 | `service.py` | 短连接服务层、参数校验、Dataclass 出口 | 237 |
-| `seeds/` | 全量种子：教材册、章节、知识点、考向、学校、教研字典 | 均低于 500 行 |
+| `seeds/` | 全量种子：教材册、章节、知识点、考点、学校、教研字典 | 均低于 500 行 |
 
 启动链路：`app/main.py` 的 `lifespan` 在 `init_db()` 后调用 `_ensure_bank_engine()`。首次启动自动建库灌种，已有合法库 0.05 秒内复用；强制重建约 0.21 秒。也可手工执行：
 
@@ -99,7 +99,7 @@ knowledge_tree(subject_id, grade_id=None) -> tuple[KnowledgeNode, ...]
 
 1. 关系表 `question_exam_map` / `question_knowledge_map` 作为唯一驱动表，取 `question_id` 分页；
 2. 按 id 分片（每片 300）回 `questions` 主表；
-3. 选项、答案、解析、备注、补充、图片、来源、考向、知识点各自单表取回；
+3. 选项、答案、解析、备注、补充、图片、来源、考点、知识点各自单表取回；
 4. 全部跨表拼装在 Python 层完成，无 3 表以上 JOIN，无 JSON。
 
 新增代码零 `import json`，插件目录零 `.json` 文件，所有新文件不超过 500 行，已由 `tests/test_bank_engine_v2.py` 固化。
@@ -134,7 +134,7 @@ knowledge_tree(subject_id, grade_id=None) -> tuple[KnowledgeNode, ...]
 | `python -m unittest tests.test_bank_engine_v2` | **16 个用例全部 PASS** |
 | `python tools/run_all_tests.py` | **93 个模块 / 1797 个用例 / 失败模块 0 / 全绿** |
 
-v2 契约测试覆盖：建库计数、已有库复用、缺失库按需自建、`integrity_check` 与 `foreign_key_check`、按考向查题、按知识点查题、整题装配、分页边界、知识点树层级、教材章节、无 JSON、500 行红线。
+v2 契约测试覆盖：建库计数、已有库复用、缺失库按需自建、`integrity_check` 与 `foreign_key_check`、按考点查题、按知识点查题、整题装配、分页边界、知识点树层级、教材章节、无 JSON、500 行红线。
 
 兼容性调整：
 

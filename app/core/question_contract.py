@@ -176,33 +176,37 @@ class Taxonomy:
     chapter: str | None = None
     section: str | None = None
     topic: str | None = None
-    topic_ids: tuple[str, ...] | None = None
+    exam_point_ids: tuple[str, ...] | None = None
     @classmethod
     def from_document(cls, data: Any, path: str, errors: list[str]) -> Taxonomy:
-        allowed = {"textbook", "chapter", "section", "topic", "topic_ids"}
+        # topic_ids 是旧版考点字段名，只读兼容；写出一律用 exam_point_ids。
+        allowed = {"textbook", "chapter", "section", "topic", "exam_point_ids", "topic_ids"}
         mapping = _mapping(data, path, errors, allowed) or {}
         values = {
             key: _text(mapping[key], f"{path}.{key}", errors, minimum=1, maximum=64)
             if key in mapping else None
             for key in ("textbook", "chapter", "section", "topic")
         }
-        topic_ids = None
-        if "topic_ids" in mapping:
-            items = _sequence(mapping["topic_ids"], f"{path}.topic_ids", errors, maximum=8)
+        exam_point_ids = None
+        raw_ids = mapping.get("exam_point_ids")
+        if raw_ids is None:
+            raw_ids = mapping.get("topic_ids")
+        if raw_ids is not None:
+            items = _sequence(raw_ids, f"{path}.exam_point_ids", errors, maximum=8)
             if items is not None:
                 for index, item in enumerate(items):
-                    _text(item, f"{path}.topic_ids[{index}]", errors, minimum=1, maximum=64)
-                _unique(items, f"{path}.topic_ids", errors)
-                topic_ids = tuple(items)
-        return cls(topic_ids=topic_ids, **values)
+                    _text(item, f"{path}.exam_point_ids[{index}]", errors, minimum=1, maximum=64)
+                _unique(items, f"{path}.exam_point_ids", errors)
+                exam_point_ids = tuple(items)
+        return cls(exam_point_ids=exam_point_ids, **values)
     def as_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {}
         for key in ("textbook", "chapter", "section", "topic"):
             value = getattr(self, key)
             if value is not None:
                 document[key] = value
-        if self.topic_ids is not None:
-            document["topic_ids"] = list(self.topic_ids)
+        if self.exam_point_ids is not None:
+            document["exam_point_ids"] = list(self.exam_point_ids)
         return document
 
 

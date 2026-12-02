@@ -55,7 +55,7 @@
       var parts = ["已导入 " + (result.imported || 0) + " 题"];
       if (result.updated) parts.push("其中 " + result.updated + " 题覆盖了同 ID 的旧题");
       if (result.skipped) parts.push(result.skipped + " 题按同 ID 跳过");
-      if (result.dropped_topics) parts.push("忽略了 " + result.dropped_topics + " 个本库没有的考向节点");
+      if (result.dropped_topics) parts.push("忽略了 " + result.dropped_topics + " 个本库没有的考点节点");
       mgSet(bankIoStatus, parts.join("，") + "。回题库浏览器即可看到。", "ok");
     }).catch(function (error) {
       mgSet(bankIoStatus, "导入失败：" + (error && error.message ? error.message : error), "down");

@@ -212,7 +212,7 @@ def doc(stem: str, tags: list[str], paper: str, no: str, topic_id: str | None = 
                    "exam_type": "一模"},
     }
     if topic_id:
-        entry["taxonomy"] = {"topic": "查重三栏实节点", "topic_ids": [topic_id]}
+        entry["taxonomy"] = {"topic": "查重三栏实节点", "exam_point_ids": [topic_id]}
     return entry
 
 

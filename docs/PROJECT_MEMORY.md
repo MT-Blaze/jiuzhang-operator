@@ -156,10 +156,10 @@
 > **指纹 = SHA-256(题型 ‖ 归一题干 ‖ 归一选项 ‖ 归一配图)**，归一链是 `normalize_latex`（与录题入口同一套）
 > → 删中文句读引号 → NFKC → 删所有空白；**中文句读必须在 NFKC 之前删**，否则「，」落成 ASCII 逗号，
 > 而 `$\{a,b\}$` 里的逗号是有含义的。选项按正文排序入指纹（A/B 打乱算重复、正文改一个符号不算），
-> 配图 URI 入指纹（题干一字不差图不同就是两道题）；答案/解析/难度/年级/考向挂载/来源**不进指纹**，
+> 配图 URI 入指纹（题干一字不差图不同就是两道题）；答案/解析/难度/年级/考点挂载/来源**不进指纹**，
 > 只逐组列进 `differing_fields` 给老师看。ASCII `!`（阶乘）、`:`（比）、`()`（分组）一个都不吞——
 > 查重宁可漏报不可误报，**误报的下一站是删数据**。
-> 合并口径：老师选定保留项即事实来源，题干/选项/答案/难度/题型一字不动，只搬副本的考向挂载
+> 合并口径：老师选定保留项即事实来源，题干/选项/答案/难度/题型一字不动，只搬副本的考点挂载
 > （`uq_question_topics_primary` 只许一个主挂载，副本的主挂载搬来一律降级 0，排到原序之后）、
 > 来源关系（`uq_question_sources_slot` 同卷同题号并一行）、单题备注 `extensions`（副本独有的键搬走；
 > **同名键取值不同不做合成**，只报 `conflict_extensions`——AGENTS §3 底座不解释插件私有数据；
@@ -205,7 +205,7 @@
 > **坑（本轮真踩，四条）**：① 夹具 `FILL_2` 把 `=` 写在 `$…$` 外面（`$f'(1)$=____` vs `$f'(1)=$____`）
 > 归一后**不相等**——归一只到排版级、符号在定界符内外的位置差会保留，导致分组打成 4/2/2，探针卡在
 > 「期望 3 张卡实到 2 张」；离线用指纹分桶脚本复核后改夹具才对上 4/3/2。② 建库撞 `ck_textbooks_id`：
-> 册/教材 id 必须是 `tb_` + 8 位十六进制、考向 `tp_kx` + 8 位，随意命名的夹具 id 一律被 CHECK 拒。
+> 册/教材 id 必须是 `tb_` + 8 位十六进制、考点 `tp_kx` + 8 位，随意命名的夹具 id 一律被 CHECK 拒。
 > ③ 探针库路径不能自己拼——工作区物理隔离后落点是 `data/workspaces/<id>/banks/`，只能取
 > `bank.bank_db_path(PLUGIN_ID)`。④ `dock()` 里读 `state.dupePrimary` 已被清空（报成空保留项），
 > 改在 `mergeDupeGroup` 里先局部捕获 `primary`。另外探针改成崩溃也 `dump()` + 记 `crashed` 回溯、
@@ -215,7 +215,7 @@
 > **验证**：探针 `tools/dedupe_probe.py s5` **40/40 通过**，`page_errors []` / `console_errors []`，
 > 证据 `.system_generated/dedupe_probe/s5/probe.json` + 五张截图（4 卡双栏 / 375px 单列 / 3 卡 / 2 卡 / 空态）；
 > 库内六项直查 SQLite 复核（总行数 10→7→4、副本真删零残留且 `foreign_key_check` 净、解法二·三不出现解法四、
-> 考向并集 KX_A/B/C 且主挂载仍 KX_B、来源 `[src_0a#1, src_0a#9, src_0b#7]`、备注同名键保留项赢）；
+> 考点并集 KX_A/B/C 且主挂载仍 KX_B、来源 `[src_0a#1, src_0a#9, src_0b#7]`、备注同名键保留项赢）；
 > 被删副本单题详情回 404；插件侧三查（`fetch(`/`parent.document`/`localStorage`）归零。
 > 全量回归 **54 模块 1021 测全绿**（逐模块跑，`.venv/Scripts/python.exe -m unittest tests.<模块>`）。
 > **未验证/边界（如实报）**：relay 层 `FORBIDDEN`（非 provider 页签喊 `bank.dedupe_merge`）只有静态判据，
@@ -255,7 +255,7 @@
 > **未清欠账（如实报，阶段六刻意不动）**：① core-bank 读路径 `_assemble` 只回传首个挂载
 > （`(topics_by_qid.get(...) or [None])[0]`）、`_taxonomy_from_link` 只出 `link["id"]`，而
 > `_remount_topics` 先 `DELETE FROM question_topics WHERE question_id = ?` 再按入参重插——插件
-> **读改写会静默丢掉副考向**（库内最多存 8 个）；② 冻结的 `schema.sql` questions 表没有
+> **读改写会静默丢掉副考点**（库内最多存 8 个）；② 冻结的 `schema.sql` questions 表没有
 > `revision`/`status` 列，`document["meta"]` 只能硬编码 `revision=1, status=published`，
 > 宿主宽表（真 +1）与 core-bank 两条读路径对同一字段**两套真相**。两条都要主公裁决修法
 > （改读路径回填全挂载 / 改 schema 补列），不是审计范畴。
@@ -276,7 +276,7 @@
 > dashboard 请求 timer 一次挂进 `pending`（原来先 `postMessage` 再回查改写，留了竞态窗口）、首屏播报
 > 与卡片共用 `num()`（不再有「共 undefined 题」）。handout 打印改为等 `reflow()` 落定再 `window.print()`、
 > `.hp-btn` 34→44px。editor 确认弹窗 `aria-hidden` 从里层挪到 `role="dialog"` 那层、Esc 上移 window、
-> 补 Tab 焦点陷阱 `trapModalFocus`、考向树失败不写空层、删只写不读的 `lastDraftAt`。
+> 补 Tab 焦点陷阱 `trapModalFocus`、考点树失败不写空层、删只写不读的 `lastDraftAt`。
 > paper-gen 把底座报的 `missing` 从死赋值变成底栏播报、【重新排版】只做本地重排（取题篮归【刷新】）、
 > `.pg-btn`/`.pg-mini`/`.pg-remove` 抬到 44px。
 > **探针也是审计对象**：删 `bank_browser_probe`/`exam_paper_probe`/`lecture_probe`（1034 行，插件已人工删除、
@@ -332,8 +332,8 @@
 > **0.11.0**，六个插件各升小版本（core-bank 0.7.1 / editor 0.4.1 / paper-gen 0.3.1 /
 > handout 0.1.2 / chat 1.0.1 / dashboard 0.1.1），本轮修复对外可见。落地见下面 ⑫。
 > ⑫ **#18-结 终局修复与发版结案（2026-10-25）**——四个代码任务本地提交
-> `30bcbe6`（任务一：考向读路径全量回填，`_assemble`/`_taxonomy_from_link` 不再只回首个挂载，
-> 插件读改写静默丢副考向那条欠账清零）、`67f2f0b`（任务二：`_BUS_SUBSCRIBE` 白名单补齐五个真在用的入站主题，
+> `30bcbe6`（任务一：考点读路径全量回填，`_assemble`/`_taxonomy_from_link` 不再只回首个挂载，
+> 插件读改写静默丢副考点那条欠账清零）、`67f2f0b`（任务二：`_BUS_SUBSCRIBE` 白名单补齐五个真在用的入站主题，
 > 阶段七欠账②清零）、`9c25fe3`（任务三：provider 卸载免死金牌，见 ADR-007 补记）、
 > `3be8dde`（任务四：底座定版 v0.11.0 + 六插件升小版本 + 占位 zip 从盘与索引双清 + 示例口径对齐实际）。
 > **任务五只验证、不动业务代码**，唯一的宿主改动是 `static/css/workspace.css`：
@@ -535,8 +535,8 @@
 > 详见根目录 `Morning_Report.md`。
 
 > **v0.8.2（2026-10-24）多版本地基 + 题库路由解耦 + 四区通高几何**：三件事一起落。
-> ① **考向并集地基**：`schema.sql` 解冻加 `textbooks` 与 `node_topic_map` 两张表、`topics` 加 `textbook_id`，
-> 并用 CHECK 钉死「考向（tp_kx）不许绑版本」；`user_version` 1→2，现网 456 题库与本地种子库已无损洗入
+> ① **考点并集地基**：`schema.sql` 解冻加 `textbooks` 与 `node_topic_map` 两张表、`topics` 加 `textbook_id`，
+> 并用 CHECK 钉死「考点（tp_kx）不许绑版本」；`user_version` 1→2，现网 456 题库与本地种子库已无损洗入
 > （映射 1780 行可独立还原原树，各落 `.pre-v082.bak`，首启自动升级、自检不过整事务回滚）。
 > ② **题库 provider 可替换**：官方 core-bank 降级为默认值，新增 `app/core/bank_provider.py` 与
 > `/api/bank/provider` 三端点，宿主 `CANONICAL_BANK_ID` 退役（PLUGIN_SPEC §2.6.1）。
@@ -570,7 +570,7 @@
 | 冻结表结构 | `plugins/org.jiuzhang.core-bank/bank/schema.sql`，7 张业务表 + `bank_meta`，SHA-256 `3ba41e999b4b…`（本轮仅补 `sources.grade`） |
 | 空库（0 数据） | `plugins/org.jiuzhang.core-bank/bank/v063.db`，159,744 B，`user_version=1` |
 | 灌库产物 | `plugins/org.jiuzhang.core-bank/bank/v063_migrated.db` |
-| 入表数据 | 题 456（历史示例口径，2026-11-18 实测现网空库）· 大纲节点 701（册 5 / 章 18 / 节 84 / 考向 594，其中 draft 12）· 学校 347 · 试卷 27 · 题-考向 456 · 题-来源 456 · 教研笔记 150 |
+| 入表数据 | 题 456（历史示例口径，2026-11-18 实测现网空库）· 大纲节点 701（册 5 / 章 18 / 节 84 / 考点 594，其中 draft 12）· 学校 347 · 试卷 27 · 题-考点 456 · 题-来源 456 · 教研笔记 150 |
 | 难度口径 | 恢复 L1–L4 原码（42 / 140 / 134 / 140），不再折成 basic/medium/hard |
 | 自检 | `PRAGMA foreign_key_check` 无违规，`integrity_check=ok`，全量单测 **358/358 OK**（v0.6.3 封版时为 347） |
 | 迁移工具 | `tools/build_bank_schema.py`（建空库+自检+报告）、`tools/migrate_bank_v063.py`（灌库）、`tools/verify_bank_empty.py`（逐表 COUNT 核对） |
@@ -618,10 +618,10 @@
 - `answer IS NULL` 共 53 题 = 31 道选择题（无任何字母依据）+ 22 道非选择题（旧库连答案正文都没有）。
 - 2 道题（`q_legacy_000421`、`q_legacy_000483`）选项内嵌在题干文字里、拆不出选项，与新表
   「选择题必须 ≥2 选项」的 CHECK 冲突，暂按原判入表并打 `structure_conflict` 标记。
-- 26 道题旧库只登记到节、没有考向 id，挂在节层（`topic_unmapped` 标记）；10 个「章名当节名」的
-  登记补成 draft 节节点；2 个大纲查无的考向 id 补成 draft 考向节点挂在章下。
+- 26 道题旧库只登记到节、没有考点 id，挂在节层（`topic_unmapped` 标记）；10 个「章名当节名」的
+  登记补成 draft 节节点；2 个大纲查无的考点 id 补成 draft 考点节点挂在章下。
 - `option_columns` 旧库 456 题**全是 0**，实际无内容，未写入 extensions。
-- 教研笔记只入 method/pitfall 共 150 条（覆盖 75 个考向）；10 条 `knowledge` 正文是
+- 教研笔记只入 method/pitfall 共 150 条（覆盖 75 个考点）；10 条 `knowledge` 正文是
   `@mindmap/{...}` 导图 DSL 而非笔记散文，本轮**未入表**（`topic_notes` 的 CHECK 已预留 `knowledge`）。
 - 题型纠偏尺子：`答案区 = 第一个【解析】之前` → 剥 `\textbf{}` 壳、去 `$...$` → 取连续 A–H 字母；
   答案区取不到时退到正文尾句「故选/因此选 + 字母」。**旧库声明的题型不可信**，以字母为准。
@@ -677,7 +677,7 @@
 
 **为什么**：三端分离解决了「一致」，但一个老师真正每天的录改动作里，最怕的是**改一半丢内容**、
 **想做同考点变式却只能整题重录**、**保存后还要手动切回列表**、**润色题干要来回复制**。
-这四条把这几件高频摩擦一次性抹平，才叫「极致好用」；派生变式是数学教研的刚需——同一考向要出一族
+这四条把这几件高频摩擦一次性抹平，才叫「极致好用」；派生变式是数学教研的刚需——同一考点要出一族
 难度递进的题，复制派生远比从零录入省命。AI 副驾放进**底座托管的右栏**而非插件内，
 是为了守住「插件碰不到宿主 DOM、跨端协作只走总线」的插件化边界（AGENTS §2）。
 
@@ -782,14 +782,14 @@
 5. 答案段独立量高的算术前提写在 CSS 注释里：`.pg-ansbox` 必须**无外边距**且首行间距用 `padding`，
    否则子件外边距穿出容器，「隐藏态 = 整题高 - 答案段高」就不成立。
 
-### ADR-005：考向是并集、大纲是子集、题库可换芯（主公 2026-10-24 定调，v0.8.2 落地）
+### ADR-005：考点是并集、大纲是子集、题库可换芯（主公 2026-10-24 定调，v0.8.2 落地）
 
 **决策**：
-1. **存储层三张表管版本**：`topics` 里 `tp_kx` 考向节点是**全库并集**、`textbook_id` 必须为 NULL
+1. **存储层三张表管版本**：`topics` 里 `tp_kx` 考点节点是**全库并集**、`textbook_id` 必须为 NULL
    （CHECK `ck_topics_taxonomy_shared` 直接拒违规）；`tp_bo/tp_ch/tp_se` 是**版本目录节点**、带 `textbook_id`；
-   跨版本归属只由 `node_topic_map(版本目录节点 → 考向)` 表达。左侧大纲树因此是**子集视图**，不是全库。
-2. **一道题跨版本不复制**：题目只经 `question_topics` 指向考向；换版本不改题目、不改题-考向关联。
-   苏教版接入 = 加一行 `textbooks` + 它自己的目录节点 + 指向既有考向的映射行。
+   跨版本归属只由 `node_topic_map(版本目录节点 → 考点)` 表达。左侧大纲树因此是**子集视图**，不是全库。
+2. **一道题跨版本不复制**：题目只经 `question_topics` 指向考点；换版本不改题目、不改题-考点关联。
+   苏教版接入 = 加一行 `textbooks` + 它自己的目录节点 + 指向既有考点的映射行。
 3. **题库 provider 可替换**：官方 core-bank 只是默认 provider。第三方装一个声明
    `bank.provider` 能力、按 `schemas/question.json` 出参的插件即可被选为活跃题库；
    解析与回退集中在 `app/core/bank_provider.py`，`DEFAULT_PROVIDER_ID` 是全仓**唯一**出处。
@@ -798,7 +798,7 @@
    同源内嵌设置面板，`/settings` 独立路由永久保留作防变砖兜底。
 
 **为什么**：多版本教材是产品的长期形状——同一位老师同时教人教A版与苏教版时，
-「考向」是教研资产（必须复用），「目录」才是版本资产（必须分开）。
+「考点」是教研资产（必须复用），「目录」才是版本资产（必须分开）。
 把它们混在一张树表里，第二套大纲进来就只能复制题目。
 
 **落地口径与教训**：
@@ -806,7 +806,7 @@
   那样"新建库有不变量、迁移库没有"，一份代码面对两套结构必出错。
   契约测试 `test_06_migrated_library_is_structurally_identical_to_fresh` 逐对象比结构锁住这一点。
 - 映射表**不设** `(textbook, node, sort_order)` 唯一索引：早期设过，`INSERT OR IGNORE`
-  把 1780 行静默吞成 893 行（同一章下不同节的考向兄弟序相同）。
+  把 1780 行静默吞成 893 行（同一章下不同节的考点兄弟序相同）。
   纯关系表不该替被引用方记账；改为"期望行数对账"自检，丢一行就整事务回滚。
 - 升级备份 `*.pre-v082.bak` 是 456 题整份副本，**必须**同时进 `.gitignore` 与
   `build_release.bat` 的 `/XF` 剔除清单（`test_release_script_excludes_structural_backups` 锁死）。
@@ -1241,13 +1241,13 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
 - [x] **API 切表**（2026-10-23 完成）：后端 API 全部从旧宽表 `bank_questions` 切换到新的 7 张关系表。
       读路径 `list_questions` / `get_question` / `stats` / `random_question` / `get_many` 已重写，
       新增 `topics`（懒展开 + 子树题量）与 `topic_notes`；写路径 `create_question` 与 `import_documents`
-      把对象态 `extensions` 落成数组态，并按 `taxonomy.topic_ids` 写 `question_topics`、
+      把对象态 `extensions` 落成数组态，并按考点字段（旧名 `taxonomy.topic_ids`，现为 `exam_point_ids`）写 `question_topics`、
       按 `source` upsert `schools`/`sources`/`question_sources`；`app/api/bank.py` 加了
       `/topics`、`/topics/{id}/notes` 与 `topic=` 筛选，`stage.js` 白名单加 `bank.topics`/`bank.topic_notes`。
-      真机 HTTP 已验：stats 456 / 大纲四层 / 按考向子树取题 / L4+高一 129 题 / 旧值 hard→L3 / 中文搜索。
+      真机 HTTP 已验：stats 456 / 大纲四层 / 按考点子树取题 / L4+高一 129 题 / 旧值 hard→L3 / 中文搜索。
       **剩余**：插件侧未接新通道（P0#2），种子库 `bank/bank.db` 仍是旧宽表（P0#4 封版必须换）。
 - [x] **前端联动适配**（2026-10-23 完成）：core-bank 画布左栏新增**大纲树**，走 `bank.topics` 按
-      `parent_id` + `sort_order` 懒展开（册→章→节→考向），每个节点带子树题量 / 笔记数 / 待补录标记，
+      `parent_id` + `sort_order` 懒展开（册→章→节→考点），每个节点带子树题量 / 笔记数 / 待补录标记，
       点节点即按子树筛题（真机验证：点「1.1 集合的概念」得 23 题，与后端逐字一致）；
       插件读路径全部改吃新出参（`grade` 顶层、`taxonomy` 来自路径树、`answer` 合成对象、
       `extensions` 对象态）。难度口径：core-bank `plugin.toml` 的 `ui.controls`、editor 下拉、
@@ -1268,7 +1268,7 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
       队列 209→208），主公的现网库**未被写入**、副本已删。
       后端为此补了 `bank.update_question`（合并补丁→契约校验→回写→回读）与 `bank.review_summary`；
       改题型时选择题的字母答案会转成 `text` 正文（保事实，不因 kind 约束整条改不动）。
-      **仍未做**：`topic_unmapped` 的「挂到哪个考向」不能在审核页里选（要接大纲树选节点），
+      **仍未做**：`topic_unmapped` 的「挂到哪个考点」不能在审核页里选（要接大纲树选节点），
       这 26 题目前只能「只清标记」或留给录题插件的改题功能。
 - [~] **真机压测 + 封版**（2026-10-23 出包，压测口径未全）：
       已做——版本单源升 `0.6.3` + 前端兜底文案同步（版本锁 12 测绿）；core-bank 种子库
@@ -1298,11 +1298,11 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
       **出网铁律**：只有用户当场点击才发请求，严禁后台轮询（裁决 1）；批量下载只在
       【一键更新全部】这一次点击里发生（裁决 2）。详见 ADR-006。
 - [x] **录题插件升级**：v0.7.0 补「修改」（接 `system.open_editor` 全量回填、按钮【保存并返回】、走
-      `bank.update`，新增**考向大纲树选择器**，挂真考向自动清 `topic_unmapped`）；v0.7.1 再补
+      `bank.update`，新增**考点大纲树选择器**，挂真考点自动清 `topic_unmapped`）；v0.7.1 再补
       **删除题目**（【删除本题】二次确认 → `bank.delete` 带令牌、级联摘关联保留共享节点）与
       **选项 `image_ids` 回填/保存链路**（改题干不洗配图，`images` 数组整体保留）。
       **仍缺**：编辑态下的多来源（一题挂多张试卷、原卷题号随行）——选项配图是回填保留、非在表单内新增上传。
-- [ ] **考向笔记渲染**：前端需把 `topic_notes` 里那 150 条方法/易错点，在题目详情或考向树侧边展示出来。
+- [ ] **考点笔记渲染**：前端需把 `topic_notes` 里那 150 条方法/易错点，在题目详情或考点树侧边展示出来。
 - [ ] **A4 排版引擎联动**：确保组卷插件（paper-gen）和讲义插件（handout）能完美读取新表生成 A4 试卷；
       两者当前仍按旧 `bank.*` 出参结构取数，切表后必须回归压测。
 - [ ] **P1 重排欠账**（v0.6.2 已登记）：切换答案/紧凑重排的既有性能与体验欠账，与下面 P2 第一条同源。

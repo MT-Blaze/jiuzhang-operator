@@ -999,21 +999,21 @@ class PoolEvictionHttpTest(unittest.TestCase):
         ``approve`` 只会 404（题已不在待审），走 ``POST /api/pending/pool/{id}/act``
         带 ``{"action": "keep_separate"}`` 才真的**另立一题**（``written=true``、
         新 ``q_`` 号、该池行退场、另一条仍在池里）。
-        考向要落真号：v15 主库直接从种子考向表取一个真实 code。
+        考点要落真号：v15 主库直接从种子考点表取一个真实 code。
         """
         bank_db = self.data_dir / "banks" / f"{PLUGIN_ID}.v2.db"
         con = sqlite3.connect(bank_db, timeout=10.0)
         try:
             row = con.execute(
-                "SELECT code FROM dim_exam_directions ORDER BY id LIMIT 1").fetchone()
+                "SELECT code FROM dim_exam_points ORDER BY id LIMIT 1").fetchone()
         finally:
             con.close()
-        self.assertIsNotNone(row, "v15 引擎必须带种子考向")
+        self.assertIsNotNone(row, "v15 引擎必须带种子考点")
         topic_id = str(row[0])
 
         stem = "分开存探针题：底面半径 $1$、高 $3$ 的圆锥，求体积。"
         doc = _question(83, stem=stem)
-        doc["taxonomy"] = {"topic_ids": [topic_id]}
+        doc["taxonomy"] = {"exam_point_ids": [topic_id]}
         status, first = self._request("/api/pending/batches", "POST",
                                       {"questions": [{"question": doc}],
                                        "origin": "g2.gate.52"})

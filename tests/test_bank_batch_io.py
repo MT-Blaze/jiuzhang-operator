@@ -326,7 +326,7 @@ class BankBatchIoHttpTest(unittest.TestCase):
     def test_import_ignores_topic_nodes_this_bank_does_not_have(self) -> None:
         """别人的题包带着别人的大纲：硬挂到自己树上才是错挂，忽略并如实计数。"""
         document = _question(140)
-        document["taxonomy"] = {"textbook": "人教A版", "topic_ids": ["tp_kxdeadc0de"]}
+        document["taxonomy"] = {"textbook": "人教A版", "exam_point_ids": ["tp_kxdeadc0de"]}
         raw = wire.dumps({"questions": [document]}, ensure_ascii=False).encode("utf-8")
         status, data = self._import(raw, "topic.json")
         self.assertEqual(status, 200, data)
@@ -336,7 +336,7 @@ class BankBatchIoHttpTest(unittest.TestCase):
             f"/api/bank/plugins/{PLUGIN_ID}/questions/q_pack000140"
         )
         self.assertEqual(status, 200, stored)
-        self.assertNotIn("topic_ids", stored.get("taxonomy") or {})
+        self.assertNotIn("exam_point_ids", stored.get("taxonomy") or {})
 
     # ---------- 导出 ----------
     def test_export_returns_a_standard_bundle(self) -> None:

@@ -4,9 +4,9 @@
 三份数据源，各取所长（全部只读）：
 - ``plugins/.../bank/bank.db`` 的 ``bank_questions``：题面正文、选项、解析、配图、来源标题
   （v0.6.1 已按 schemas/question.json 洗过一轮，正文里的 ``\\includegraphics`` 已换成图片语法）；
-- 旧库快照：``difficulty`` 的 L1–L4 原码、``question_topics`` 的考向挂载、``lecture_notes`` 的教研笔记；
-- 旧项目 resources：``curriculums/A.json`` 的册/章/节/考向中文名、``schools.json`` 的学校全称简称。
-  按主公裁定「最小事实抽取 + 全量导入 A 版大纲」——只取名称类客观事实与 592 考向，
+- 旧库快照：``difficulty`` 的 L1–L4 原码、``question_topics`` 的考点挂载、``lecture_notes`` 的教研笔记；
+- 旧项目 resources：``curriculums/A.json`` 的册/章/节/考点中文名、``schools.json`` 的学校全称简称。
+  按主公裁定「最小事实抽取 + 全量导入 A 版大纲」——只取名称类客观事实与 592 考点，
   不搬 JSON 结构、不搬 source 外链、tier/nature 等描述性字段一律不入表。
 
 字段落位（主公 18:50 裁定）：
@@ -78,7 +78,7 @@ TAIL_ANSWER = re.compile(r"(?:故选|因此选|故选择|正确答案[是为]|�
 
 
 def topic_uid(layer: str, *parts: str) -> str:
-    """本仓库自定义的考向节点 ID：tp_ + 层别字母 + sha256(路径明文)[:9]。
+    """本仓库自定义的考点节点 ID：tp_ + 层别字母 + sha256(路径明文)[:9]。
 
     不复用旧项目的 id 生成式；层别字母让长度恒定 12，满足表上的 CHECK。
     """
@@ -90,7 +90,7 @@ def topic_uid(layer: str, *parts: str) -> str:
 
 
 def legacy_topic_id(kid: str) -> str:
-    """旧库考向 id（k_xxxxxxxxxx）→ 新表 id 的稳定映射。"""
+    """旧库考点 id（k_xxxxxxxxxx）→ 新表 id 的稳定映射。"""
     digest = hashlib.sha256(("legacy-topic:" + kid).encode("utf-8")).hexdigest()[:8]
     return "tp_kx" + digest
 
@@ -219,7 +219,7 @@ def read_legacy(legacy_ids: set[int]) -> dict[str, Any]:
 def build_topics(legacy_topic_ids: set[str], section_index: dict[tuple[str, str, str], str],
                  link_by_legacy: dict[int, dict[str, Any]]) -> tuple[
     list[dict[str, Any]], dict[str, str], dict[str, Any]]:
-    """从 A.json 建 册/章/节/考向 四级节点；旧库用到但大纲查无的考向补 draft 节点。"""
+    """从 A.json 建 册/章/节/考点 四级节点；旧库用到但大纲查无的考点补 draft 节点。"""
     raw = wire.loads(OUTLINE_JSON.read_text(encoding="utf-8"))
     nodes: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -264,7 +264,7 @@ def build_topics(legacy_topic_ids: set[str], section_index: dict[tuple[str, str,
                     if topic.get("id"):
                         kx_map[topic["id"]] = topic_id
 
-    # 大纲查无的旧考向：按旧库登记的 (册,章,节) 挂到节下，名字留待补录
+    # 大纲查无的旧考点：按旧库登记的 (册,章,节) 挂到节下，名字留待补录
     unknown = sorted({link["topic_id"] for link in link_by_legacy.values()
                       if link["topic_id"] and link["topic_id"] not in kx_map})
     used_slots = {(n["parent_id"], n["sort_order"]) for n in nodes}
@@ -279,7 +279,7 @@ def build_topics(legacy_topic_ids: set[str], section_index: dict[tuple[str, str,
         while (probe_parent, order) in used_slots:
             order += 1
         used_slots.add((probe_parent, order))
-        node = {"id": node_id, "parent_id": probe_parent, "name": "待补录考向 %s" % kid,
+        node = {"id": node_id, "parent_id": probe_parent, "name": "待补录考点 %s" % kid,
                 "path": ("%s/%s" % (parent["path"], node_id)) if parent else node_id,
                 "sort_order": order, "status": "draft"}
         push(node)
@@ -455,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
             flags.append("structure_conflict")
             type_fix["structure_conflict"] += 1
         if not old_link.get("topic_id"):
-            flags.append("topic_unmapped")     # 旧库没登记考向 id，本轮只挂到节/章
+            flags.append("topic_unmapped")     # 旧库没登记考点 id，本轮只挂到节/章
         if flags:
             extensions.append({"key": "org.jiuzhang.core-bank.migration", "label": "迁移标记",
                                "value": {"flags": flags, "run_at": LOCAL_TZ_NOW}})
@@ -610,8 +610,8 @@ def main(argv: list[str] | None = None) -> int:
         buf.write("| %s | %d |\n" % (name, value))
     buf.write("\n- 题目入表：%d / 文档读入 %d；外键违规 %s\n" % (
         counts["questions"], stats["doc_rows"], violations or "无"))
-    buf.write("- 挂到考向的题目：%d 道；挂到来源的题目：%d 道\n" % (join_ok, src_ok))
-    buf.write("- 大纲：册 %d / 章 %d / 节 %d / 考向 %d；大纲查无的旧考向 %d 个；"
+    buf.write("- 挂到考点的题目：%d 道；挂到来源的题目：%d 道\n" % (join_ok, src_ok))
+    buf.write("- 大纲：册 %d / 章 %d / 节 %d / 考点 %d；大纲查无的旧考点 %d 个；"
               "按旧库节名补的 draft 节 %d 个（章查无 %d 个）\n" % (
                   topic_stats["books"], topic_stats["chapters"], topic_stats["sections"],
                   topic_stats["topics"], topic_stats["orphans"],
@@ -625,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     buf.write("\n## 大纲树首层（册 → 题数）\n\n```\n")
     for name, hits in tree_sample:
         buf.write("%s：%s 题挂载\n" % (name, hits))
-    buf.write("```\n\n## 挂载最密的考向（前 5）\n\n| 册 | 章 | 节 | 考向 | 题数 |\n|---|---|---|---|---|\n")
+    buf.write("```\n\n## 挂载最密的考点（前 5）\n\n| 册 | 章 | 节 | 考点 | 题数 |\n|---|---|---|---|---|\n")
     for row in deep:
         buf.write("| %s | %s | %s | %s | %s |\n" % row)
     if leg["legacy_missing"]:

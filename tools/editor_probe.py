@@ -207,11 +207,11 @@ def bank_total(base: str) -> int:
 
 
 def seed_topics(data_dir: Path, plugin_id: str) -> list[dict]:
-    """给隔离题库种一棵小小的考向树。
+    """给隔离题库种一棵小小的考点树。
 
-    非 default 工作区按底座口径一律建空库（没有考向、也没有题），
+    非 default 工作区按底座口径一律建空库（没有考点、也没有题），
     幽灵胶囊的「带路径模糊搜索」就没有路径可拼——这里手工种一棵，
-    让探针能真验到「册 › 章 › 节 › 考向」这条路径，而不是只看个空壳。
+    让探针能真验到「册 › 章 › 节 › 考点」这条路径，而不是只看个空壳。
     """
     db = data_dir / "banks" / f"{plugin_id}.db"
     if not db.is_file():
@@ -498,7 +498,7 @@ def main() -> int:
     try:
         wait_health(base, process, server_log)
         total_before = bank_total(base)
-        # 隔离工作区是空库：种一棵考向树，幽灵胶囊才有真路径可拼。
+        # 隔离工作区是空库：种一棵考点树，幽灵胶囊才有真路径可拼。
         seeded_topics = seed_topics(data_dir, BANK_ID)
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -1446,7 +1446,7 @@ def main() -> int:
                   and "org.jiuzhang.editor" in slot_src,
                   {"title": slot_title, "badge": slot_badge, "src": slot_src})
             for label, selector in (("题型", "#epType"), ("难度", "#epDifficulty"),
-                                    ("分值", "#epScore"), ("考向胶囊", "#epMounted")):
+                                    ("分值", "#epScore"), ("考点胶囊", "#epMounted")):
                 check(f"辅助栏里元数据表单还在（{label}）",
                       panel.locator(selector).count() == 1
                       and panel.locator(selector).is_visible(),
@@ -1486,7 +1486,7 @@ def main() -> int:
             check("公共层顶边吸顶、题目层吸在公共层下方、解析层吸在底边",
                   sticky_pos == ["sticky", "sticky", "sticky"],
                   {"positions": sticky_pos})
-            check("题目层只装单题私有元数据：题号 · 题型 · 分值 · 难度 · 考向 · 标签",
+            check("题目层只装单题私有元数据：题号 · 题型 · 分值 · 难度 · 考点 · 标签",
                   panel.locator("#epHead").locator(
                       "#epQuestionNo, #epType, #epScore, #epDifficulty").count() == 4
                   and panel.locator("#epHead #epMounted").count() == 1
@@ -1495,7 +1495,7 @@ def main() -> int:
                   and panel.locator("#epHead #epMetaYear").count() == 0,
                   {"private": panel.locator("#epHead").locator(
                       "#epQuestionNo, #epType, #epScore, #epDifficulty").count()})
-            # 终极军令任务三：私有元数据就三行——1 行四控件，2 行考向，3 行标签。
+            # 终极军令任务三：私有元数据就三行——1 行四控件，2 行考点，3 行标签。
             head_boxes = [panel.locator(sel).bounding_box()
                           for sel in ("#epQuestionNo", "#epType", "#epScore", "#epDifficulty")]
             head_order = sorted(range(4), key=lambda i: (head_boxes[i]["y"], head_boxes[i]["x"]))
@@ -1505,7 +1505,7 @@ def main() -> int:
                   head_order == [0, 1, 2, 3],
                   {"order": head_order,
                    "boxes": [{"y": round(b["y"]), "x": round(b["x"])} for b in head_boxes]})
-            check("第 2 行考向、第 3 行标签：都在四控件之下，考向先于标签",
+            check("第 2 行考点、第 3 行标签：都在四控件之下，考点先于标签",
                   topic_box["y"] > max(b["y"] for b in head_boxes)
                   and tag_box["y"] > topic_box["y"],
                   {"topic_y": round(topic_box["y"]), "tag_y": round(tag_box["y"]),
@@ -1756,38 +1756,38 @@ def main() -> int:
                     var input = host.querySelector('.ep-ghost-input');
                     return !!(input && document.activeElement === input);
                 }""")
-            check("考向串尾巴也有一颗幽灵空壳，悬停 150ms 同样接上光标",
+            check("考点串尾巴也有一颗幽灵空壳，悬停 150ms 同样接上光标",
                   topic_ghost.get_attribute("data-state") == "active" and topic_focus,
                   {"state": topic_ghost.get_attribute("data-state"),
                    "focused": topic_focus})
             panel.locator("#epMounted .ep-ghost-input").fill("函数")
             page.wait_for_timeout(1200)
-            topic_names = [text.strip() for text in
-                           panel.locator("#epGhostTopicMenu .ep-menu-text").all_inner_texts()]
+            exam_point_names = [text.strip() for text in
+                           panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
             topic_paths = [text.strip() for text in
-                           panel.locator("#epGhostTopicMenu .ep-menu-path").all_inner_texts()]
-            check("考向候选带着路径（册 › 章 › 节 › 考向）",
-                  len(topic_names) >= 1 and any("›" in path for path in topic_paths),
-                  {"names": topic_names, "paths": topic_paths})
+                           panel.locator("#epGhostExamPointMenu .ep-menu-path").all_inner_texts()]
+            check("考点候选带着路径（册 › 章 › 节 › 考点）",
+                  len(exam_point_names) >= 1 and any("›" in path for path in topic_paths),
+                  {"names": exam_point_names, "paths": topic_paths})
             panel.locator("#epMounted .ep-ghost-input").fill("hs")
             page.wait_for_timeout(1200)
             initials_names = [text.strip() for text in
-                              panel.locator("#epGhostTopicMenu .ep-menu-text").all_inner_texts()]
-            check("考向也认拼音首字母：敲 hs 捞出带「函数」的考向",
+                              panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
+            check("考点也认拼音首字母：敲 hs 捞出带「函数」的考点",
                   any("函数" in name for name in initials_names),
                   {"names": initials_names[:8]})
             panel.locator("#epMounted .ep-ghost-input").fill("函数")
             page.wait_for_timeout(1000)
-            topic_names = [text.strip() for text in
-                           panel.locator("#epGhostTopicMenu .ep-menu-text").all_inner_texts()]
-            if topic_names:
+            exam_point_names = [text.strip() for text in
+                           panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
+            if exam_point_names:
                 panel.locator("#epMounted .ep-ghost-input").press("Enter")
                 page.wait_for_timeout(600)
                 mounted_names = [text.strip() for text in
                                  panel.locator("#epMounted .ep-chip-name").all_inner_texts()]
-                check("回车把考向挂上这一题",
-                      topic_names[0] in mounted_names,
-                      {"mounted": mounted_names, "first": topic_names[0]})
+                check("回车把考点挂上这一题",
+                      exam_point_names[0] in mounted_names,
+                      {"mounted": mounted_names, "first": exam_point_names[0]})
             page.screenshot(path=str(shots / "v29-ghost-topic.png"))
 
             # ---------- 存为待审：改过的题原地写回中转池 ----------
@@ -2201,7 +2201,7 @@ def main() -> int:
                 borderStyle: cs ? cs.borderTopStyle : '',
                 borderRadius: parseFloat(cs ? cs.borderTopLeftRadius : '0') || 0,
                 textAlign: cs ? cs.textAlign : '',
-                flexDirection: cs ? cs.flexDirection : ''
+                flexExamPoint: cs ? cs.flexExamPoint : ''
               };
             }""")
             result["metrics"]["split"] = split
@@ -2220,9 +2220,9 @@ def main() -> int:
                   split["borderStyle"] == "dashed"
                   and split["borderRadius"] >= 12
                   and split["textAlign"] == "left"
-                  and split["flexDirection"] == "column",
+                  and split["flexExamPoint"] == "column",
                   {"border": split["borderStyle"], "radius": split["borderRadius"],
-                   "align": split["textAlign"], "flex": split["flexDirection"]})
+                   "align": split["textAlign"], "flex": split["flexExamPoint"]})
             check("虚线筐占满右栏（不是一小块）",
                   bool(split["basket"] and split["right"]
                        and split["basket"]["w"] >= split["right"]["w"] * 0.9),

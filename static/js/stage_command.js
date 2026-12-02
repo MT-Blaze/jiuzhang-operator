@@ -28,7 +28,7 @@
     "bank.list", "bank.stats", "bank.get", "bank.random", "bank.create",
     "bank.topics", "bank.topic_notes", "bank.review", "bank.update", "bank.delete",
     "bank.sources",
-    "bank.engine_meta", "bank.engine_directions", "bank.engine_knowledge", "bank.engine_create",
+    "bank.engine_meta", "bank.engine_exam_points", "bank.engine_knowledge", "bank.engine_create",
     "bank.dashboard_stats", "bank.dashboard_heatmap",
     "basket.list", "basket.add", "basket.active_add", "basket.remove", "basket.clear",
     "asset.upload",
@@ -120,7 +120,7 @@
   var RELAY_WINDOW_MS = 10000;
   var RELAY_MAX_PER_WINDOW = 80;
   // 大纲节点 ID：tp_ + 层别码（bo/ch/se/kx）+ 8 位十六进制，定长 13（bank/schema.sql）
-  var TOPIC_ID_RE = /^tp_(bo|ch|se|kx)[0-9a-f]{8}$/;
+  var EXAM_POINT_ID_RE = /^tp_(bo|ch|se|kx)[0-9a-f]{8}$/;
   // 能力路由字典（PLUGIN_SPEC §2.14）：命令 id 与 context 的大小上限、
   // 现开/现唤醒目标页签的等待、转发链上限（挡 A→B→A 的循环），
   // 以及调用安全加固的四道闸：结果体积、排队串行、pending 提示、自动开页上限。
@@ -493,7 +493,7 @@
       RELAY_MAX_PER_WINDOW: RELAY_MAX_PER_WINDOW,
       RELAY_METHODS: RELAY_METHODS,
       RELAY_WINDOW_MS: RELAY_WINDOW_MS,
-      TOPIC_ID_RE: TOPIC_ID_RE,
+      EXAM_POINT_ID_RE: EXAM_POINT_ID_RE,
       bankProviderBase: bankProviderBase,
       bankProviderCall: bankProviderCall,
       commandError: commandError,

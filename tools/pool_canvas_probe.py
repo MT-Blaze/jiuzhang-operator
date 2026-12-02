@@ -356,7 +356,7 @@ def family_count(path: Path, kind: str, box: list[int] | None = None, depth: int
     return sum(best_family(path, b, kind, depth)["hits"] for b in boxes if b)
 
 
-LIVE_TOPIC: dict = {"id": None}  # 夹具考向：造现场前从大纲树实取一个已存在节点（S6e 修）
+LIVE_TOPIC: dict = {"id": None}  # 夹具考点：造现场前从大纲树实取一个已存在节点（S6e 修）
 
 
 def doc(stem: str, answer: str = "A", taxonomy: bool = True) -> dict:
@@ -369,8 +369,8 @@ def doc(stem: str, answer: str = "A", taxonomy: bool = True) -> dict:
                     "exam_type": "一模"}}
     if taxonomy:
         if LIVE_TOPIC["id"]:
-            d["taxonomy"] = {"topic": "S6e 大纲实节点", "topic_ids": [LIVE_TOPIC["id"]]}
-        # 取不到实节点就不挂考向：approve 200 已在 s6damber3/census 实测
+            d["taxonomy"] = {"topic": "S6e 大纲实节点", "exam_point_ids": [LIVE_TOPIC["id"]]}
+        # 取不到实节点就不挂考点：approve 200 已在 s6damber3/census 实测
     return d
 
 
@@ -404,7 +404,7 @@ def main() -> int:
     bank0 = 0
     try:
         wait_health(base, proc, log_path)
-        # S6e 修夹具：考向改用大纲树里真实存在的节点（旧 t_s6d_canvas 不存在→approve 422）
+        # S6e 修夹具：考点改用大纲树里真实存在的节点（旧 t_s6d_canvas 不存在→approve 422）
         try:
             _, tt = GET(base + f"/api/bank/plugins/{BANK_ID}/topics")
             items = (tt.get("items") if isinstance(tt, dict) else tt) or []
@@ -417,7 +417,7 @@ def main() -> int:
         except Exception as exc:
             NOTES["live_topic_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
         if not LIVE_TOPIC["id"]:
-            NOTES["live_topic_fallback"] = "取不到实节点，doc() 将不挂考向（s6damber3/census 实测 approve 200）"
+            NOTES["live_topic_fallback"] = "取不到实节点，doc() 将不挂考点（s6damber3/census 实测 approve 200）"
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -703,7 +703,7 @@ def main() -> int:
                             visibility:cs.visibility, overflow:cs.overflow, height:cs.height,
                             flex:cs.flex, parent:{tag:p?p.tagName:null,cls:p?p.className:null,
                               rect: pr?[pr.x,pr.y,pr.width,pr.height]:null, display: pcs?pcs.display:null,
-                              overflow: pcs?pcs.overflow:null, flexDirection: pcs?pcs.flexDirection:null,
+                              overflow: pcs?pcs.overflow:null, flexExamPoint: pcs?pcs.flexExamPoint:null,
                               childCount: p?p.childElementCount:null},
                             btnRect: br?[br.x,br.y,br.width,br.height]:null,
                             btnDisplay: b?getComputedStyle(b).display:null,
