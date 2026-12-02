@@ -113,6 +113,42 @@ class SplitOptionsTest(unittest.TestCase):
         self.assertEqual(result["options"][-1]["text"], "32")
         self.assertIn("二、多选题", result["tail"])
 
+    def test_02h_glued_labels_with_answer_keep_tail(self) -> None:
+        text = "题干（ ）$A$. 1 $B$. 2 $C$. 3 $D$. 4 【答案】B"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual([item["text"] for item in result["options"]],
+                         ["$1$", "$2$", "$3$", "$4$"])
+        self.assertIn("【答案】B", result["tail"])
+        self.assertEqual(parse_question(text)["answer"], "B")
+
+    def test_02i_glued_labels_with_solution_tail(self) -> None:
+        text = "题干 $A$. 1 $B$. 2 $C$. 3 $D$. 4 解析：因为甲对"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual(result["options"][-1]["text"], "$4$")
+        self.assertIn("解析", result["tail"])
+
+    def test_02j_bare_letter_math_is_not_glued_options(self) -> None:
+        for text in (
+            "已知 $A$ 点、$B$ 点、$C$ 点、$D$ 点共圆，求半径",
+            "设 $A$={1,2}，$B$={3}，$C$={4}，$D$={5}，判断关系",
+            "已知 $A$ 表示甲，$B$ 表示乙，$C$ 表示丙，$D$ 表示丁",
+        ):
+            with self.subTest(text=text):
+                result = split_options(text)
+                self.assertFalse(result["split"])
+                self.assertEqual(result["options"], [])
+
+    def test_02k_glued_mathrm_labels_are_split(self) -> None:
+        text = r"题干 \mathrm{A.} 1 \mathrm{B.} 2 \mathrm{C.} 3 \mathrm{D.} 4"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual([item["label"] for item in result["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual([item["text"] for item in result["options"]],
+                         ["$1$", "$2$", "$3$", "$4$"])
+
     def test_03_full_width_labels_and_parens_are_recognized(self) -> None:
         text = "题干\nＡ．甲\nＢ．乙\nＣ．丙"
         result = split_options(text)

@@ -60,9 +60,11 @@ _EMPTY_PAREN_TAIL = re.compile(r"[（(]\s*[）)]$")
 _TAIL_OPTION_NOTE = ("检测到 4 个尾部 $$ 公式块且题干以空括号收尾，"
                      "已按 A～D 还原为选项；只恢复定界符，未改公式内容")
 # MinerU 会把选项标签卷进公式：`$A$.`、`\mathrm{B.}`；普通拆分失手时按标号兜底。
+# 分隔符必须紧贴标签（句点/冒号），裸 `$A$` 是题干变量，不能当选项（几何题常见）。
 _GLUED_LABEL = re.compile(
-    r"\$\s*(?:\\mathrm|\\text|\\mathbf)?\s*\{?\s*([A-H])\s*[.．、:：]?\s*\}?\s*\$[.．、:：]?"
-    r"|\\mathrm\s*\{\s*([A-H])\s*[.．、:：]?\s*\}")
+    r"\$\s*(?:\\mathrm|\\text|\\mathbf)?\s*\{?\s*([A-H])\s*\}?\s*\$[.．:：]"
+    r"|\$\s*(?:\\mathrm|\\text|\\mathbf)?\s*\{?\s*([A-H])\s*[.．:：]\s*\}?\s*\$"
+    r"|\\mathrm\s*\{\s*([A-H])\s*[.．:：]\s*\}")
 _GLUED_OPTION_NOTE = ("选项标签混在公式里（如 $A$.、\\mathrm{B.}），"
                       "已按 A～D 拆出并给每项补 $ 定界符；公式内容未改")
 
@@ -183,21 +185,29 @@ def _tail_display_options(text: str) -> dict[str, Any] | None:
 
 def _glued_options(text: str) -> dict[str, Any] | None:
     """标签被卷进公式（``$A$. … \\mathrm{B.} …``）时的兜底拆法：认 A～D 连续标号，
-    公式片段各自补回 ``$…$`` 并收敛边缘 ``\\quad``/游离 ``$``；内容空或题干空不拆。"""
+    公式片段各自补回 ``$…$`` 并收敛边缘 ``\\quad``/游离 ``$``；内容空或题干空不拆。
+    最后一个选项后的【答案】/解析等段落按 ``_INLINE_SECTION`` 切进 ``tail``。"""
     run = next((item for item in _label_runs(list(_GLUED_LABEL.finditer(text)))
                 if len(item) >= _INLINE_MIN_OPTIONS), [])
     if not run or not text[: run[0].start()].strip():
         return None
     options: list[dict[str, str]] = []
+    tail = ""
+    last = len(run) - 1
     for index, match in enumerate(run):
         end = run[index + 1].start() if index + 1 < len(run) else len(text)
         body = text[match.end():end].strip(" \t\r\n；;，,、。．").strip("$").strip()
         body = re.sub(r"^(?:\\quad|\\qquad)\s*|(?:\\quad|\\qquad)\s*$", "", body).strip()
+        if index == last:
+            section = _INLINE_SECTION.search(body)
+            if section:
+                tail = body[section.start():].strip()
+                body = body[:section.start()].strip(" \t\r\n；;，,、。．").strip("$").strip()
         if not body or "$" in body:
             return None
         options.append({"label": _match_label(match), "text": "$" + body + "$"})
     return {"stem": text[: run[0].start()].strip(), "options": options,
-            "split": True, "tail": "", "option_note": _GLUED_OPTION_NOTE}
+            "split": True, "tail": tail, "option_note": _GLUED_OPTION_NOTE}
 
 
 def split_options(text: str) -> dict[str, Any]:
