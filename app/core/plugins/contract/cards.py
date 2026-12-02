@@ -56,7 +56,7 @@ def question_card(question: dict[str, Any]) -> dict[str, Any]:
         "question_no": question.get("question_no")
         if isinstance(question.get("question_no"), int)
         else None,
-        "type": _text(question.get("type"), 32) or "unknown",
+        "type": _text(question.get("type"), 32),
         "type_label": _text(question.get("type_label"), 16) or "待定",
         "difficulty": normalize_difficulty(_text(question.get("difficulty"), 16)) or "L2",
         "difficulty_label": _text(question.get("difficulty_label"), 16) or "中档",

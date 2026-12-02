@@ -95,8 +95,8 @@ _KNOWN_COMMANDS = frozenset({
     "pm", "mp", "cdot", "times", "div", "ast", "star", "circ", "bullet",
     "oplus", "ominus", "otimes", "odot", "oslash", "surd", "infty", "partial",
     "nabla", "equiv", "sim", "simeq", "approx", "cong", "ne", "le", "lt", "ge",
-    "gt", "ll", "gg", "prec", "succ", "subset", "subseteq", "subsetneq",
-    "supset", "supseteq", "supsetneq", "in", "notin", "ni", "cup", "cap",
+    "gt", "ll", "gg", "prec", "succ", "subset", "subseteq", "subsetneq", "triangle",
+    "angle", "perp", "parallel", "mid", "supset", "supseteq", "supsetneq", "in", "notin", "ni", "cup", "cap", "not",
     "setminus", "emptyset", "varnothing", "forall", "exists", "nexists", "neg",
     "land", "lor", "wedge", "vee", "to", "gets", "rightarrow", "leftarrow",
     "Rightarrow", "Leftarrow", "leftrightarrow", "Leftrightarrow", "mapsto",
@@ -105,7 +105,7 @@ _KNOWN_COMMANDS = frozenset({
     "frac", "binom", "dbinom", "sqrt", "root", "atop", "over", "choose",
     "stackrel", "overset", "underset", "hat", "check", "acute", "grave",
     "dot", "ddot", "tilde", "widehat", "widetilde", "bar", "overline",
-    "underline", "vec", "mathbb", "mathbf", "mathit", "mathrm", "mathsf",
+    "underline", "overrightarrow", "overleftarrow", "complement", "bigcap", "bigcup", "hspace", "phantom", "vphantom", "hphantom", "vec", "mathbb", "mathbf", "mathit", "mathrm", "mathsf",
     "mathtt", "mathcal", "boldsymbol", "left", "right", "bigl", "bigr",
     "Bigl", "Bigr", "bigm", "Bigm", "big", "Big", "bigg", "Bigg", "middle",
     "braket", "abs", "norm",
@@ -113,7 +113,7 @@ _KNOWN_COMMANDS = frozenset({
     "matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "smallmatrix",
     "cases", "dcases", "array", "tabular", "aligned", "align", "alignat",
     "gather", "equation", "split", "displaystyle", "quad", "qquad",
-    "thinspace", "negthinspace", "item", "nonumber", "notag", "tag",
+    "thinspace", "negthinspace", "item", "nonumber", "notag", "tag", "fillin", "paren", "blank",
     "centering", "nonegthinspace",
 }) | frozenset(SYMBOL_ALIASES) | frozenset(SYMBOL_ALIASES.values()) | \
     _PROTECTED_GROUP_COMMANDS | frozenset(_GROUP_ARG_COMMANDS) | \

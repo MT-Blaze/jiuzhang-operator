@@ -481,7 +481,7 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.paper-gen": {
-            "version": "1.0.1",
+            "version": "1.0.2",
             "min_host_version": "1.0.0",
             "commands": [
                 "org.jiuzhang.action.process.generate_paper",

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -60,6 +61,32 @@ class TextToLatexTest(unittest.TestCase):
     def test_06_sqrt_takes_letters_and_numbers(self) -> None:
         self.assertEqual(scan_text.text_to_latex("√2 + √𝑎"),
                          r"$\sqrt{2} + \sqrt{a}$")
+
+    def test_07_parallel_point_list_splits_top_level_commas(self) -> None:
+        """并列点列逐项成式，分隔逗号留在公式外。"""
+        self.assertEqual(scan_text.text_to_latex("A, C, C_1, A_1"),
+                         "$A$，$C$，$C_1$，$A_1$")
+        self.assertEqual(scan_text.text_to_latex("C_1, M, O"),
+                         "$C_1$，$M$，$O$")
+
+    def test_08_bare_coordinates_are_wrapped_whole(self) -> None:
+        """裸坐标整段进公式，括号内逗号不拆；全角/混排源折成半角。"""
+        for text in ("(1,2)", "(-1,3/2)", "(0,0)"):
+            self.assertEqual(scan_text.text_to_latex(text), "$" + text + "$")
+        self.assertEqual(scan_text.text_to_latex("点(1,2)处"),
+                         "点$(1,2)$处")
+        self.assertEqual(scan_text.text_to_latex("点（1，2）处"),
+                         "点$(1,2)$处")
+        self.assertEqual(scan_text.text_to_latex("(1，2)"), "$(1,2)$")
+
+    def test_09_internal_commas_never_split(self) -> None:
+        """函数参数、集合、区间里的逗号不在顶层，原样留在公式内。"""
+        self.assertEqual(scan_text.text_to_latex("[0,1]"), "$[0,1]$")
+        self.assertIn("1,2", scan_text.text_to_latex("{1,2}"))
+        self.assertNotIn("$f$", scan_text.text_to_latex("f(x,y)"))
+        self.assertEqual(scan_text.text_to_latex("x, y"), "$x$，$y$")
+        self.assertEqual(scan_text.text_to_latex("Hello, World"), "Hello, World")
+        self.assertEqual(scan_text.text_to_latex("AB, CD"), "AB, CD")
 
 
 class ParseScanTextTest(unittest.TestCase):
@@ -142,6 +169,43 @@ class ParseScanTextTest(unittest.TestCase):
         stem = scan_text.parse_scan_text("12. 已知函数 $f(x)=x$", "12")
         self.assertEqual(stem["answer"], "")
         self.assertEqual(stem["answer_review"], "")
+
+    def test_13_option_point_list_and_bare_coordinate(self) -> None:
+        """选项里的并列点列拆逗号、裸坐标整段成式，两个案例一起钉住。"""
+        parsed = scan_text.parse_scan_text(
+            "题干（ ）\nA. A, C, C_1, A_1\nB. C_1, M, O\nC. (1,2)\nD. f(x,y)")
+        self.assertEqual(parsed["options"][0]["content"],
+                         "$A$，$C$，$C_1$，$A_1$")
+        self.assertEqual(parsed["options"][1]["content"],
+                         "$C_1$，$M$，$O$")
+        self.assertEqual(parsed["options"][2]["content"], "$(1,2)$")
+        self.assertEqual(parsed["options"][3]["content"], "f(x,y)")
+
+    def test_14_bare_coordinates_in_stem_are_wrapped(self) -> None:
+        """题干里的裸坐标同样要包进公式，不能漏。"""
+        parsed = scan_text.parse_scan_text(
+            "已知点(1,2)与(-1,3/2)，求过(0,0)的直线。")
+        self.assertEqual(
+            parsed["stem"],
+            "已知点$(1,2)$与$(-1,3/2)$，求过$(0,0)$的直线。")
+
+    def test_15_sentence_punctuation_stays_outside_math(self) -> None:
+        """句末/并列标点留在公式外并用全角；公式内坐标逗号保持半角。"""
+        cases = {
+            "已知 x=1。": "已知 $x=1$。",
+            "已知 x=1.": "已知 $x=1$。",
+            "已知 x=1, 求 y=2。": "已知 $x=1$， 求 $y=2$。",
+            "点(1,2)，求 f(x,y)。": "点$(1,2)$，求 f(x,y)。",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                result = scan_text.text_to_latex(source)
+                self.assertEqual(result, expected)
+                for span in re.findall(r"\$[^$]*\$", result):
+                    self.assertNotIn("，", span)
+                    self.assertNotIn("。", span)
+        self.assertEqual(scan_text.text_to_latex("A, C, C_1, A_1"),
+                         "$A$，$C$，$C_1$，$A_1$")
 
 
 if __name__ == "__main__":

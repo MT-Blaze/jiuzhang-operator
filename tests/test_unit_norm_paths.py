@@ -69,8 +69,8 @@ class CommonAssemblyTest(unittest.TestCase):
 
 class VlmLocalPathTest(unittest.TestCase):
     def test_01_final_document_after_notation(self) -> None:
-        payload = ('{"stem":"长 3m，且 $x=3$","options":[],"answer":"3cm",'
-                   '"solution":"面积 6m²"}')
+        payload = ('{"type":"fill_blank","stem":"长 3m，且 $x=3$",'
+                   '"options":[],"answer":"3cm","solution":"面积 6m²"}')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": payload}):
             outcome = vlm_local.recognize_image(
@@ -82,8 +82,8 @@ class VlmLocalPathTest(unittest.TestCase):
         self.assertEqual(document["answer"]["final"], "3cm")
 
     def test_02_final_document_keeps_unit_pending(self) -> None:
-        payload = ('{"stem":"已知 m>0，长 3m","options":[],"answer":"",'
-                   '"solution":""}')
+        payload = ('{"type":"solution","stem":"已知 m>0，长 3m","options":[],'
+                   '"answer":"","solution":""}')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": payload}):
             outcome = vlm_local.recognize_image(
@@ -125,7 +125,7 @@ class CloudPathTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(document["answer"]["final"], "5")
 
     async def test_02_cloud_vlm_question_via_document_from_ai(self) -> None:
-        question = {"stem": "已知 m>0，长 3m", "options": [],
+        question = {"type": "solution", "stem": "已知 m>0，长 3m", "options": [],
                     "answer": "", "solution": ""}
         document = recognize_shared.document_from_ai(question, {})
         self.assertEqual(_editor(document)["unit_pending"][0]["kind"],

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.core.content import dollar_number, latex_norm, latex_style_dict
+from app.core.content import blank_slots, dollar_number, latex_norm, latex_style_dict
 
 # 等价记号的写法字典住在 app/core/content/latex_style_dict.py——全仓唯一一份（军令 #32 · S1）。
 # 这里不再重复规则表：编辑器【清洗当前题 LaTeX】与查重比对共用同一张表。
@@ -46,7 +46,6 @@ _CHOICES_BLOCK = re.compile(r"\\begin\{choices\}([\s\S]*?)\\end\{choices\}")
 _LIST_ENV = re.compile(r"[ \t]*\\(?:begin|end)\{(?:enumerate|itemize)\}[ \t]*\n?")
 _CHOICES_ITEM = re.compile(r"\\item(?![A-Za-z])\s*")
 _LIST_ITEM = re.compile(r"\\item(?![A-Za-z])\s*")
-_FILLIN = re.compile(r"\\fillin(?![A-Za-z])")
 _DISPLAYSTYLE = re.compile(r"\\displaystyle\s*")
 _TEXT_MACROS = re.compile(r"\\(textbf|textit|emph)\{([^{}]*)\}")
 _MACRO_MARK = {"textbf": "**", "textit": "*", "emph": "*"}
@@ -75,9 +74,6 @@ def _clean_fragment(text: str, rules: list[str]) -> str:
     if _DISPLAYSTYLE.search(text):
         text = _DISPLAYSTYLE.sub("", text)
         rules.append("displaystyle")
-    if _FILLIN.search(text):
-        text = _FILLIN.sub("＿＿＿＿", text)
-        rules.append("fillin")
 
     def macro(match: re.Match[str]) -> str:
         rules.append(match.group(1))
@@ -106,24 +102,40 @@ def _clean_fragment(text: str, rules: list[str]) -> str:
     return normalized
 
 
+def _rewrite_blank_slots(text: str, rules: list[str],
+                         warnings: list[str]) -> str:
+    """空位统一落成裸 ``\\fillin``（唯一识别器在 ``blank_slots``）。"""
+    cleaned, found = blank_slots.rewrite(text, blank_slots.CONTEXT_KINDS)
+    if cleaned != text and "fillin" not in rules:
+        rules.append("fillin")
+    warnings.extend(found)
+    return cleaned
+
+
 def clean_dirty_latex(text: Any) -> dict[str, Any]:
     """把一段脏文本收敛成契约口径的 Markdown + LaTeX，并交代改了哪几类。
 
     清洗范围是 paper-gen 渲染链已经认得的写法：``\\(...\\)`` / ``\\[...\\]``
-    定界符、等价记号、``\\displaystyle``、``\\fillin``、``\\textbf``/``\\textit``/
+    定界符、等价记号、``\\displaystyle``、各类空位、``\\textbf``/``\\textit``/
     ``\\emph`` 文本宏、列表环境，以及 ``\\begin{choices}`` 里的选项块。表格环境
     属于排版层，留给渲染端处理，清洗不猜列结构。
+
+    空位统一走 ``blank_slots``：``\\fillin*`` / ``\\fillin[提示]`` 的星号与参数
+    会被消费并给出 warning；数学段里的空位会拆开 ``$...$``，绝不产出
+    ``$\\fillin$``。无题型上下文时不替老师把 ``（ ）`` 猜成填空，交给
+    ``clean_answer_slot`` 按题型处理。
 
     写法字典（等价记号、上标补括号、``\\dfrac`` 显式参数、减号统一）不在本文件，
     统一取自 ``app/core/content/latex_style_dict.clean_for_write``——编辑器的
     【清洗当前题 LaTeX】与查重比对因此共用同一张表（军令 #32 · S1，判据 1.6）。
-    返回体保持 ``{text, changed, rules, options}`` 四键不变；没认出的命令名清单
-    由写法字典自己的返回值携带，本函数不往外扩键。
+    返回 ``{text, changed, rules, options, warnings}``。
     """
     if not isinstance(text, str):
-        return {"text": "", "changed": False, "rules": [], "options": []}
+        return {"text": "", "changed": False, "rules": [], "options": [],
+                "warnings": []}
 
     rules: list[str] = []
+    warnings: list[str] = []
     body = text
     raw_options: list[str] = []
     block = _CHOICES_BLOCK.search(body)
@@ -136,9 +148,11 @@ def clean_dirty_latex(text: Any) -> dict[str, Any]:
             body = body[: block.start()] + body[block.end():]
             rules.append("choices")
 
-    cleaned = _clean_fragment(body, rules)
+    cleaned = _rewrite_blank_slots(_clean_fragment(body, rules), rules, warnings)
     options = [
-        {"key": chr(ord("A") + index), "content": _clean_fragment(item, rules)}
+        {"key": chr(ord("A") + index),
+         "content": _rewrite_blank_slots(_clean_fragment(item, rules),
+                                          rules, warnings)}
         for index, item in enumerate(raw_options[:MAX_CLEAN_OPTIONS])
     ]
     return {
@@ -146,6 +160,7 @@ def clean_dirty_latex(text: Any) -> dict[str, Any]:
         "changed": cleaned != text,
         "rules": list(dict.fromkeys(rules)),
         "options": options,
+        "warnings": list(dict.fromkeys(warnings)),
     }
 
 
@@ -155,20 +170,22 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
     录题画布中栏存的是 exam-zh 源码（``question`` / ``choices`` / ``problem`` /
     ``solution`` 环境、``\\fillin``、``\\item``），那是《格式宪法》的载体，不是契约正文。
     所以这一路**不复用** ``clean_dirty_latex``——那一条会把 ``\\begin{choices}`` 拆成
-    选项数组、把 ``\\fillin`` 换成下划线、把 ``\\textbf{}`` 折成 Markdown，
-    拿它洗源码等于把骨架拆了。
+    选项数组、把 ``\\textbf{}`` 折成 Markdown，拿它洗源码等于把骨架拆了。
 
-    规则表仍然只有一处：定界符归一在 ``normalize_latex``，等价记号 / 上标补括号 /
+    方法集只有一处：定界符归一在 ``normalize_latex``，等价记号 / 上标补括号 /
     ``\\dfrac`` 显式参数 / 减号统一全部取自 ``app/core/content/latex_style_dict.clean_for_write``
     ——与查重比对（``bank_dedupe``）、与【清洗当前题 LaTeX】用的是同一张字典（判据 1.6）。
-    插件侧因此可以把自己那份正则规则表整份删掉。
+    空位再由 ``blank_slots`` 统一成裸 ``\\fillin``（消费星号/参数并回 warning），
+    环境骨架逐字保留。插件侧因此可以把自己那份正则规则表整份删掉。
 
-    返回 ``{text, changed, rules, unknown}``：``changed`` 是「洗前洗后逐字不等」，
-    ``rules`` 只作话术用途，``unknown`` 是写法字典没认出的命令名（原样保留）。
+    返回 ``{text, changed, rules, unknown, warnings}``：``changed`` 是「洗前洗后逐字
+    不等」，``rules`` 只作话术用途，``unknown`` 是写法字典没认出的命令名（原样保留）。
     """
     if not isinstance(text, str):
-        return {"text": "", "changed": False, "rules": [], "unknown": []}
+        return {"text": "", "changed": False, "rules": [], "unknown": [],
+                "warnings": []}
     rules: list[str] = []
+    warnings: list[str] = []
     if _math_delimiters(text):
         rules.append("delimiters")
     if latex_style_dict.contains_alias(text):
@@ -181,11 +198,13 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
         if name not in rules:
             rules.append(name)
     cleaned = written["text"] if written["changed"] else normalized
+    cleaned = _rewrite_blank_slots(cleaned, rules, warnings)
     return {
         "text": cleaned,
         "changed": cleaned != text,
         "rules": rules,
         "unknown": written["unknown"],
+        "warnings": list(dict.fromkeys(warnings)),
     }
 
 
@@ -196,14 +215,8 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
 # 门面取到同一实现，不许在插件侧再抄一份正则表。
 
 PAREN = "\\paren"
-FILLIN = "\\fillin"
-# 空格位：`\left(\right)`、全角/半角空括号（含空白）。
-_EMPTY_SLOT = re.compile(r"\\left\s*\(\s*\\right\s*\)|[（(][ \t\u3000]*[）)]")
+FILLIN = blank_slots.FILLIN
 _PAREN_TOKEN = re.compile(r"\\paren\*?(?:\[[^\]]*\])?")
-_EMPTY_UNDERLINE = re.compile(
-    r"\\underline\s*\{\s*(?:\\q?quad|\\;|\\,|\\:|\\ )*\s*\}")
-_UNDERSCORE_RUN = re.compile(r"_{2,}|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
-_FULLWIDTH_UNDERSCORE_RUN = re.compile(r"[＿]{2,}")
 _MULTI_MARK = "（多选）"
 
 # 折行合并：句末标点收尾就不并；新编号/新环境/新选项/（多选）/【】开头也不并。
@@ -224,6 +237,7 @@ _KINDS = {
     "choice": "single_choice", "单选": "single_choice", "single": "single_choice",
     "multiple": "multiple_choice", "多选": "multiple_choice",
     "fill": "fill_blank", "blank": "fill_blank", "填空": "fill_blank",
+    "填空题": "fill_blank",
     "proof": "proof", "证明": "proof", "解答": "solution",
 }
 
@@ -235,7 +249,7 @@ def _kind_of(kind: Any) -> str:
 
 def _choice_slot(text: str, multi: bool) -> str:
     r"""选择题：空括号删净 → 末尾补一个 ``\paren``；已有 ``\paren`` 留一个、多余删。"""
-    text = _EMPTY_SLOT.sub("", text).rstrip()
+    text = blank_slots.remove(text, blank_slots.CHOICE_KINDS).rstrip()
     kept = [False]
 
     def keep_first(match: re.Match[str]) -> str:
@@ -252,31 +266,30 @@ def _choice_slot(text: str, multi: bool) -> str:
     return text
 
 
-def _blank_slot(text: str) -> str:
-    r"""填空题：空括号/空 underline/连续下划线 → ``\fillin``，有几个空就补几个。"""
-    replace = lambda _match: FILLIN  # noqa: E731 - re.sub 的替换串会吃掉 \f
-    text = _EMPTY_SLOT.sub(replace, text)
-    text = _EMPTY_UNDERLINE.sub(replace, text)
-    text = _UNDERSCORE_RUN.sub(replace, text)
-    return _FULLWIDTH_UNDERSCORE_RUN.sub(replace, text)
+def _blank_slot(text: str) -> tuple[str, list[str]]:
+    r"""填空题：所有空位形态 → 裸 ``\fillin``，空位所在数学段按需拆开。"""
+    return blank_slots.rewrite(text, blank_slots.SLOT_KINDS)
 
 
 def clean_answer_slot(text: Any, kind: Any) -> dict[str, Any]:
     r"""按题型统一作答位：选择题 ``\paren``、填空题 ``\fillin``、解答/证明不追加。
 
-    返回 ``{text, changed, rules}``；重复调用结果不变（幂等）。
+    空位识别只有 ``blank_slots`` 一处；返回 ``{text, changed, rules, warnings}``，
+    ``warnings`` 交代 ``\fillin*`` / ``\fillin[提示]`` 的参数消费。重复调用结果不变。
     """
     if not isinstance(text, str):
-        return {"text": "", "changed": False, "rules": []}
+        return {"text": "", "changed": False, "rules": [], "warnings": []}
     kind = _kind_of(kind)
+    warnings: list[str] = []
     if kind in ("single_choice", "multiple_choice"):
         out = _choice_slot(text, kind == "multiple_choice")
     elif kind == "fill_blank":
-        out = _blank_slot(text)
+        out, warnings = _blank_slot(text)
     else:
         out = text
     return {"text": out, "changed": out != text,
-            "rules": ["answer_slot"] if out != text else []}
+            "rules": ["answer_slot"] if out != text else [],
+            "warnings": warnings}
 
 
 def _is_fragment(line: str) -> bool:
@@ -378,5 +391,7 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
     slot = clean_answer_slot(text, kind)
     text = slot["text"]
     rules.extend(slot["rules"])
+    warnings.extend(slot["warnings"])
     return {"text": text, "changed": text != original,
-            "rules": list(dict.fromkeys(rules)), "warnings": warnings}
+            "rules": list(dict.fromkeys(rules)),
+            "warnings": list(dict.fromkeys(warnings))}

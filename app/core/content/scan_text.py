@@ -19,7 +19,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.core.content import answer_forms, question_parser
+from app.core.content import answer_forms, math_terms, question_parser
 
 __all__ = ["text_to_latex", "parse_scan_text"]
 
@@ -246,6 +246,18 @@ def _line_to_latex(line: str) -> str:
     length = len(line)
     while index < length:
         char = line[index]
+        if char in ("(", "（"):
+            # 裸坐标可能带全角括号/逗号，先按坐标整体折半角再进公式；
+            # 只处理独立坐标，紧接数学字符的仍交给下面的整段 run，避免拼出 ``$$``。
+            end = line.find(")" if char == "(" else "）", index + 1)
+            standalone = (end + 1 >= length
+                          or not _is_math_char(line[end + 1]))
+            coord = (math_terms.normalize_coordinate(line[index:end + 1])
+                     if end > index and standalone else None)
+            if coord:
+                out.append("$" + _run_to_latex(coord) + "$")
+                index = end + 1
+                continue
         if not _is_math_char(char) or _is_cjk(char):
             out.append(_escape_text(char))
             index += 1
@@ -255,10 +267,21 @@ def _line_to_latex(line: str) -> str:
             end += 1
         run = line[index:end]
         core = run.strip(" \t")
-        if core and _is_strong_math(core):
-            lead = run[:len(run) - len(run.lstrip(" \t"))]
-            trail = run[len(run.rstrip(" \t")):]
-            out.append(lead + "$" + _run_to_latex(core) + "$" + trail)
+        lead = run[:len(run) - len(run.lstrip(" \t"))]
+        trail = run[len(run.rstrip(" \t")):]
+        core, tail = math_terms.split_sentence_tail(core) if core else ("", "")
+        coord = math_terms.normalize_coordinate(core) if core else None
+        parallel = math_terms.split_parallel(core) if core else None
+        if coord:
+            # 裸坐标整段进公式：``(1,2)`` → ``$(1,2)$``，括号内逗号不动。
+            out.append(lead + "$" + _run_to_latex(coord) + "$" + tail + trail)
+        elif parallel:
+            # 顶层并列的简单数学项逐项成式，分隔逗号留在公式外。
+            out.append(lead + "，".join(
+                "$" + _run_to_latex(part) + "$" for part in parallel
+            ) + tail + trail)
+        elif core and _is_strong_math(core):
+            out.append(lead + "$" + _run_to_latex(core) + "$" + tail + trail)
         else:
             out.append(_escape_text(run))
         index = end

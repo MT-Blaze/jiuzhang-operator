@@ -10,8 +10,9 @@
 5. 幂等：归一文本两遍稳定＋解析文档稳定；
 6. 图片行剥掉不静默丢（warnings 如实登记）；
 7. $$ unwrap 把裂题号「1 3.」修成「13.」，且只在 $$ 语境修——正常文本数字不碰；
-8. 填空 blanks 按 question_parser 现有口径计数；存量发问词题（Q16）与节标题题（Q12）
-   的形状归一逐字不动（边界谓词守住）。
+8. 填空 blanks 按 question_parser 现有口径计数；存量发问词题（Q16）的形状归一逐字
+   不动，但转义下划线仍计为空（题型据此判 fill_blank）；Q12 的 ``( )`` 同样计空，
+   主段因此保留为 fill_blank，段首节标题仍按历史快照留在对照里。
 
 题号口径：与对照 13 题一致，题号住在 stem 头号，source.question_no 为空——mineru
 回填路的题号由 recognize.shared.merge_local 用本地切题题号覆盖，build_documents 不强加，
@@ -184,13 +185,16 @@ class ShapeFourFillBlankTest(unittest.TestCase):
         self.assertEqual(docs[0]["type"], "fill_blank")
         self.assertEqual(question_parser.count_blanks(docs[0]["stem"]), 1)
 
-    def test_q16_with_ask_word_left_untouched(self) -> None:
-        # 已有发问词的存量题：归一逐字不动，不改它的空与题型。
+    def test_q16_escaped_blanks_are_still_counted(self) -> None:
+        # 已有发问词的存量题：归一逐字不动；空位识别却不再漏掉转义下划线，
+        # 因此题型按真实空数判为填空（旧口径误判 solution）。
         normalized, warnings = shapes.normalize(md(16))
         self.assertEqual(normalized, md(16))
         self.assertEqual(warnings, [])
         docs, _w = build_documents(md(16))
-        self.assertEqual(docs[0]["type"], "solution")
+        self.assertEqual(docs[0]["type"], "fill_blank")
+        self.assertNotIn("\\_", docs[0]["stem"])
+        self.assertEqual(question_parser.count_blanks(docs[0]["stem"]), 2)
 
 
 class SevenAndTwentyTest(unittest.TestCase):

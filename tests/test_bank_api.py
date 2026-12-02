@@ -654,21 +654,28 @@ class BankApiContractTest(unittest.TestCase):
         self.assertIn(("com.example.handwriting", "stroke", "2"), rows)
         self.assertIn(("org.jiuzhang.editor", "grade", "高一"), rows)
 
-    def test_z6_create_keeps_types_the_v15_dictionary_holds(self) -> None:
-        """v15 字典已收 proof/unknown：如实落库并原样读回，不折叠成 solution。"""
-        for question_type in ("proof", "unknown"):
-            status, created = self._request(
+    def test_z6_create_keeps_proof_and_rejects_removed_types(self) -> None:
+        """五型字典只收 proof；choice / unknown 已下架，写入必须 422。"""
+        status, created = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions", "POST",
+            {"question": self._editor_question(
+                stem="新题型 proof：$x^2$ 的证明题", type="proof")},
+            token=True,
+        )
+        self.assertEqual(status, 201, created)
+        status, fetched = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions/{created['id']}"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(fetched["type"], "proof")
+        for question_type in ("choice", "unknown"):
+            status, _ = self._request(
                 f"/api/bank/plugins/{PLUGIN_ID}/questions", "POST",
                 {"question": self._editor_question(
-                    stem=f"v15 新题型 {question_type}：$x^2$ 的证明题", type=question_type)},
+                    stem=f"已下架题型 {question_type}", type=question_type)},
                 token=True,
             )
-            self.assertEqual(status, 201, (question_type, created))
-            status, fetched = self._request(
-                f"/api/bank/plugins/{PLUGIN_ID}/questions/{created['id']}"
-            )
-            self.assertEqual(status, 200)
-            self.assertEqual(fetched["type"], question_type)
+            self.assertEqual(status, 422, question_type)
 
     def test_z7_create_links_known_topic_and_rejects_unknown_one(self) -> None:
         status, data = self._request(

@@ -24,7 +24,7 @@ from app.core.contract_fields import (  # noqa: F401  契约错误类型在此�
     unique as _unique,
 )
 
-QUESTION_TYPES = ("single_choice", "multiple_choice", "fill_blank", "solution", "proof", "unknown")
+QUESTION_TYPES = ("single_choice", "multiple_choice", "fill_blank", "solution", "proof")
 STATUSES = ("draft", "published", "archived")
 ANSWER_KINDS = ("choice", "text", "expression", "proof", "unknown")
 IMAGE_ROLES = ("stem", "option", "solution")
@@ -336,7 +336,7 @@ class Question:
         if version is not None and version != CONTRACT_VERSION:
             caught.append(f"{path}.schema_version: 必须是 {CONTRACT_VERSION}")
         question_id = _text(mapping.get("id"), f"{path}.id", caught, pattern=_ID_RE) or ""
-        qtype = _enum(mapping.get("type"), f"{path}.type", caught, QUESTION_TYPES) or "unknown"
+        qtype = _enum(mapping.get("type"), f"{path}.type", caught, QUESTION_TYPES) or "solution"
         stem = _text(mapping.get("stem"), f"{path}.stem", caught,
                      minimum=1, maximum=50000) or ""
         difficulty = _enum(mapping.get("difficulty"), f"{path}.difficulty", caught,

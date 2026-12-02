@@ -31,10 +31,44 @@ class AnswerSlotTest(unittest.TestCase):
     def test_fill_blank_slots(self) -> None:
         out = question_text.clean_answer_slot("方程的解是 ＿＿＿＿＿", "fill_blank")
         self.assertEqual(out["text"], "方程的解是 \\fillin")
+        # 整个数学段只有一个空位：剥掉 $ 定界符，绝不产出 $\fillin$
         out = question_text.clean_answer_slot("答案是 $\\underline{\\quad}$", "填空")
-        self.assertEqual(out["text"], "答案是 $\\fillin$")
+        self.assertEqual(out["text"], "答案是 \\fillin")
         out = question_text.clean_answer_slot("解为（ ）", "fill_blank")
         self.assertEqual(out["text"], "解为\\fillin")
+
+    def test_more_blank_forms_share_one_recognizer(self) -> None:
+        cases = [
+            ("甲 \\blank 乙", "甲 \\fillin 乙"),
+            ("甲 \\underline{\\hspace{2em}} 乙", "甲 \\fillin 乙"),
+            ("甲 \\underline{\\phantom{xx}} 乙", "甲 \\fillin 乙"),
+            ("甲 \\underline{\\qquad} 乙", "甲 \\fillin 乙"),
+            ("甲 __ 乙", "甲 \\fillin 乙"),
+            ("甲 \\_\\_\\_\\_ 乙", "甲 \\fillin 乙"),
+            ("甲 _ 乙", "甲 \\fillin 乙"),
+            ("甲 \\left(\\right) 乙", "甲 \\fillin 乙"),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    question_text.clean_answer_slot(source, "fill_blank")["text"],
+                    expected)
+
+    def test_embedded_math_blank_splits_the_math_span(self) -> None:
+        out = question_text.clean_answer_slot("$x=\\fillin+1$", "fill_blank")
+        self.assertEqual(out["text"], "$x=$\\fillin$+1$")
+
+    def test_subscripts_are_not_blanks(self) -> None:
+        for source in ("$z _ { 1 }$", "$R_+$", "$R_{+}$", "已知 a_b 是变量"):
+            with self.subTest(source=source):
+                out = question_text.clean_answer_slot(source, "fill_blank")
+                self.assertEqual(out["text"], source)
+                self.assertFalse(out["changed"])
+
+    def test_fillin_parameters_are_consumed_with_warning(self) -> None:
+        out = question_text.clean_answer_slot("填 \\fillin*[提示] 处", "fill_blank")
+        self.assertEqual(out["text"], "填 \\fillin 处")
+        self.assertEqual(len(out["warnings"]), 2, out["warnings"])
 
     def test_solution_and_proof_untouched(self) -> None:
         stem = "求函数的最小值（ ）"

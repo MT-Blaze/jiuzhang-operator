@@ -222,6 +222,7 @@ class CountBlanksTest(unittest.TestCase):
         self.assertEqual(count_blanks("甲是____，乙是____"), 2)
         self.assertEqual(count_blanks(r"甲是\underline{}"), 1)
         self.assertEqual(count_blanks("没有空"), 0)
+        self.assertEqual(count_blanks(None), 0)  # type: ignore[arg-type]
 
 
 class SanityCheckTest(unittest.TestCase):
@@ -392,13 +393,19 @@ class CleanDirtyLatexTest(unittest.TestCase):
     def test_03_fillin_displaystyle_and_lists(self) -> None:
         source = "解：\n\\begin{enumerate}\n\\item $\\displaystyle x=1$\n\\item 填空 \\fillin\n\\end{enumerate}"
         result = clean_dirty_latex(source)
-        self.assertNotIn("\\fillin", result["text"])
+        # 源码态 \fillin 是占位命令，原样保留；不折算成下划线，也不误包 $...$
+        self.assertIn("\\fillin", result["text"])
+        self.assertNotIn("＿＿＿＿", result["text"])
         self.assertNotIn("displaystyle", result["text"])
         self.assertNotIn("\\begin{enumerate}", result["text"])
         self.assertIn("· $x=1$", result["text"])
-        self.assertIn("· 填空 ＿＿＿＿", result["text"])
-        for rule in ("fillin", "displaystyle", "list"):
+        self.assertIn("· 填空 \\fillin", result["text"])
+        for rule in ("displaystyle", "list"):
             self.assertIn(rule, result["rules"])
+        # 真正需要改写的空位仍会登记 fillin 规则
+        converted = clean_dirty_latex("填 ＿＿＿＿")
+        self.assertEqual(converted["text"], "填 \\fillin")
+        self.assertIn("fillin", converted["rules"])
 
     def test_04_choices_block_becomes_option_list(self) -> None:
         source = "下列哪个正确？\n\\begin{choices}\n\\item \\(1\\)\n\\item 2\n\\item \\(\\dfrac{3}{2}\\)\n\\end{choices}"
@@ -421,7 +428,8 @@ class CleanDirtyLatexTest(unittest.TestCase):
         self.assertEqual(twice["text"], once)
         self.assertFalse(twice["changed"])
         empty = clean_dirty_latex(None)  # type: ignore[arg-type]
-        self.assertEqual(empty, {"text": "", "changed": False, "rules": [], "options": []})
+        self.assertEqual(empty, {"text": "", "changed": False, "rules": [],
+                                 "options": [], "warnings": []})
 
     def test_07_tabular_is_left_to_the_renderer(self) -> None:
         source = r"$\begin{tabular}{cc}甲&乙\end{tabular}$"

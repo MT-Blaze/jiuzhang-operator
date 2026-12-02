@@ -27,6 +27,7 @@ from app.core import wire
 from app.core.ai.platform import center as ai_center
 from app.core.ai.recognition import recognize as ai_recognize
 from app.core.ai.recognition.exam_source import build_exam_source
+from app.core.ingest.recognize import shared as recognize_shared
 from app.core.ingest.recognize import vlm_local
 from app.core.ingest.intake import media
 
@@ -93,6 +94,20 @@ class RecognizeTest(unittest.TestCase):
                                   _chat(content)):
             return asyncio.run(ai_recognize.recognize(images or [IMAGE], context or {}, task))
 
+    def _run_sequence(self, contents: list[str], binding=BINDING):
+        messages: list[str] = []
+
+        async def fake(_self, **kwargs):
+            index = min(len(messages), len(contents) - 1)
+            messages.append(str(kwargs.get("user_message") or ""))
+            return {"content": contents[index], "mock": False, "model": "qwen-vl-max"}
+
+        with mock.patch.object(ai_center, "resolve_task", return_value=binding), \
+                mock.patch.object(ai_recognize.OpenAICompatibleProvider, "chat_completion",
+                                  fake):
+            result = asyncio.run(ai_recognize.recognize([IMAGE], {}, "ocr"))
+        return result, messages
+
     def test_01_structured_answer_is_wrapped_by_base_code(self) -> None:
         document = {
             "type": "single_choice",
@@ -141,9 +156,13 @@ class RecognizeTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("题图", result["detail"])
 
-    def test_07_normalizer_infers_type_and_clamps_fields(self) -> None:
+    def test_07_normalizer_requires_explicit_type_and_clamps_fields(self) -> None:
+        with self.assertRaises(ai_recognize.type_guard.TypeUnresolved):
+            ai_recognize.normalize_question(
+                {"stem": "填空 $\\fillin$", "options": [], "answer": ["1", "2"]}, {})
         question = ai_recognize.normalize_question(
-            {"stem": "填空 $\\fillin$", "options": [], "difficulty": "L9", "answer": ["1", "2"]},
+            {"type": "填空题", "stem": "填空 $\\fillin$", "options": [],
+             "difficulty": "L9", "answer": ["1", "2"]},
             {"difficulty": "L3", "question_no": "12"},
         )
         self.assertEqual(question["type"], "fill_blank")
@@ -168,6 +187,85 @@ class RecognizeTest(unittest.TestCase):
         self.assertIn(r"$m_{1}\,m_{2}$", result["source"])
         self.assertNotIn(r"\(", result["source"])
         self.assertNotIn(r"\[", result["source"])
+
+    def test_09_ambiguous_type_retries_once_then_accepts_alias(self) -> None:
+        base = {"stem": "下列正确的是（  ）", "answer": "A",
+                "options": [{"key": "A", "content": "$1$"}, {"key": "B", "content": "$2$"}],
+                "solution": "逐一判断。"}
+        result, messages = self._run_sequence([
+            wire.dumps({**base, "type": "选择题"}, ensure_ascii=False),
+            wire.dumps({**base, "type": "单选题"}, ensure_ascii=False),
+        ])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["type"], "single_choice")
+        self.assertEqual(len(messages), 2, "歧义题型只许重试一次")
+        self.assertIn("题型重试", messages[1])
+
+    def test_10_ambiguous_twice_needs_manual_review_not_unknown(self) -> None:
+        payload = wire.dumps({
+            "type": "选择题", "stem": "下列正确的是（  ）", "answer": "A",
+            "options": [{"key": "A", "content": "$1$"}, {"key": "B", "content": "$2$"}],
+        }, ensure_ascii=False)
+        result, messages = self._run_sequence([payload, payload])
+        self.assertEqual(len(messages), 2)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "TYPE_NEEDS_REVIEW")
+        self.assertTrue(result["needs_review"])
+        self.assertNotIn("question", result)
+        self.assertNotIn("unknown", result["detail"])
+
+    def test_11_illegal_type_retries_then_keeps_proof(self) -> None:
+        document = {"stem": "求证：$a=b$。", "answer": "略", "solution": "由条件推出。"}
+        result, messages = self._run_sequence([
+            wire.dumps({**document, "type": "unknown"}, ensure_ascii=False),
+            wire.dumps({**document, "type": "证明题"}, ensure_ascii=False),
+        ])
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["type"], "proof")
+        self.assertTrue(result["source"].startswith("\\begin{problem}"))
+
+
+class TypeGuardTest(unittest.TestCase):
+    """五型白名单：别名可映射，歧义/非法值不猜；落库保留 AI 的合法题型。"""
+
+    def test_01_common_chinese_aliases_map_to_five_codes(self) -> None:
+        cases = {
+            "单选题": "single_choice", "多选题": "multiple_choice",
+            "填空题": "fill_blank", "解答题": "solution", "证明题": "proof",
+        }
+        options = [{"key": "A", "content": "1"}, {"key": "B", "content": "2"}]
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                choice = expected in ("single_choice", "multiple_choice")
+                kind, reason = ai_recognize.type_guard.resolve_type(
+                    raw, options=options if choice else (),
+                    answer="AB" if expected == "multiple_choice" else "A")
+                self.assertEqual(kind, expected, reason)
+
+    def test_02_ambiguous_or_illegal_type_is_not_guessed(self) -> None:
+        for raw in ("选择题", "choice", "unknown", "待定"):
+            with self.subTest(raw=raw):
+                kind, _reason = ai_recognize.type_guard.resolve_type(
+                    raw, options=[{"key": "A", "content": "1"},
+                                  {"key": "B", "content": "2"}], answer="A")
+                self.assertIsNone(kind)
+
+    def test_03_answer_structure_must_match_choice_type(self) -> None:
+        options = [{"key": "A", "content": "1"}, {"key": "B", "content": "2"}]
+        self.assertIsNone(ai_recognize.type_guard.resolve_type(
+            "single_choice", options=options, answer="AB")[0])
+        self.assertIsNone(ai_recognize.type_guard.resolve_type(
+            "multiple_choice", options=options, answer="A")[0])
+
+    def test_04_document_from_ai_keeps_proof(self) -> None:
+        document = recognize_shared.document_from_ai({
+            "type": "proof", "stem": "求证：$a=b$。", "answer": "略",
+            "options": [], "solution": "由条件推出。",
+        }, {})
+        self.assertEqual(document["type"], "proof")
+        with self.assertRaises(ValueError):
+            recognize_shared.document_from_ai({"type": "unknown", "stem": "题"}, {})
 
 
 SOLVE_BINDING = ai_center.TaskBinding(
@@ -241,6 +339,9 @@ class PromptTranscriptOnlyTest(unittest.TestCase):
     def test_ocr_prompt_forbids_solving(self) -> None:
         self.assertIn("图里没有", ai_recognize.SYSTEM_PROMPT)
         self.assertIn("绝不自己解题", ai_recognize.SYSTEM_PROMPT)
+        for token in ("single_choice", "multiple_choice", "fill_blank", "proof",
+                      "拿不准"):
+            self.assertIn(token, ai_recognize.SYSTEM_PROMPT)
 
     def test_solve_prompt_still_answers_for_manual_button(self) -> None:
         self.assertIn("只负责补答案与解析", ai_recognize.SOLVE_SYSTEM_PROMPT)

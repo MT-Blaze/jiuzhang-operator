@@ -52,9 +52,10 @@ class CleanLatexRouteTest(unittest.TestCase):
         self.assertEqual(result["type"], "complete")
         self.assertEqual(result["task_id"], "t1")
         self.assertFalse(result["mock"])
-        self.assertEqual(result["data"]["text"], r"求 $x$，并化简 $$y=\dfrac{1}{2}$$，填 ＿＿＿＿")
+        self.assertEqual(result["data"]["text"], r"求 $x$，并化简 $$y=\dfrac{1}{2}$$，填 \fillin")
         self.assertTrue(result["data"]["changed"])
         self.assertIn("delimiters", result["data"]["rules"])
+        self.assertEqual(result["data"]["warnings"], [])
 
     def test_02_choices_come_back_as_structured_options(self) -> None:
         result = asyncio.run(agent_clean_latex(CleanLatexRequest(
@@ -114,6 +115,9 @@ class EditorAiCleanerTest(unittest.TestCase):
         self.assertIn('getElementById("epAiClean")', EDITOR_JS)
         self.assertIn('hostCall("text.clean_latex"', EDITOR_JS)
         self.assertIn("function cleanViaHost", EDITOR_JS)
+        self.assertIn('hostCall("text.clean_latex", { text: job.text, mode: "exam_source" })',
+                      self.cleaner_block(),
+                      "辅助栏清洗必须与画布批量同口径，走 exam_source")
         self.assertIn('panelAiCleanEl.addEventListener("click", cleanViaHost)', EDITOR_JS)
 
     def test_02_cleaning_stops_at_the_preview_and_never_self_applies(self) -> None:

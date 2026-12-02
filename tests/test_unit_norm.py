@@ -435,8 +435,8 @@ class WiringTest(unittest.TestCase):
     """已知路径接线：本地 VLM。"""
 
     def test_53_vlm_path_normalizes_after_notation(self) -> None:
-        payload = ('{"stem":"长 3m","options":[],"answer":"3cm",'
-                   '"solution":"面积 6m²"}')
+        payload = ('{"type":"fill_blank","stem":"长 3m","options":[],'
+                   '"answer":"3cm","solution":"面积 6m²"}')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": payload}):
             outcome = vlm_local.recognize_image(
@@ -457,8 +457,8 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(unit_norm.normalize_text("$3cm$"), r"$3\,\mathrm{cm}$")
 
     def test_61_vlm_path_surfaces_unit_pending(self) -> None:
-        payload = ('{"stem":"已知 m>0，长 3m","options":[],"answer":"",'
-                   '"solution":""}')
+        payload = ('{"type":"solution","stem":"已知 m>0，长 3m","options":[],'
+                   '"answer":"","solution":""}')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": payload}):
             outcome = vlm_local.recognize_image(

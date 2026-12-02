@@ -16,6 +16,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
 import unittest
 from unittest import mock
 
+from app.core.content import question_parser
 from app.core.ingest import answer_backfill
 from app.core.ingest import route as ingest_route
 from app.core.ingest.intake import solutions
@@ -156,6 +157,20 @@ class ApplyEntryTest(unittest.TestCase):
         intake_text.apply_entry(document, solutions.AnswerEntry(12, "3√2"), [])
         self.assertEqual(document["answer"], {"kind": "text", "content": "3√2",
                                              "final": "3√2"})
+
+    def test_retyped_fill_blank_restem_cleans_the_slot(self) -> None:
+        document = {"stem": "方程 $x^2=4$ 的解是 \\_\\_\\_\\_.", "type": "solution"}
+        intake_text.apply_entry(document, solutions.AnswerEntry(3, "x=2", kind="fill"), [])
+        self.assertEqual(document["type"], "fill_blank")
+        self.assertEqual(document["stem"], "方程 $x^2=4$ 的解是 \\fillin.")
+        self.assertEqual(question_parser.count_blanks(document["stem"]), 1)
+
+    def test_retyped_fill_blank_without_slot_warns(self) -> None:
+        document = {"stem": "题干没有空位", "type": "solution"}
+        warnings: list[str] = []
+        intake_text.apply_entry(document, solutions.AnswerEntry(4, "2", kind="fill"), warnings)
+        self.assertEqual(document["type"], "fill_blank")
+        self.assertTrue(any("没有可识别的空位" in note for note in warnings), warnings)
 
     def test_solution_answer_is_not_written(self) -> None:
         document = {"stem": "解答题", "type": "solution"}

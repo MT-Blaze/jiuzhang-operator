@@ -16,6 +16,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
     _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
     from tests import editor_v2_support  # noqa: F401
 
+import re
 import unittest
 from unittest import mock
 
@@ -129,6 +130,33 @@ class WrapBareMathTest(unittest.TestCase):
         self.assertEqual(vlm_notation.wrap_bare_math("求 x=1\n则 y=2"),
                          "求 $x=1$\n则 $y=2$")
 
+    def test_parallel_point_list_splits_top_level_commas(self) -> None:
+        self.assertEqual(vlm_notation.wrap_bare_math("A, C, C_1, A_1"),
+                         "$A$，$C$，$C_1$，$A_1$")
+        self.assertEqual(vlm_notation.wrap_bare_math("C_1, M, O"),
+                         "$C_1$，$M$，$O$")
+
+    def test_bare_coordinates_are_wrapped_whole(self) -> None:
+        for text in ("(1,2)", "(-1,3/2)", "(0,0)"):
+            self.assertEqual(vlm_notation.wrap_bare_math(text), "$" + text + "$")
+        self.assertEqual(vlm_notation.wrap_bare_math("点(1,2)处"),
+                         "点$(1,2)$处")
+        self.assertEqual(vlm_notation.wrap_bare_math("点（1，2）处"),
+                         "点$(1,2)$处")
+        self.assertEqual(vlm_notation.wrap_bare_math("(1，2)"), "$(1,2)$")
+
+    def test_sentence_punctuation_stays_outside_math(self) -> None:
+        """公式收尾的句读留在公式外并用全角；坐标内逗号保持半角。"""
+        self.assertEqual(vlm_notation.wrap_bare_math("已知 x=1."),
+                         "已知 $x=1$。")
+        self.assertEqual(vlm_notation.wrap_bare_math("已知 x=1, 求 y=2"),
+                         "已知 $x=1$， 求 $y=2$")
+        result = vlm_notation.wrap_bare_math("点（1，2），求 f(x,y)。")
+        self.assertIn("$(1,2)$，", result)
+        for span in re.findall(r"\$[^$]*\$", result):
+            self.assertNotIn("，", span)
+            self.assertNotIn("。", span)
+
 
 class NormalizeQuestionTest(unittest.TestCase):
     def test_stem_solution_and_options_are_normalized(self) -> None:
@@ -197,8 +225,8 @@ class SwitchFallbackTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_question_channel_wraps_bare_math(self) -> None:
-        text = ('{"stem":"已知 f(x)=x^2+1，求 f(1)=","options":[],'
-                '"answer":"1","solution":"代入得 f(1)=2"}')
+        text = ('{"type":"solution","stem":"已知 f(x)=x^2+1，求 f(1)=",'
+                '"options":[],"answer":"1","solution":"代入得 f(1)=2"}')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": text}):
             outcome = vlm_local.recognize_image(b"png", ENDPOINT)
@@ -209,7 +237,7 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(outcome["question"]["answer"], "1")
 
     def test_question_stem_inside_fence_loses_language_tag(self) -> None:
-        text = ('```json\n{"stem":"```latex\\nx = 1\\n```",'
+        text = ('```json\n{"type":"solution","stem":"```latex\\nx = 1\\n```",'
                 '"options":[]}\n```')
         with mock.patch.object(vlm_local, "_chat",
                                return_value={"ok": True, "text": text}):

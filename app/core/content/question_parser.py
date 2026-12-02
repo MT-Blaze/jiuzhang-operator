@@ -16,7 +16,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.core.content import dollar_number, latex_style_dict
+from app.core.content import blank_slots, dollar_number, latex_style_dict
 from app.core.content.question_images import is_remote_image, strip_derived_fields
 # 归一/清洗半边已拆到 question_text.py；此处重导出，保持既有 import 路径与属性访问不变。
 from app.core.content.question_text import (
@@ -80,9 +80,6 @@ _INLINE_SECTION = re.compile(
     r"|^[ \t]*(?:#{1,6}[ \t]|[一二三四五六七八九十]+、)", re.M)
 _HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _IMAGE_REF = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|!\[[^\]]*\]\([^)]*\)")
-_BLANK = re.compile(
-    r"_{2,}|＿{2,}|\\underline\{\s*\}|\\fillin(?:\{\s*\})?"
-    r"|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
 
 
 def _line_math_state(text: str) -> list[bool]:
@@ -326,10 +323,10 @@ def extract_answer(text: str) -> dict[str, Any]:
 
 
 def count_blanks(stem: str) -> int:
-    """数填空题的空：连续下划线、孤立单个 ``_`` 或 `\\underline{}` 都算一个空。"""
+    """数填空题的空：唯一识别器在 ``blank_slots``，与作答位清洗同源。"""
     if not isinstance(stem, str):
         return 0
-    return len(_BLANK.findall(stem))
+    return blank_slots.count_blanks(stem)
 
 
 def _issue(code: str, message: str) -> dict[str, str]:

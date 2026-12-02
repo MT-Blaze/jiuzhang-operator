@@ -25,7 +25,7 @@ CREATE TABLE {target} (
     id              TEXT PRIMARY KEY,
     schema_version  TEXT NOT NULL,
     type            TEXT NOT NULL CHECK (
-        type IN ('single_choice','multiple_choice','fill_blank','solution','proof','unknown')
+        type IN ('single_choice','multiple_choice','fill_blank','solution','proof')
     ),
     stem            TEXT NOT NULL,
     options_json    TEXT,

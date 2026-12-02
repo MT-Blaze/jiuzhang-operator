@@ -288,10 +288,12 @@ class HostChainTest(unittest.TestCase):
     def test_03_clean_dirty_latex_shape_is_backward_compatible(self) -> None:
         self.assertEqual(
             question_parser.clean_dirty_latex(None),
-            {"text": "", "changed": False, "rules": [], "options": []},
+            {"text": "", "changed": False, "rules": [], "options": [],
+             "warnings": []},
         )
         result = question_parser.clean_dirty_latex(r"求 \(x^2\) 与 \(y\leq 1\) 的值")
-        self.assertEqual(sorted(result), ["changed", "options", "rules", "text"])
+        self.assertEqual(sorted(result), ["changed", "options", "rules", "text",
+                                          "warnings"])
         self.assertEqual(result["text"], r"求 $x^{2}$ 与 $y\le 1$ 的值")
         self.assertIn("script_braces", result["rules"])
         self.assertIn("symbols", result["rules"])
@@ -301,8 +303,8 @@ class HostChainTest(unittest.TestCase):
         result = asyncio.run(agent_clean_latex(CleanLatexRequest(
             text=r"化简 \(\frac12\)，且 \(x^2\)，并填 \fillin", task_id="t1"
         )))
-        self.assertEqual(result["data"]["text"], r"化简 $\dfrac{1}{2}$，且 $x^{2}$，并填 ＿＿＿＿")
-        for rule in ("fillin", "frac_args", "script_braces"):
+        self.assertEqual(result["data"]["text"], r"化简 $\dfrac{1}{2}$，且 $x^{2}$，并填 \fillin")
+        for rule in ("frac_args", "script_braces"):
             self.assertIn(rule, result["data"]["rules"])
 
 

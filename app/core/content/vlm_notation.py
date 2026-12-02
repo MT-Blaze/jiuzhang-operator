@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.core.content import scan_text
+from app.core.content import math_terms, scan_text
 
 __all__ = ["ENABLE_VLM_NOTATION", "strip_fences", "unwrap_delimiters",
            "wrap_bare_math", "normalize_question", "normalize_formula"]
@@ -179,6 +179,18 @@ def _wrap_line(line: str) -> str:
             out.append(char)
             index += 1
             continue
+        if char in ("(", "（"):
+            # 坐标允许全角/半角混排，整体折成半角再进公式；紧接数学 run 的
+            # 仍交给下面整段处理，避免拼出 ``$$``。
+            end = line.find(")" if char == "(" else "）", index + 1)
+            standalone = (end + 1 >= length
+                          or not _is_run_char(line[end + 1]))
+            coord = (math_terms.normalize_coordinate(line[index:end + 1])
+                     if end > index and standalone else None)
+            if coord:
+                out.append("$" + coord + "$")
+                index = end + 1
+                continue
         url_end = _url_end(line, index)
         if url_end > index:
             out.append(line[index:url_end])
@@ -192,10 +204,18 @@ def _wrap_line(line: str) -> str:
                 end += 1
             run = line[index:end]
             core = run.strip(" \t")
-            if core and _should_wrap(core):
-                lead = run[:len(run) - len(run.lstrip(" \t"))]
-                trail = run[len(run.rstrip(" \t")):]
-                out.append(lead + "$" + core + "$" + trail)
+            lead = run[:len(run) - len(run.lstrip(" \t"))]
+            trail = run[len(run.rstrip(" \t")):]
+            core, tail = math_terms.split_sentence_tail(core) if core else ("", "")
+            coord = math_terms.normalize_coordinate(core) if core else None
+            parallel = math_terms.split_parallel(core) if core else None
+            if coord:
+                out.append(lead + "$" + coord + "$" + tail + trail)
+            elif parallel:
+                out.append(lead + "，".join("$" + part + "$" for part in parallel)
+                           + tail + trail)
+            elif core and _should_wrap(core):
+                out.append(lead + "$" + core + "$" + tail + trail)
             else:
                 out.append(run)
             index = end

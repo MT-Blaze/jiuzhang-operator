@@ -52,6 +52,7 @@ class _FakeResponse:
 class PromptContractTest(unittest.TestCase):
     def test_question_prompt_pins_the_contract(self) -> None:
         for token in ("$...$", "$$...$$", "绝不编造", r"\( \)", "single_choice",
+                      "multiple_choice", "fill_blank", "proof", "拿不准",
                       "question_no", "difficulty"):
             self.assertIn(token, vlm_local.QUESTION_PROMPT)
 
@@ -132,6 +133,32 @@ class RecognizeImageTest(unittest.TestCase):
             outcome = vlm_local.recognize_image(b"png", ENDPOINT, kind="formula")
         self.assertTrue(outcome["ok"])
         self.assertEqual(outcome["latex"], "x^2")
+
+    def test_ambiguous_type_retries_once_and_keeps_alias_result(self) -> None:
+        first = ('{"type":"选择题","stem":"下列正确的是（  ）","answer":"A",'
+                 '"options":[{"key":"A","content":"1"},{"key":"B","content":"2"}]}')
+        second = ('{"type":"单选题","stem":"下列正确的是（  ）","answer":"A",'
+                  '"options":[{"key":"A","content":"1"},{"key":"B","content":"2"}]}')
+        with mock.patch.object(vlm_local, "_chat",
+                               side_effect=[{"ok": True, "text": first},
+                                            {"ok": True, "text": second}]) as chat:
+            outcome = vlm_local.recognize_image(b"png", ENDPOINT)
+        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(chat.call_count, 2)
+        self.assertEqual(outcome["question"]["type"], "single_choice")
+        self.assertIn("题型重试", chat.call_args.args[1])
+
+    def test_ambiguous_twice_needs_manual_review(self) -> None:
+        payload = ('{"type":"选择题","stem":"下列正确的是（  ）","answer":"A",'
+                   '"options":[{"key":"A","content":"1"},{"key":"B","content":"2"}]}')
+        with mock.patch.object(vlm_local, "_chat",
+                               return_value={"ok": True, "text": payload}) as chat:
+            outcome = vlm_local.recognize_image(b"png", ENDPOINT)
+        self.assertEqual(chat.call_count, 2)
+        self.assertFalse(outcome["ok"])
+        self.assertEqual(outcome["code"], "TYPE_NEEDS_REVIEW")
+        self.assertTrue(outcome["needs_review"])
+        self.assertNotIn("question", outcome)
 
 
 class RunTest(unittest.IsolatedAsyncioTestCase):

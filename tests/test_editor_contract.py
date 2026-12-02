@@ -615,9 +615,9 @@ class EditorSourceContractTest(unittest.TestCase):
 
 
 class EditorMetaStripContractTest(unittest.TestCase):
-    """渲染栏每道题顶部的只读信息条：待审进度 / 原卷题号 / 题型 / 分值 / 难度。"""
+    """渲染栏每道题顶部的只读信息条：待审进度 / 原卷题号 / 题型 / 难度。"""
 
-    def test_01_strip_is_read_only_and_carries_four_facts(self) -> None:
+    def test_01_strip_is_read_only_and_carries_three_facts(self) -> None:
         html = read("index.html")
         self.assertIn('<script src="ui_meta_strip.js"></script>', html)
         js = read("plugin.js")
@@ -631,7 +631,8 @@ class EditorMetaStripContractTest(unittest.TestCase):
         self.assertIn('(index + 1) + " / "', strip, "第一格要报池内进度")
         self.assertIn('" (原卷第" + no + "题)"', strip, "原卷题号只从私有元数据读")
         self.assertIn("TYPE_LABELS[type]", strip)
-        self.assertIn("scoreText(data.score)", strip)
+        self.assertNotIn("scoreText", strip, "题库已去掉分值，只读条不许再画")
+        self.assertNotIn("data.score", strip, "题库已去掉分值，只读条不许再读")
         self.assertIn("DIFFICULTY_LABELS[difficulty]", strip)
         self.assertIn('strip.setAttribute("role", "note")', strip)
 
@@ -772,11 +773,10 @@ class EditorPanelTest(unittest.TestCase):
     def test_02_panel_never_carries_source_or_preview(self) -> None:
         """铁律：整段源码只在中栏、渲染只在中栏右邻。
 
-        辅助栏只许三只 textarea：AI 指令、答案、解析——后两只都是段级字段，
-        不是整段源码，也不画 MathJax 预览。
+        辅助栏只许一只 textarea：AI 指令；答案与解析面板已整块下架。
         """
         panel = panel_only(read("index.html"))
-        self.assertEqual(panel.count("<textarea"), 3, "辅助栏只许指令/答案/解析三只 textarea")
+        self.assertEqual(panel.count("<textarea"), 1, "辅助栏只许 AI 指令这一只 textarea")
         tags = []
         cursor = 0
         while True:
@@ -785,9 +785,11 @@ class EditorPanelTest(unittest.TestCase):
                 break
             tags.append(panel[at:panel.index(">", at)])
             cursor = at + 1
-        for node_id in ("epAiAsk", "epAnswerInput", "epAnalysisInput"):
+        for node_id in ("epAiAsk",):
             self.assertTrue(any(f'id="{node_id}"' in tag for tag in tags),
                             f"缺少 {node_id} 这只字段框")
+        for gone in ("epAnswerInput", "epAnalysisInput", "epAnswerSec"):
+            self.assertNotIn(gone, panel, f"答案与解析面板已下架：{gone}")
         for forbidden in ("edSourceBody", "edRenderBody", "edQBlock", "mathjax",
                           "ed-src-area", "ed-box-area"):
             self.assertNotIn(forbidden, panel, f"辅助栏越界放了 {forbidden}")
@@ -1099,11 +1101,12 @@ class EditorBatchTest(unittest.TestCase):
         # 画布抬头大横条与它那颗回列表的钮一起撤干净
         for gone in ("edBatchBar", "edBackList"):
             self.assertNotIn(f'id="{gone}"', canvas, f"{gone} 已随画布抬头撤除")
-        # 返回列表与源码/卡片/互换同住题目私有层，挤在同一行
-        at = panel.index('id="epHead"')
-        head = panel[at:panel.index("</header>", at)]
+        # 返回列表与源码/卡片/互换同住工具栏，挤在同一行；工具栏排在公共元数据之上
+        tools = panel[panel.index('id="epHeadTools"'):panel.index('id="epMetaSec"')]
         for node_id in ("epHeadTools", "epBackList", "epFmtLatex", "epFmtBoxed", "epSwap"):
-            self.assertIn(f'id="{node_id}"', head, f"辅助栏死锁区缺少 {node_id}")
+            self.assertIn(f'id="{node_id}"', tools, f"辅助栏死锁区缺少 {node_id}")
+        self.assertLess(panel.index('id="epHeadTools"'), panel.index('id="epHead"'),
+                        "工具栏已上移到公共元数据之上，不再住在题目层里")
         foot = panel[panel.index('id="epDock"'):]
         self.assertNotIn('id="epFmtLatex"', foot, "视图切换已搬进头部，脚部不许留双份")
         self.assertNotIn('id="epSwap"', foot)
@@ -1349,7 +1352,6 @@ class EditorReviewDeskTest(unittest.TestCase):
         clear = fn_body(js, "clearQuestionState")
         for cleared in ('panelHeadNoEl.textContent = "批次概览"',
                         'panelQuestionNoEl.value = "";',
-                        'panelScoreEl.value = "";',
                         'panelTagsEl.value = "";',
                         "setActionsEnabled(false);"):
             self.assertIn(cleared, clear, f"回列表没清掉 {cleared}")
@@ -2115,32 +2117,36 @@ class EditorFixtureContractTest(unittest.TestCase):
 
 
 class EditorThreeSegmentPanelTest(unittest.TestCase):
-    """2026-11 辅助栏结构重构：公共层折叠 + 私有层吸顶 + 答案解析层。"""
+    """2026-11 辅助栏结构重构：工具栏 + 公共层折叠 + 私有层吸顶。"""
 
-    def test_01_the_panel_stacks_public_private_and_answer_layers(self) -> None:
-        """公共 → 题目 → 答案解析依次排在滚动区，底部动作带固定。"""
+    def test_01_the_panel_stacks_tools_public_and_private_layers(self) -> None:
+        """工具栏 → 公共 → 题目依次排在滚动区，底部动作带固定。"""
         panel = panel_only(read("index.html"))
-        for node_id in ("epHead", "epHeadNo", "epScore", "epMetaSec", "epMetaFold",
-                        "epMetaSummary", "epMetaConfirm", "epAnswerSec", "epAnswerInput",
-                        "epAnalysisInput", "epDock", "epViewNote"):
+        for node_id in ("epHead", "epHeadNo", "epMetaSec", "epMetaFold",
+                        "epMetaSummary", "epMetaConfirm", "epDock", "epViewNote",
+                        "epHeadTools"):
             self.assertIn(f'id="{node_id}"', panel, f"辅助栏缺少 {node_id}")
-        self.assertLess(panel.index('id="epScroll"'), panel.index('id="epMetaSec"'))
+        for gone in ("epScore", "epAnswerSec", "epAnswerInput", "epAnalysisInput"):
+            self.assertNotIn(f'id="{gone}"', panel, f"已下架的节点不许回潮：{gone}")
+        self.assertLess(panel.index('id="epScroll"'), panel.index('id="epHeadTools"'))
+        self.assertLess(panel.index('id="epHeadTools"'), panel.index('id="epMetaSec"'))
         self.assertLess(panel.index('id="epMetaSec"'), panel.index('id="epHead"'))
-        self.assertLess(panel.index('id="epHead"'), panel.index('id="epAnswerSec"'))
-        self.assertLess(panel.index('id="epAnswerSec"'), panel.index('id="epDock"'))
+        self.assertLess(panel.index('id="epHead"'), panel.index('id="epDock"'))
         css = read("plugin.css")
         self.assertIn("flex-direction: column", rule_body(css, ".ep-root"))
         self.assertIn("overflow-y: auto", rule_body(css, ".ep-scroll"))
-        meta_rule = rule_body(css, ".ep-scroll > .ep-meta")
+        tools_rule = css_rule(css, ".ep-scroll > .ep-head-tools")
+        self.assertIn("position: sticky", tools_rule, "工具栏要自己吸顶")
+        self.assertIn("top: 0", tools_rule)
+        meta_rule = css_rule(css, ".ep-scroll > .ep-meta")
         self.assertIn("position: sticky", meta_rule)
-        self.assertIn("top: 0", meta_rule)
-        head_rule = rule_body(css, ".ep-scroll > .ep-head")
+        self.assertIn("top: var(--ep-tools-sticky)", meta_rule,
+                      "公共层要吸在工具栏底部")
+        head_rule = css_rule(css, ".ep-scroll > .ep-head")
         self.assertIn("position: sticky", head_rule)
-        self.assertIn("top: var(--ep-meta-sticky)", head_rule,
-                      "题目层要吸在公共层收起后的真实高度上")
-        answer_rule = rule_body(css, ".ep-answer")
-        self.assertIn("position: sticky", answer_rule)
-        self.assertIn("bottom: 0", answer_rule, "答案解析层吸在滚动区底部")
+        self.assertIn("top: calc(var(--ep-tools-sticky) + var(--ep-meta-sticky))", head_rule,
+                      "题目层要吸在工具栏与公共层收起后的真实高度上")
+        self.assertNotIn(".ep-answer", css, "答案与解析面板已整块下架")
 
     def test_01b_the_head_tools_share_one_row(self) -> None:
         """军令 #30 + 瘦身令：返回列表 + 源码/卡片 + 布局必须挤在段一同一行，按钮不带图标。"""
@@ -2154,7 +2160,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertNotIn("格式一", read("index.html"))
         self.assertNotIn("格式二", read("index.html"))
         css = read("plugin.css")
-        row = rule_body(css, ".ep-head-tools")
+        row = css_rule(css, ".ep-head-tools")
         self.assertIn("display: flex", row)
         self.assertIn("gap: 4px", row)
         self.assertIn("flex: 0 0 auto", rule_body(css, ".ep-head-tools .ep-btn"),
@@ -2191,11 +2197,11 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         for node_id in ("epStdName", "epMetaYear", "epMetaRegion", "epMetaGrade",
                         "epMetaBody", "epMetaScene", "epMetaExamType", "epMetaSubject"):
             self.assertIn(f'id="{node_id}"', meta, f"公共层缺少 {node_id}")
-        head = scroll[scroll.index('id="epHead"'):scroll.index('id="epAnswerSec"')]
-        for node_id in ("epQuestionNo", "epType", "epDifficulty", "epScore",
+        head = scroll[scroll.index('id="epHead"'):]
+        for node_id in ("epQuestionNo", "epType", "epDifficulty",
                         "epTagList", "epMounted"):
             self.assertIn(f'id="{node_id}"', head, f"题目层缺少 {node_id}")
-        self.assertNotIn('id="epScore"', meta, "分值属于单题私有，不许落进公共层")
+        self.assertNotIn('id="epScore"', panel, "题库已去掉分值，辅助栏不许再留输入框")
         self.assertNotIn('id="epQuestionNo"', meta, "题号属于单题私有，不许落进公共层")
 
     def test_02b_the_meta_fields_are_arrowless_fuzzy_pickers(self) -> None:
@@ -2308,19 +2314,15 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         css = read("plugin.css")
         self.assertIn('[data-fold="closed"] .ep-fold-body', css, "折叠由通用规则管")
 
-    def test_03b_the_answer_editor_patches_the_source(self) -> None:
-        """第三层的答案/解析框经 editor.apply_patch 回填，不允许在面板里拼整段源码。"""
-        js = read("plugin.js")
-        send = fn_body(js, "sendField")
-        self.assertIn('hostCall("editor.apply_patch"', send)
-        self.assertIn("field: field", send)
-        ranges = fn_body(js, "fieldRanges")
-        self.assertIn("answer: null", ranges, "答案行要有独立段，才能只改答案")
-        replace = fn_body(js, "replaceField")
-        self.assertIn('"答案：" + cleaned', replace, "答案回填要保住答案行前缀")
-        stage = stage_source()
-        self.assertIn('patchField !== "solution" && patchField !== "answer"', stage,
-                      "宿主中继必须原样放行 answer，不能一律压成题干")
+    def test_03b_answer_analysis_preview_is_canvas_only(self) -> None:
+        """答案与解析面板已下架；答案解析仍由画布按源码渲染。"""
+        html = read("index.html")
+        self.assertNotIn("ui_answer_editor.js", html, "答案编辑脚本已整块下架")
+        self.assertNotIn("epAnswerInput", html)
+        self.assertNotIn("epAnalysisInput", html)
+        js = read("ui_columns.js")
+        self.assertIn('"答案：" + parsed.answer', js, "答案仍由画布渲染")
+        self.assertIn("appendBody(analysis, parsed.analysis)", js, "解析仍由画布渲染")
 
     def test_04_the_lamp_breathes_on_both_sides(self) -> None:
         """悬停 200ms：画布那道题与辅助栏边缘同时亮莫兰迪冷蓝的呼吸灯。"""
@@ -2366,14 +2368,15 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertNotIn("ui[kind].hidden", js, "显隐位已废：幽灵胶囊常驻，不再忽隐忽现")
         self.assertIn('ui[kind].state = "idle";', js)
 
-    def test_06_the_score_goes_into_the_plugin_extension(self) -> None:
-        """契约里没有分值字段：只进 extensions["org.jiuzhang.editor"].score。"""
+    def test_06_the_editor_no_longer_stores_scores(self) -> None:
+        """题库已去掉分值：编辑器的表单、扩展与试卷关联载荷都不许再带。"""
         js = read("plugin.js")
-        cell = fn_body(js, "questionFromParsed")
-        self.assertIn("editorExt.score = scoreText;", cell)
-        self.assertNotIn("doc.score", cell, "分值没有契约字段，不许往题目根字段塞")
-        self.assertIn("if (panelScoreEl) entry.score = panelScoreEl.value;", js)
-        self.assertIn("score: trunc(editorExt.score, 8),", js)
+        self.assertNotIn("panelScoreEl", js, "分值输入框已下线")
+        self.assertNotIn("editorExt.score", js, "分值不许再写进插件扩展")
+        self.assertNotIn("score: Number(meta.score)", js, "试卷关联载荷不许再带分值")
+        self.assertNotIn("epScore", read("index.html"), "辅助栏不许再画分值输入框")
+        self.assertNotIn('entry.score', js)
+        self.assertNotIn('score: trunc(editorExt.score, 8),', js)
 
     def test_07_the_ledger_line_reports_two_numbers(self) -> None:
         """底段最下一行灰字：待入库：N · 已入库：M。"""
