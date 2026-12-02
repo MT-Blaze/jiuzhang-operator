@@ -2,7 +2,7 @@
 
 守两条接线：
 
-1. **保存链路走解析器**：文本先按契约 2.0 归一（``\\(`` → ``$``、``\\dfrac`` → ``\\frac``），
+1. **保存链路走解析器**：文本先按契约 2.0 归一（``\\(`` → ``$``、``\\frac`` → ``\\dfrac``），
    坏公式/远程配图在入库前拒绝；改题时旧数据本来就有的问题不挡人，只拦本次改坏的。
 2. **顶部搜索**：v15 引擎没有 FTS 索引，检索统一走 ``LIKE`` 子查询（分页总数不丢条件），
    精确题号照旧可搜；写入/更新/删除后读路径立刻反映最新题干。
@@ -49,7 +49,7 @@ def _document(**overrides) -> dict:
 class IntakeTest(unittest.TestCase):
     def test_01_text_is_normalized_before_write(self) -> None:
         cleaned = sdk_docs.intake_document(_document())
-        self.assertEqual(cleaned["stem"], r"求 $\frac{1}{2}$ 的值")
+        self.assertEqual(cleaned["stem"], r"求 $\dfrac{1}{2}$ 的值")
         self.assertEqual(cleaned["solution"], "由 $$x^2-1=0$$ 得 $x=1$。")
         self.assertEqual(cleaned["answer"]["content"], "$x=1$")
 

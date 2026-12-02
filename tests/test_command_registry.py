@@ -505,8 +505,8 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.editor": {
-            "version": "2.27.7",
-            "min_host_version": "1.2.1",
+            "version": "2.27.14",
+            "min_host_version": "1.2.2",
             "commands": [
                 "org.jiuzhang.action.input.open_question",
                 "org.jiuzhang.action.process.clean_latex",

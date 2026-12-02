@@ -175,7 +175,7 @@ class DashboardAndTransferTest(_EngineCase):
         self.assertEqual(2, sum(item["count"] for item in heat))
 
     def test_export_and_import_round_trip(self) -> None:
-        document = _doc("导入导出题：$\\frac12+\\frac12=1$。")
+        document = _doc("导入导出题：$\\dfrac12+\\dfrac12=1$。")
         created = self._create(document)
         exported = bank.export_documents(PLUGIN_ID)
         self.assertEqual([created["id"]], [item["id"] for item in exported])

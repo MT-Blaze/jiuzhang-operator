@@ -947,7 +947,7 @@ class BankApiContractTest(unittest.TestCase):
             token=True,
         )
         self.assertEqual(status, 201, created)
-        self.assertEqual(created["stem"], r"录题归一：求 $\frac{a}{b}$ 的值，其中 $a=1$。")
+        self.assertEqual(created["stem"], r"录题归一：求 $\dfrac{a}{b}$ 的值，其中 $a=1$。")
         self.assertEqual(created["solution"], "由 $$a=1$$ 得 $b$ 任意。")
 
     def test_z3c_create_rejects_broken_formula(self) -> None:

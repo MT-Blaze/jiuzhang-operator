@@ -126,6 +126,11 @@ class _BatchServer:
         if index in self.put_error_indexes:
             raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
 
+    def fetch(self, _attempt, url: str, _deadline: float) -> bytes:
+        self.zip_gets.append(url)
+        index = int(url.rsplit("/", 1)[-1])
+        return _zip_with_markdown(self.zip_text.get(index, "# 第%d题" % index))
+
 
 def _files(count: int) -> list[tuple[str, bytes]]:
     return [("第%d题.png" % (i + 1), b"PNG-BYTES-%d" % i) for i in range(count)]
@@ -138,7 +143,9 @@ class BatchMockTest(unittest.TestCase):
         with mock.patch.object(mineru_extract, "_request",
                                side_effect=server.request), \
                 mock.patch.object(mineru_extract, "_put_raw",
-                                  side_effect=server.put):
+                                  side_effect=server.put), \
+                mock.patch.object(mineru_extract.mineru_download, "_fetch",
+                                  side_effect=server.fetch):
             return mineru_extract.extract_batch(
                 _files(count), BASE, TOKEN, wait=wait,
                 sleep=clock.sleep, clock=clock.clock, on_progress=on_progress,
@@ -281,7 +288,7 @@ class BatchMockTest(unittest.TestCase):
         outcomes = self._run(1, server, on_stage=events.append)
         self.assertTrue(outcomes[0]["ok"])
         self.assertEqual([event["stage"] for event in events],
-                         ["apply", "upload", "wait", "download", "done"])
+                         ["apply", "upload", "wait", "download", "unpack", "done", "done"])
         self.assertTrue(all(event["elapsed"] >= 0 for event in events))
 
     def test_15_wait_stage_repeats_every_twenty_seconds_when_state_stays(self) -> None:
@@ -321,7 +328,9 @@ class BatchMockTest(unittest.TestCase):
             return _zip_with_markdown("# 单题回归")
 
         with mock.patch.object(mineru_extract, "_request", side_effect=request), \
-                mock.patch.object(mineru_extract, "_put_raw") as put:
+                mock.patch.object(mineru_extract, "_put_raw") as put, \
+                mock.patch.object(mineru_extract.mineru_download, "_fetch",
+                                  return_value=_zip_with_markdown("# 单题回归")):
             outcome = mineru_extract.extract("卷.png", b"PNG", BASE, TOKEN,
                                              wait=10, sleep=clock.sleep, clock=clock.clock)
         self.assertTrue(outcome["ok"])

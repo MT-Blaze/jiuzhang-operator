@@ -59,6 +59,12 @@ _DISPLAY_LINE = re.compile(r"^\s*(?:\$\$(.+?)\$\$|\\\[(.+?)\\\])\s*$")
 _EMPTY_PAREN_TAIL = re.compile(r"[（(]\s*[）)]$")
 _TAIL_OPTION_NOTE = ("检测到 4 个尾部 $$ 公式块且题干以空括号收尾，"
                      "已按 A～D 还原为选项；只恢复定界符，未改公式内容")
+# MinerU 会把选项标签卷进公式：`$A$.`、`\mathrm{B.}`；普通拆分失手时按标号兜底。
+_GLUED_LABEL = re.compile(
+    r"\$\s*(?:\\mathrm|\\text|\\mathbf)?\s*\{?\s*([A-H])\s*[.．、:：]?\s*\}?\s*\$[.．、:：]?"
+    r"|\\mathrm\s*\{\s*([A-H])\s*[.．、:：]?\s*\}")
+_GLUED_OPTION_NOTE = ("选项标签混在公式里（如 $A$.、\\mathrm{B.}），"
+                      "已按 A～D 拆出并给每项补 $ 定界符；公式内容未改")
 
 _ANSWER_PATTERNS = (
     re.compile(r"【\s*答\s*案\s*】\s*([^\n]*)"),
@@ -72,7 +78,9 @@ _INLINE_SECTION = re.compile(
     r"|^[ \t]*(?:#{1,6}[ \t]|[一二三四五六七八九十]+、)", re.M)
 _HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _IMAGE_REF = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}|!\[[^\]]*\]\([^)]*\)")
-_BLANK = re.compile(r"_{2,}|＿{2,}|\\underline\{\s*\}|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
+_BLANK = re.compile(
+    r"_{2,}|＿{2,}|\\underline\{\s*\}|\\fillin(?:\{\s*\})?"
+    r"|(?<![A-Za-z0-9\\])_(?![A-Za-z0-9])")
 
 
 def _line_math_state(text: str) -> list[bool]:
@@ -112,6 +120,31 @@ def _label(raw: str) -> str:
     return unicodedata.normalize("NFKC", raw).upper()
 
 
+def _match_label(match: re.Match[str]) -> str:
+    return _label(next(value for value in match.groups() if value))
+
+
+def _label_runs(matches: list[re.Match[str]]) -> list[list[re.Match[str]]]:
+    """按 A、B、C… 连续标号切段；新的 A 重新起段，断号即收段。"""
+    runs: list[list[re.Match[str]]] = []
+    current: list[re.Match[str]] = []
+    for match in matches:
+        label = _match_label(match)
+        if label == "A":
+            if current:
+                runs.append(current)
+            current = [match]
+        elif current and label == chr(ord("A") + len(current)):
+            current.append(match)
+        else:
+            if current:
+                runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    return runs
+
+
 def _consecutive(labels: list[str]) -> bool:
     return bool(labels) and labels == [chr(ord("A") + index) for index in range(len(labels))]
 
@@ -146,6 +179,25 @@ def _tail_display_options(text: str) -> dict[str, Any] | None:
                for position, inner in enumerate(reversed(blocks))]
     return {"stem": stem, "options": options, "split": True, "tail": "",
             "option_note": _TAIL_OPTION_NOTE}
+
+
+def _glued_options(text: str) -> dict[str, Any] | None:
+    """标签被卷进公式（``$A$. … \\mathrm{B.} …``）时的兜底拆法：认 A～D 连续标号，
+    公式片段各自补回 ``$…$`` 并收敛边缘 ``\\quad``/游离 ``$``；内容空或题干空不拆。"""
+    run = next((item for item in _label_runs(list(_GLUED_LABEL.finditer(text)))
+                if len(item) >= _INLINE_MIN_OPTIONS), [])
+    if not run or not text[: run[0].start()].strip():
+        return None
+    options: list[dict[str, str]] = []
+    for index, match in enumerate(run):
+        end = run[index + 1].start() if index + 1 < len(run) else len(text)
+        body = text[match.end():end].strip(" \t\r\n；;，,、。．").strip("$").strip()
+        body = re.sub(r"^(?:\\quad|\\qquad)\s*|(?:\\quad|\\qquad)\s*$", "", body).strip()
+        if not body or "$" in body:
+            return None
+        options.append({"label": _match_label(match), "text": "$" + body + "$"})
+    return {"stem": text[: run[0].start()].strip(), "options": options,
+            "split": True, "tail": "", "option_note": _GLUED_OPTION_NOTE}
 
 
 def split_options(text: str) -> dict[str, Any]:
@@ -210,22 +262,7 @@ def split_options(text: str) -> dict[str, Any]:
         if start < len(math_state) and math_state[start]:
             continue
         matches.append(match)
-    runs: list[list[re.Match[str]]] = []
-    current: list[re.Match[str]] = []
-    for match in matches:
-        label = _label(match.group(1))
-        if label == "A":
-            if current:
-                runs.append(current)
-            current = [match]
-        elif current and label == chr(ord("A") + len(current)):
-            current.append(match)
-        else:
-            if current:
-                runs.append(current)
-            current = []
-    if current:
-        runs.append(current)
+    runs = _label_runs(matches)
     run = next((item for item in runs if len(item) >= _INLINE_MIN_OPTIONS), [])
     if run:
         options = []
@@ -247,6 +284,10 @@ def split_options(text: str) -> dict[str, Any]:
             if any(_paren_separator(text[item.start(1):item.end()]) for item in run):
                 result["option_note"] = _PAREN_OPTION_NOTE
             return result
+
+    glued = _glued_options(text)
+    if glued is not None:
+        return glued
 
     fallback = _tail_display_options(text)
     if fallback is not None:

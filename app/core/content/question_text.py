@@ -97,7 +97,7 @@ def _clean_fragment(text: str, rules: list[str]) -> str:
     normalized, unwrapped = dollar_number.unwrap_bare_number_dollars(normalized)
     if unwrapped:
         rules.append("dollar_number")
-    # 定界符换成 $ 之后才交给写法字典：上标补括号、\frac 显式参数、减号统一
+    # 定界符换成 $ 之后才交给写法字典：上标补括号、\dfrac 显式参数、减号统一
     # 都只在数学段内按命令切词改写（app/core/content/latex_style_dict，全仓唯一一份字典）。
     written = latex_norm.clean(normalized)
     if written["changed"]:
@@ -114,7 +114,7 @@ def clean_dirty_latex(text: Any) -> dict[str, Any]:
     ``\\emph`` 文本宏、列表环境，以及 ``\\begin{choices}`` 里的选项块。表格环境
     属于排版层，留给渲染端处理，清洗不猜列结构。
 
-    写法字典（等价记号、上标补括号、``\\frac`` 显式参数、减号统一）不在本文件，
+    写法字典（等价记号、上标补括号、``\\dfrac`` 显式参数、减号统一）不在本文件，
     统一取自 ``app/core/content/latex_style_dict.clean_for_write``——编辑器的
     【清洗当前题 LaTeX】与查重比对因此共用同一张表（军令 #32 · S1，判据 1.6）。
     返回体保持 ``{text, changed, rules, options}`` 四键不变；没认出的命令名清单
@@ -159,7 +159,7 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
     拿它洗源码等于把骨架拆了。
 
     规则表仍然只有一处：定界符归一在 ``normalize_latex``，等价记号 / 上标补括号 /
-    ``\\frac`` 显式参数 / 减号统一全部取自 ``app/core/content/latex_style_dict.clean_for_write``
+    ``\\dfrac`` 显式参数 / 减号统一全部取自 ``app/core/content/latex_style_dict.clean_for_write``
     ——与查重比对（``bank_dedupe``）、与【清洗当前题 LaTeX】用的是同一张字典（判据 1.6）。
     插件侧因此可以把自己那份正则规则表整份删掉。
 
@@ -217,6 +217,8 @@ _NUMERIC_FRAGMENT = re.compile(r"^\d{1,4}(?:\.\d{1,4})?$")
 _FUNC_GLUE = re.compile(
     r"\\(arcsin|arccos|arctan|cot|sec|csc|sin|cos|tan|log|ln|lg)(?=[A-Z])")
 _DELTA_WORD = re.compile(r"\\Delta\s*(?=[A-Z]{2})")
+# 斜杠双写是「平行」的键盘口语（MinerU 常见），数学段内落成 \parallel；URL 的 :// 不碰。
+_PARALLEL = re.compile(r"(^|[^:/])//")
 
 _KINDS = {
     "choice": "single_choice", "单选": "single_choice", "single": "single_choice",
@@ -335,7 +337,7 @@ def merge_wrapped_lines(text: Any, label: str = "") -> dict[str, Any]:
 
 def normalize_math_symbols(text: Any) -> dict[str, Any]:
     r"""只在数学段内收敛漏网记号：``\Delta ABC`` → ``\triangle ABC``，
-    ``\cosC`` → ``\cos C``；``\cosh`` 等整词命令保持原样。"""
+    ``\cosC`` → ``\cos C``，``a//b`` → ``a\parallel b``；``\cosh`` 等整词命令保持原样。"""
     if not isinstance(text, str):
         return {"text": "", "changed": False, "rules": []}
     pieces: list[str] = []
@@ -346,6 +348,7 @@ def normalize_math_symbols(text: Any) -> dict[str, Any]:
         segment = _FUNC_GLUE.sub(lambda match: "\\" + match.group(1) + " ", segment)
         segment = _DELTA_WORD.sub("\\\\triangle ", segment)
         segment = re.sub(r"\\triangle[ \t]{2,}", "\\\\triangle ", segment)
+        segment = _PARALLEL.sub(lambda match: match.group(1) + "\\parallel ", segment)
         pieces.append(segment)
         cursor = end
     pieces.append(text[cursor:])

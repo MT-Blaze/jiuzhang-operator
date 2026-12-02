@@ -41,11 +41,11 @@ __all__ = [
 ]
 
 # ── 唯一一份写法字典：只收「同一记号体系内的同义写法」 ──────────────────────
-# 键是不带反斜杠的命令名，值是统一写法。\times 与 \cdot（叉积／点积）、
-# \{\} 与 () 与 []（集合／开区间／闭区间）含义不同，一律不进这张表。
+# 键是不带反斜杠的命令名，值是统一写法。\times/\cdot、集合／开区间／闭区间含义不同不进表；
+# 分式统一大号（国内教材/试卷行内也用堆叠大分式，2026-12-02 主公拍板）。
 SYMBOL_ALIASES: dict[str, str] = {
-    "dfrac": "frac",
-    "tfrac": "frac",
+    "frac": "dfrac",
+    "tfrac": "dfrac",
     "leq": "le",
     "leqslant": "le",
     "geq": "ge",
@@ -56,8 +56,8 @@ SYMBOL_ALIASES: dict[str, str] = {
 # 三种长相互异的减号：U+2212 数学减号／U+FF0D 全角连字符-减号／U+2010 连字符 → 半角 -。
 MINUS_VARIANTS = frozenset("\u2212\uff0d\u2010")
 
-# 需要显式花括号参数的命令：\frac12 → \frac{1}{2}（命令名 → 参数个数）。
-_GROUP_ARG_COMMANDS = {"frac": 2}
+# 需要显式花括号参数的命令（frac 留着兜机器字典旧默认）：\dfrac12 → \dfrac{1}{2}（命令名 → 参数个数）。
+_GROUP_ARG_COMMANDS = {"dfrac": 2, "frac": 2}
 
 # 花括号组属于「文字」或「环境名」的命令：组内一个字都不动。
 _PROTECTED_GROUP_COMMANDS = frozenset({

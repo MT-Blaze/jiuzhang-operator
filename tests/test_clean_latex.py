@@ -52,7 +52,7 @@ class CleanLatexRouteTest(unittest.TestCase):
         self.assertEqual(result["type"], "complete")
         self.assertEqual(result["task_id"], "t1")
         self.assertFalse(result["mock"])
-        self.assertEqual(result["data"]["text"], r"求 $x$，并化简 $$y=\frac{1}{2}$$，填 ＿＿＿＿")
+        self.assertEqual(result["data"]["text"], r"求 $x$，并化简 $$y=\dfrac{1}{2}$$，填 ＿＿＿＿")
         self.assertTrue(result["data"]["changed"])
         self.assertIn("delimiters", result["data"]["rules"])
 

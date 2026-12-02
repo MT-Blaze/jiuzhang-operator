@@ -51,9 +51,9 @@ def compare(text: str) -> str:
 class MergedFormsTest(unittest.TestCase):
     """判据 1.1：字典里的合并项清洗后逐字相等。"""
 
-    def test_01_dfrac_tfrac_become_frac(self) -> None:
-        self.assertEqual(write(r"$\dfrac{1}{2}$"), r"$\frac{1}{2}$")
-        self.assertEqual(write(r"$\tfrac{3}{4}$"), r"$\frac{3}{4}$")
+    def test_01_frac_variants_become_dfrac(self) -> None:
+        self.assertEqual(write(r"$\dfrac{1}{2}$"), r"$\dfrac{1}{2}$")
+        self.assertEqual(write(r"$\tfrac{3}{4}$"), r"$\dfrac{3}{4}$")
         self.assertEqual(write(r"$\dfrac{1}{2}$"), write(r"$\frac{1}{2}$"))
         self.assertEqual(write(r"$\tfrac{3}{4}$"), write(r"$\frac{3}{4}$"))
 
@@ -72,10 +72,10 @@ class MergedFormsTest(unittest.TestCase):
         self.assertEqual(write(r"$a_1$"), write(r"$a_{1}$"))
 
     def test_04_frac_without_braces(self) -> None:
-        self.assertEqual(write(r"$\frac12$"), r"$\frac{1}{2}$")
-        self.assertEqual(write(r"$\frac 12$"), r"$\frac{1}{2}$")
-        self.assertEqual(write(r"$\frac{1}2$"), r"$\frac{1}{2}$")
-        self.assertEqual(write(r"$\dfrac12$"), r"$\frac{1}{2}$")
+        self.assertEqual(write(r"$\frac12$"), r"$\dfrac{1}{2}$")
+        self.assertEqual(write(r"$\frac 12$"), r"$\dfrac{1}{2}$")
+        self.assertEqual(write(r"$\frac{1}2$"), r"$\dfrac{1}{2}$")
+        self.assertEqual(write(r"$\dfrac12$"), r"$\dfrac{1}{2}$")
         self.assertEqual(write(r"$\frac12$"), write(r"$\frac{1}{2}$"))
 
     def test_05_three_minus_signs_collapse(self) -> None:
@@ -216,12 +216,12 @@ class TwoRulersTest(unittest.TestCase):
     SOURCE = r"$\left(\dfrac{1}{2}\,x \right)$"
 
     def test_01_write_keeps_left_right_and_spacing(self) -> None:
-        self.assertEqual(write(self.SOURCE), r"$\left(\frac{1}{2}\,x \right)$")
+        self.assertEqual(write(self.SOURCE), r"$\left(\dfrac{1}{2}\,x \right)$")
         self.assertEqual(write(r"$x\quad y$"), r"$x\quad y$")
         self.assertEqual(write(r"$a\ b$"), r"$a\ b$")
 
     def test_02_compare_ignores_layout_but_differs_from_write(self) -> None:
-        self.assertEqual(compare(self.SOURCE), r"$(\frac{1}{2} x)$")
+        self.assertEqual(compare(self.SOURCE), r"$(\dfrac{1}{2} x)$")
         self.assertEqual(compare(r"$x\quad y$"), r"$xy$")
         self.assertEqual(compare(r"$x\quad y$"), compare(r"$xy$"), "间距在比对态是透明的")
         self.assertEqual(compare(r"$a\le\quad b$"), r"$a\le b$", "但命令边界不是")
@@ -234,7 +234,7 @@ class TwoRulersTest(unittest.TestCase):
         self.assertEqual(source, self.SOURCE, "归一不许动原文")
         self.assertTrue(result["changed"])
         self.assertEqual(latex_style_dict.normalize_for_compare(source)["text"],
-                         r"$(\frac{1}{2} x)$")
+                         r"$(\dfrac{1}{2} x)$")
 
     def test_03b_spacing_differences_collapse_but_word_bounds_survive(self) -> None:
         self.assertEqual(compare(r"$\frac{1}{2}x$"), compare(r"$\frac{1}{2} x$"))
@@ -273,7 +273,7 @@ class HostChainTest(unittest.TestCase):
         self.assertEqual(question_parser.normalize_latex(r"求 \(x^2\) 的值"), "求 $x^2$ 的值")
         self.assertEqual(question_parser.normalize_latex(r"\[x^2-1=0\]"), "$$x^2-1=0$$")
         self.assertEqual(question_parser.normalize_latex(r"$\dfrac{1}{2}\leq x$"),
-                         r"$\frac{1}{2}\le x$")
+                         r"$\dfrac{1}{2}\le x$")
         self.assertEqual(question_parser.normalize_latex(r"$\begin{cases}a\\[1ex]b\end{cases}$"),
                          r"$\begin{cases}a\\[1ex]b\end{cases}$")
         self.assertEqual(question_parser.normalize_latex(None), "")  # type: ignore[arg-type]
@@ -301,7 +301,7 @@ class HostChainTest(unittest.TestCase):
         result = asyncio.run(agent_clean_latex(CleanLatexRequest(
             text=r"化简 \(\frac12\)，且 \(x^2\)，并填 \fillin", task_id="t1"
         )))
-        self.assertEqual(result["data"]["text"], r"化简 $\frac{1}{2}$，且 $x^{2}$，并填 ＿＿＿＿")
+        self.assertEqual(result["data"]["text"], r"化简 $\dfrac{1}{2}$，且 $x^{2}$，并填 ＿＿＿＿")
         for rule in ("fillin", "frac_args", "script_braces"):
             self.assertIn(rule, result["data"]["rules"])
 

@@ -520,7 +520,8 @@ label = "教材版式约定"
 key = "frac"
 name = "分数"
 category = "运算分数"
-default = 0
+# 2026-12-02 主公拍板：分式统一写大号 \dfrac（国内教材/试卷行内也用堆叠大分式）。
+default = 1
 [[entries.variants]]
 code = '\frac'
 label = "教材版式约定"

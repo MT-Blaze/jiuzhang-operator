@@ -146,7 +146,8 @@ def _scan_math(segment: str, tokens: list[str], numbers: list[str], depth: int =
                     tokens.append(COMMAND_MARK + control)
                 i = tail
                 continue
-            if name == "frac":
+            # 写法字典已把 frac/tfrac 收敛成 dfrac（2026-12-02 主公统一大号），两种都要按分数摊平。
+            if name in ("frac", "dfrac"):
                 groups, end = (_frac_groups(segment, tail)
                                if depth < MAX_FRACTION_DEPTH else (None, tail))
                 if groups is not None:

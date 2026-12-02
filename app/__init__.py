@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-__version__ = "1.2.2"
+__version__ = "1.2.3"
 
 
 def _env_file_candidates() -> list[Path]:

@@ -89,7 +89,7 @@ doc_count = 1
 warnings = []
 
 [[fixture.documents]]
-stem = "5. 若 a > 0, b > 0，且 $\\frac{1}{a} + \\frac{4}{b} = 1$ ，则 $a + b$ 的最小值为\\paren"
+stem = "5. 若 a > 0, b > 0，且 $\\dfrac{1}{a} + \\dfrac{4}{b} = 1$ ，则 $a + b$ 的最小值为\\paren"
 difficulty = "L2"
 type = "single_choice"
 
@@ -120,25 +120,25 @@ doc_count = 1
 warnings = []
 
 [[fixture.documents]]
-stem = "7. 设 $a \\ge b \\ge c$ ，且 1 是关于 $x$ 的一元二次方程 $ax^2 + bx + c = 0$ 的一个实根，则 $\\frac{c}{a}$ 的取值范围是\\paren"
+stem = "7. 设 $a \\ge b \\ge c$ ，且 1 是关于 $x$ 的一元二次方程 $ax^2 + bx + c = 0$ 的一个实根，则 $\\dfrac{c}{a}$ 的取值范围是\\paren"
 difficulty = "L2"
 type = "single_choice"
 
 [[fixture.documents.options]]
 key = "A"
-content = "$\\left[-2, -\\frac{1}{2}\\right]$"
+content = "$\\left[-2, -\\dfrac{1}{2}\\right]$"
 
 [[fixture.documents.options]]
 key = "B"
-content = "$\\left(-2, -\\frac{1}{2}\\right)$"
+content = "$\\left(-2, -\\dfrac{1}{2}\\right)$"
 
 [[fixture.documents.options]]
 key = "C"
-content = "$(-∞, -2) ∪ \\left(-\\frac{1}{2}, +∞\\right)$"
+content = "$(-∞, -2) ∪ \\left(-\\dfrac{1}{2}, +∞\\right)$"
 
 [[fixture.documents.options]]
 key = "D"
-content = "$(-∞, -2] ∪ \\left[-\\frac{1}{2}, +∞\\right)$"
+content = "$(-∞, -2] ∪ \\left[-\\dfrac{1}{2}, +∞\\right)$"
 
 [[fixture]]
 no = 8
@@ -146,25 +146,25 @@ doc_count = 1
 warnings = []
 
 [[fixture.documents]]
-stem = "8. 设数集 $M = \\{x \\mid m \\le x \\le m + \\frac{3}{4}\\}, N = \\{x \\mid n - \\frac{1}{3} \\le x \\le n\\}$ , 且 M、N 都是集合 $\\{x \\mid 0 \\le x \\le 1\\}$ 的子集, 如果把 $b - a$ 叫做集合 $\\{x \\mid a \\le x \\le b\\}$ 的“长度”, 那么集合 M ∩ N 的“长度”的最小值是\\paren"
+stem = "8. 设数集 $M = \\{x \\mid m \\le x \\le m + \\dfrac{3}{4}\\}, N = \\{x \\mid n - \\dfrac{1}{3} \\le x \\le n\\}$ , 且 $M$、$N$ 都是集合 $\\{x \\mid 0 \\le x \\le 1\\}$ 的子集, 如果把 $b - a$ 叫做集合 $\\{x \\mid a \\le x \\le b\\}$ 的“长度”, 那么集合 $M$ ∩ $N$ 的“长度”的最小值是\\paren"
 difficulty = "L2"
 type = "single_choice"
 
 [[fixture.documents.options]]
 key = "A"
-content = "$\\frac{1}{3}$"
+content = "$\\dfrac{1}{3}$"
 
 [[fixture.documents.options]]
 key = "B"
-content = "$\\frac{2}{3}$"
+content = "$\\dfrac{2}{3}$"
 
 [[fixture.documents.options]]
 key = "C"
-content = "$\\frac{1}{12}$"
+content = "$\\dfrac{1}{12}$"
 
 [[fixture.documents.options]]
 key = "D"
-content = "$\\frac{5}{12}$"
+content = "$\\dfrac{5}{12}$"
 
 [[fixture]]
 no = 9
@@ -182,7 +182,7 @@ content = "若 a > b, c > d，则 a - d > b - c."
 
 [[fixture.documents.options]]
 key = "B"
-content = "若 a > b，且 $\\frac{1}{a} > \\frac{1}{b}$ ，则 ab < 0"
+content = "若 a > b，且 $\\dfrac{1}{a} > \\dfrac{1}{b}$ ，则 ab < 0"
 
 [[fixture.documents.options]]
 key = "C"
@@ -190,7 +190,7 @@ content = "若 a < b < 0, c > 0，则 ac > bc"
 
 [[fixture.documents.options]]
 key = "D"
-content = "若 a < b < 0，则 $\\frac{a}{b} > \\frac{b}{a}$"
+content = "若 a < b < 0，则 $\\dfrac{a}{b} > \\dfrac{b}{a}$"
 
 [[fixture]]
 no = 10
@@ -285,7 +285,7 @@ doc_count = 1
 warnings = []
 
 [[fixture.documents]]
-stem = "19. 不等关系是数学中一种最基本的数关系, 生活中随处可见. 例如. 已知 $b$ 克糖水中含有 $a$ 克糖 $(b > a > 0)$ , 再添加 $m$ 克糖 $(m > 0)$ (假设全部溶解), 糖水变甜了. (1) 请将这一事实表示为一个不等式. 并证明这个不等式成立: (2) 利用 (1) 中的结论证明: 若 $a, b, c$ 为三角形的三边长, 则 $\\frac{a}{b + c} + \\frac{b}{a + c} + \\frac{c}{a + b} < 2$ ."
+stem = "19. 不等关系是数学中一种最基本的数关系, 生活中随处可见. 例如. 已知 $b$ 克糖水中含有 $a$ 克糖 $(b > a > 0)$ , 再添加 $m$ 克糖 $(m > 0)$ (假设全部溶解), 糖水变甜了. (1) 请将这一事实表示为一个不等式. 并证明这个不等式成立: (2) 利用 (1) 中的结论证明: 若 $a, b, c$ 为三角形的三边长, 则 $\\dfrac{a}{b + c} + \\dfrac{b}{a + c} + \\dfrac{c}{a + b} < 2$ ."
 difficulty = "L2"
 type = "solution"
 
@@ -311,7 +311,7 @@ type = "solution"
 question_no = "2"
 
 [[fixture.documents]]
-stem = "(3) 若存在 $m > 0$ 使关于 $x$ 的方程 $ax^2 - (a + 2)|x| + 2 = m + \\frac{1}{m} + 1$ 有四个不同的实根, 求实数 $a$ 的取值范围."
+stem = "(3) 若存在 $m > 0$ 使关于 $x$ 的方程 $ax^2 - (a + 2)|x| + 2 = m + \\dfrac{1}{m} + 1$ 有四个不同的实根, 求实数 $a$ 的取值范围."
 difficulty = "L2"
 type = "solution"
 

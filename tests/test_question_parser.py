@@ -32,8 +32,8 @@ class NormalizeLatexTest(unittest.TestCase):
         self.assertEqual(normalize_latex(source), source)
 
     def test_03_equivalent_symbols_unify_inside_math_only(self) -> None:
-        self.assertEqual(normalize_latex(r"$\dfrac{1}{2}\leq x$"), r"$\frac{1}{2}\le x$")
-        self.assertEqual(normalize_latex(r"$\tfrac{3}{4}\geqslant y$"), r"$\frac{3}{4}\ge y$")
+        self.assertEqual(normalize_latex(r"$\dfrac{1}{2}\leq x$"), r"$\dfrac{1}{2}\le x$")
+        self.assertEqual(normalize_latex(r"$\tfrac{3}{4}\geqslant y$"), r"$\dfrac{3}{4}\ge y$")
         self.assertEqual(normalize_latex(r"$a\neq b$"), r"$a\ne b$")
         # 正文里的同名字符串不是公式，不许改写
         self.assertEqual(normalize_latex(r"写作 \leq 的读法"), r"写作 \leq 的读法")
@@ -248,7 +248,7 @@ class CleanQuestionTest(unittest.TestCase):
     def test_01_every_text_field_is_normalized(self) -> None:
         cleaned, issues = clean_question(self.document())
         self.assertEqual(cleaned["stem"], "已知 $x^2=1$，则 $x$ 为（　　）")
-        self.assertEqual(cleaned["options"][0]["content"], r"$\frac{1}{2}$")
+        self.assertEqual(cleaned["options"][0]["content"], r"$\dfrac{1}{2}$")
         self.assertEqual(cleaned["solution"], "由 $$x^2-1=0$$ 得 $x=\\pm1$。")
         self.assertEqual(issues, [])
 
@@ -342,10 +342,10 @@ class CleanDirtyLatexTest(unittest.TestCase):
 
     def test_01_delimiters_and_symbols(self) -> None:
         result = clean_dirty_latex(r"求 \(x\) 与 \[y=\dfrac{1}{2}\] 的值")
-        self.assertEqual(result["text"], r"求 $x$ 与 $$y=\frac{1}{2}$$ 的值")
+        self.assertEqual(result["text"], r"求 $x$ 与 $$y=\dfrac{1}{2}$$ 的值")
         self.assertTrue(result["changed"])
         self.assertIn("delimiters", result["rules"])
-        self.assertIn("symbols", result["rules"])
+        self.assertIn(r"\dfrac{1}{2}", result["text"], "大号分式是统一写法，不再改小")
 
     def test_02_text_macros_become_markdown(self) -> None:
         result = clean_dirty_latex(r"\textbf{注意}：\textit{只填一个} \emph{空}")
@@ -369,7 +369,7 @@ class CleanDirtyLatexTest(unittest.TestCase):
         result = clean_dirty_latex(source)
         self.assertEqual(result["text"], "下列哪个正确？")
         self.assertEqual([item["key"] for item in result["options"]], ["A", "B", "C"])
-        self.assertEqual(result["options"][2]["content"], r"$\frac{3}{2}$")
+        self.assertEqual(result["options"][2]["content"], r"$\dfrac{3}{2}$")
         self.assertIn("choices", result["rules"])
 
     def test_05_line_break_spacing_is_not_a_delimiter(self) -> None:

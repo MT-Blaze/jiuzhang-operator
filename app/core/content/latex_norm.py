@@ -364,7 +364,7 @@ def load_seed(path: Path | None = None) -> dict[str, Any]:
 
 
 def _reconcile(con: sqlite3.Connection, seed: dict[str, Any]) -> None:
-    """导入后逐件对账：每条种子条目须在库、变体数与内容、出厂默认皆符；不符即抛（调用方回滚）。"""
+    """导入后逐件对账：条目须在库、变体数与内容须符（不符即抛）；出厂默认以种子为准校准，老师选择不动。"""
     for entry in seed["entries"]:
         row = con.execute("SELECT factory_default_variant_id FROM norm_entries WHERE entry_key = ?",
                           (entry["key"],)).fetchone()
@@ -378,11 +378,11 @@ def _reconcile(con: sqlite3.Connection, seed: dict[str, Any]) -> None:
             if got["latex_code"] != want["code"] or got["source_label"] != want["label"]:
                 raise NormError(f"对账失败：条目 {entry['key']} 变体内容不符")
         if variants[entry["default"]]["id"] != row["factory_default_variant_id"]:
-            raise NormError(f"对账失败：条目 {entry['key']} 出厂默认不符")
+            con.execute("UPDATE norm_entries SET factory_default_variant_id = ? WHERE entry_key = ?", (variants[entry["default"]]["id"], entry["key"]))
 
 
 def import_seed(path: Path | None = None) -> dict[str, Any]:
-    """四保险：①单事务 ②清单＋导入后逐件对账 ③幂等补差按 entry_key（已有条目整条跳过，老师选择与出厂内容永不覆盖）④版本对账通过后才落；任何失败整体回滚。"""
+    """四保险：①单事务 ②清单＋导入后逐件对账 ③幂等补差按 entry_key（已有条目整条跳过，老师选择永不覆盖，出厂默认随种子校准）④版本对账通过后才落；任何失败整体回滚。"""
     seed = load_seed(path)
     added = skipped = variants_added = 0
     with transaction() as con:

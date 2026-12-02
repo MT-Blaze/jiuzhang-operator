@@ -165,7 +165,7 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
-                mock.patch.object(mineru_whole, "_document_of",
+                mock.patch.object(mineru_whole, "document_of",
                                   side_effect=lambda block, _number: {"stem": block}), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save):
             result = await mineru_whole._run_whole(

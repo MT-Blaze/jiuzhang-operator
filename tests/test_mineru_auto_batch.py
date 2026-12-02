@@ -239,6 +239,9 @@ class _Cloud:
     def put(self, url: str, data: bytes, timeout: float) -> None:
         self.puts += 1
 
+    def fetch(self, _attempt, url: str, _deadline: float) -> bytes:
+        return _zip("# " + url.rsplit("/", 1)[-1])
+
 
 class HttpRequestCountTest(unittest.TestCase):
     """真提交函数 + 假 HTTP：每批恰好一次 POST，页数切分与调度一致。"""
@@ -246,7 +249,9 @@ class HttpRequestCountTest(unittest.TestCase):
     def _run(self, count: int) -> dict:
         cloud = _Cloud()
         with mock.patch.object(mineru_extract, "_request", side_effect=cloud.request), \
-                mock.patch.object(mineru_extract, "_put_raw", side_effect=cloud.put):
+                mock.patch.object(mineru_extract, "_put_raw", side_effect=cloud.put), \
+                mock.patch.object(mineru_extract.mineru_download, "_fetch",
+                                  side_effect=cloud.fetch):
             outcomes = mineru_batching.extract_in_batches(
                 _files(count), BASE, TOKEN, wait=10,
                 sleep=lambda _seconds: None, clock=lambda: 0.0)
