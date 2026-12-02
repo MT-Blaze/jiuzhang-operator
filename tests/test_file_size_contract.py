@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """单文件体积门禁（最高铁律【500行红线】/ 军令任务四、五）：巨无霸文件一律不许存在。
 
-PLUGIN_SPEC §2.8.1 与根 ``AGENTS.md`` 的最高铁律以 500 行为中心、上下各留 10%：
-**≤450 行正常；451–550 行拉警报并排队拆；>550 行硬拦**。光写在文档里守不住：
+PLUGIN_SPEC §2.8.1 与根 ``AGENTS.md`` 的最高铁律：单文件硬上限 550 行，
+**≤550 行正常；451–550 行只记录、不强制拆；>550 行硬拦并拆分**。光写在文档里守不住：
 录题插件曾经一份 plugin.js 冲到 5876 行。这个测试把红线变成机械判据，覆盖四处：
 
 1. 发行包内的 JS 与 CSS（``plugins/*/dist``）、底座静态资源（``static/js``、``static/css``）、
@@ -16,7 +16,7 @@ PLUGIN_SPEC §2.8.1 与根 ``AGENTS.md`` 的最高铁律以 500 行为中心、�
 
 ``LEGACY_OVER_CEILING`` 是迁移冻结台账：它只回答「哪些文件算老文件」。老文件不再拦、也不警告——
 行数随功能调整可涨可落，测试只打印实测行数供看趋势；台账本身必须保留，删了下次就分不清
-谁新谁老。不在台账里的文件一律按新文件对待：451–550 行只发警告（允许存在，但须排队拆），
+谁新谁老。不在台账里的文件一律按新文件对待：451–550 行只记录（允许存在，不强制拆），
 越过 550 行直接判红，新拆出来的模块也一样。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_file_size_contract``
@@ -133,7 +133,7 @@ class Finding(NamedTuple):
 
 
 def verdict(rel: str, count: int) -> Finding | None:
-    """新文件三档：≤450 正常；451–550 只警告；>550 硬拦。台账老文件只记录、不拦也不警告。"""
+    """新文件三档：≤450 正常；451–550 只记录；>550 硬拦。台账老文件只记录、不拦也不提示。"""
     if rel in LEGACY_OVER_CEILING:
         return None
     if count > HARD_CEILING:
@@ -143,7 +143,7 @@ def verdict(rel: str, count: int) -> Finding | None:
         return Finding(
             True,
             f"[WARN] 接近上限：{rel}={count} 行"
-            f"（{WARN_AT + 1}–{HARD_CEILING} 区间，须排队拆）")
+            f"（{WARN_AT + 1}–{HARD_CEILING} 区间，仅记录，不强制拆）")
     return None
 
 
@@ -223,7 +223,7 @@ def print_size_warnings() -> int:
     _, warnings = findings(tracked(CONTRACT_GLOBS))
     for message in warnings:
         print(message)
-    print(f"体积预警：{len(warnings)} 份文件处于 451–550 行区间，须排队拆")
+    print(f"体积预警：{len(warnings)} 份文件处于 451–550 行区间（仅记录，不强制拆）")
     return len(warnings)
 
 
@@ -250,7 +250,7 @@ class CeilingGateProofTest(unittest.TestCase):
         self.assertEqual(
             warnings,
             ["[WARN] 接近上限：app/core/brand_new_module.py=550 行"
-             "（451–550 区间，须排队拆）"])
+             "（451–550 区间，仅记录，不强制拆）"])
 
     def test_03_new_file_at_451_lines_passes_with_warning(self) -> None:
         failures, warnings = self.scan("app/core/brand_new_module.py", WARN_AT + 1)
@@ -258,7 +258,7 @@ class CeilingGateProofTest(unittest.TestCase):
         self.assertEqual(
             warnings,
             ["[WARN] 接近上限：app/core/brand_new_module.py=451 行"
-             "（451–550 区间，须排队拆）"])
+             "（451–550 区间，仅记录，不强制拆）"])
 
     def test_04_new_file_at_450_lines_passes_without_warning(self) -> None:
         failures, warnings = self.scan("app/core/brand_new_module.py", WARN_AT)
