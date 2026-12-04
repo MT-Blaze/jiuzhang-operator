@@ -298,9 +298,12 @@ html.ws-dragging * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex: none;
-  padding: 6px 14px;
+  /* 极简行高（2026-12-04）：标签栏只当一条"抽屉把手"用，不许占两行字的气派。
+     上下各 1px + 20px 控件 + 1px 分隔线 = 23px，加 .ws-dock 的 1px 上边线共 24px。
+     高度全靠数值钉死：不靠内容撑，字体换了也不会长胖。 */
+  padding: 1px 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -321,14 +324,18 @@ html.ws-dragging * {
 
 .ws-dock-tab {
   flex: none;
-  min-height: 30px;
-  padding: 4px 12px;
+  /* 20px 是"点得着"的底线（且满足 ≥20px 命中区），字号 12px + line-height 1，
+     上下各 2px padding，1px 透明边框：换字号也不会把这条栏撑高。 */
+  min-height: 20px;
+  padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--faint);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -348,15 +355,30 @@ html.ws-dragging * {
 
 .ws-dock-tools {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
   flex: none;
+}
+
+/* 同排的「清空 / 折叠」跟着收：只压底栏这一处，不动全局 .ws-btn-sm
+   （对话框、设置页的按钮照旧）。窄屏那套 44px 触控热区归 overlay 的窄屏断点，
+   这里只用 min-width 限定桌面段，绝不压过它。 */
+@media (min-width: 769px) {
+  .ws-dock-tools .ws-btn-sm {
+    min-height: 20px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 1;
+  }
 }
 
 .ws-dock-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 14px 12px;
+  /* 展开后正文与标签栏之间原来 9px（1px 分隔线 + 8px 内边距），收到 7px */
+  padding: 6px 14px 10px;
   scrollbar-gutter: stable;
 }
 

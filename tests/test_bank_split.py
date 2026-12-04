@@ -45,8 +45,20 @@ BASELINE = ROOT / "tests" / "fixtures" / "v063.db"
 STAMP = "2026-01-15T09:00:00+08:00"
 
 
+INDEX_FILE = PLUGIN_SOURCE_DIR.parent / "plugins.json"
+
+
 def _manifest(plugin_id: str) -> dict:
     return manifests.load_manifest(PLUGIN_SOURCE_DIR / plugin_id)
+
+
+def _published(plugin_id: str) -> dict:
+    """plugins.json 的发布条目：版本号只有一处事实来源，测试不再手抄。"""
+    index = wire.read(INDEX_FILE)
+    for entry in index.get("entries") or []:
+        if entry.get("id") == plugin_id:
+            return entry
+    raise AssertionError(f"plugins.json 里缺少 {plugin_id} 条目")
 
 
 def _digest(path: Path) -> str:
@@ -79,7 +91,8 @@ class ManifestBoundaryTest(unittest.TestCase):
 
     def test_01_engine_is_the_single_merged_package(self) -> None:
         manifest = _manifest(ENGINE)
-        self.assertEqual("4.0.1", manifest.get("version"))
+        self.assertEqual(_published(ENGINE).get("version"), manifest.get("version"),
+                         "包内版本必须与 plugins.json 发布条目一致")
         self.assertNotIn("headless", manifest, "三合一后不再有纯后台形态")
         self.assertIs(manifest.get("uninstallable"), False, "引擎必须带免死金牌")
         self.assertIs(manifest.get("default_view"), True, "看板仍是默认启动页")

@@ -2374,7 +2374,9 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertNotIn("epAnswerInput", html)
         self.assertNotIn("epAnalysisInput", html)
         js = read("ui_columns.js")
-        self.assertIn('"答案：" + parsed.answer', js, "答案仍由画布渲染")
+        # 答案里的 $...$ 走 appendRich（与查重栏同一写法）：纯 textContent 会把 \frac 原样吐出来。
+        self.assertIn('el("p", "ed-q-answer")', js, "答案仍由画布渲染")
+        self.assertIn("appendRich(answer, parsed.answer)", js, "答案公式必须走富文本渲染")
         self.assertIn("appendBody(analysis, parsed.analysis)", js, "解析仍由画布渲染")
 
     def test_04_the_lamp_breathes_on_both_sides(self) -> None:

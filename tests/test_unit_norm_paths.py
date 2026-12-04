@@ -66,6 +66,18 @@ class CommonAssemblyTest(unittest.TestCase):
         self.assertEqual(pending[0]["kind"], "unit_conflict")
         self.assertIn("3m", documents[0]["stem"])
 
+    def test_04_dollar_number_absorbs_unit_in_assembly(self) -> None:
+        documents, _w = intake_text.build_documents(
+            "1. 一根长 $3$ cm 的线段，面积 6cm²")
+        self.assertEqual(
+            documents[0]["stem"],
+            r"1. 一根长 $3\,\mathrm{cm}$ 的线段，面积 $6\,\mathrm{cm^{2}}$")
+
+    def test_05_cjk_unit_stays_text_in_assembly(self) -> None:
+        documents, _w = intake_text.build_documents("1. 长 3 厘米")
+        self.assertEqual(documents[0]["stem"], "1. 长 3" + "\u00a0" + "厘米")
+        self.assertNotIn("$", documents[0]["stem"])
+
 
 class VlmLocalPathTest(unittest.TestCase):
     def test_01_final_document_after_notation(self) -> None:

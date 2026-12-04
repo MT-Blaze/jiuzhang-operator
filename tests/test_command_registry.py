@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from app.core import toml_io
+from app.core import toml_io, wire
 from app.core.plugins.contract import commands, manifests
 from app.core.plugins.registry import discover_plugins, validate_plugin
 from tests.core_sources import plugin_bundle, stage_source, template_source, workspace_source  # noqa: E402
@@ -35,6 +35,18 @@ ROOT = Path(__file__).resolve().parents[1]
 from app.core.config import plugin_source_root  # noqa: E402
 
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
+INDEX_FILE = PLUGIN_SOURCE_DIR.parent / "plugins.json"
+
+
+def _published(plugin_id: str) -> dict:
+    """plugins.json 的发布条目：版本号不在测试里手抄，跨仓库对账才有意义。"""
+    index = wire.read(INDEX_FILE)
+    for entry in index.get("entries") or []:
+        if entry.get("id") == plugin_id:
+            return entry
+    raise AssertionError(f"plugins.json 里缺少 {plugin_id} 条目")
+
+
 BASE_MANIFEST = {
     "schema_version": "1.0",
     "id": "org.jiuzhang.command-probe",
@@ -470,8 +482,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
 
     EXPECTED = {
         "org.jiuzhang.bank-engine": {
-            "version": "4.0.1",
-            "min_host_version": "1.2.1",
             "commands": [
                 "org.jiuzhang.action.data.bank_stats",
                 "org.jiuzhang.action.data.bank_search",
@@ -481,8 +491,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.paper-gen": {
-            "version": "1.0.2",
-            "min_host_version": "1.0.0",
             "commands": [
                 "org.jiuzhang.action.process.generate_paper",
                 "org.jiuzhang.action.output.export_paper",
@@ -491,8 +499,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "headless": False,
         },
         "org.jiuzhang.editor": {
-            "version": "2.27.14",
-            "min_host_version": "1.2.2",
             "commands": [
                 "org.jiuzhang.action.input.open_question",
                 "org.jiuzhang.action.process.clean_latex",
@@ -525,12 +531,17 @@ class OfficialPluginCommandsTest(unittest.TestCase):
         self.assertEqual(self.missing_issues, [])
 
     def test_29_versions_and_headless_flags_match_the_manual(self) -> None:
+        """版本与最低底座读 plugins.json 发布条目，测试不再手抄数字。"""
         for plugin_id, expected in self.EXPECTED.items():
             with self.subTest(plugin=plugin_id):
-                self.assertEqual(self.manifests[plugin_id]["version"], expected["version"])
+                published = _published(plugin_id)
+                self.assertEqual(self.manifests[plugin_id]["version"], published.get("version"),
+                                 "插件清单版本与 plugins.json 发布条目不一致")
                 self.assertEqual(bool(self.manifests[plugin_id].get("headless")), expected["headless"])
                 self.assertEqual(
-                    self.manifests[plugin_id]["min_host_version"], expected["min_host_version"])
+                    self.manifests[plugin_id]["min_host_version"],
+                    published.get("min_host_version"),
+                    "插件清单 min_host_version 与 plugins.json 发布条目不一致")
 
     def test_30_command_ids_and_risk_flags_match_the_manual(self) -> None:
         for plugin_id, expected in self.EXPECTED.items():

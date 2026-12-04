@@ -22,6 +22,8 @@ ENABLE_UNIT_NORM = True
 NBSP = "\u00a0"
 _SPACES = " \t" + NBSP + "\u3000"
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# 公式体是纯数字（可带正负号）时才允许把后面的裸单位吸进公式。
+_QUANTITY_BODY = re.compile(r"[+\-\u2212]?\d+(?:\.\d+)?")
 _SIGNS = "+-\u2212"
 _CONNECTORS = "-–~～"
 _CN_CONNECTORS = "至到"
@@ -117,7 +119,7 @@ _CELSIUS = re.compile(r"(\d+(?:\.\d+)?)\s*℃")
 _ANGLE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\\,)?\s*" + _ANGLE_CORE
                     + r"(?!\s*(?:\\mathrm\{)?\s*[CF](?![A-Za-z]))")
 _MATH_UNIT = re.compile(r"(\d+(?:\.\d+)?)\s*"
-                        r"(kg/m\^?\{?3\}?|m/s\^?\{?2\}?|km/h|m/s|m\^?\{?[23]\}?|c[mn]\^?\{?[23]\}?)")
+                        r"(kg/m\^?\{?3\}?|m/s\^?\{?[23]\}?|km/h|m/s|m\^?\{?[23]\}?|c[mn]\^?\{?[23]\}?)")
 _MATH_SIMPLE_UNIT = re.compile(r"(\d+(?:\.\d+)?)\s*(?<![\\A-Za-z])"
                                r"(MPa|kPa|kHz|MHz|km|cm|mm|dm|kg|mg|mL|mol|min|Pa|Hz)(?![A-Za-z(])")
 # 已在公式里写成裸 \mathrm 的贴体单位只补细空；Unicode 上标（²/³）直立成 ^{n}。
@@ -245,6 +247,25 @@ def _single(number: str, unit: _Unit) -> str:
     if unit.kind == "cjk":
         return number + NBSP + unit.token
     return "$" + number + math_expr(unit) + "$"
+
+
+def _absorb_unit(text: str, chunk: str, start: int, end: int,
+                 symbols: dict[str, frozenset[str]],
+                 pending: list[dict[str, Any]] | None) -> tuple[str, int]:
+    r"""公式段结束处紧跟的裸单位吸进公式：$3$ cm → $3\,\mathrm{cm}$。
+
+    只处理公式体是纯数字的行内段；$x=1$ m 这类变量式原样保留。
+    中文单位不进公式，退成正文＋不断行空格。
+    """
+    if not chunk.startswith("$") or chunk.startswith("$$") or not chunk.endswith("$"):
+        return chunk, end
+    body = chunk[1:-1].strip()
+    if not _QUANTITY_BODY.fullmatch(body):
+        return chunk, end
+    unit = _unit_at(text, _skip(text, end))
+    if unit is None or not _accepts(unit, text, start, unit.end, symbols, pending):
+        return chunk, end
+    return _single(body, unit), unit.end
 
 
 def _range(left: str, right: str, unit: _Unit, connector: str,
@@ -393,8 +414,9 @@ def normalize_text(text: str, symbols: dict[str, frozenset[str]] | None = None,
     while index < len(text):
         skip = _protected(text, index)
         if skip:
-            out.append(skip[0])
-            index = skip[1]
+            piece, end = _absorb_unit(text, skip[0], index, skip[1], table, pending)
+            out.append(piece)
+            index = end
             continue
         char = text[index]
         if (char in _SIGNS and index + 1 < len(text) and text[index + 1].isascii()

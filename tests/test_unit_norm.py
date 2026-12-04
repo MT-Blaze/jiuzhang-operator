@@ -470,5 +470,54 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(pending[0]["kind"], "unit_conflict")
 
 
+class DollarQuantityTest(unittest.TestCase):
+    """H：$3$ cm 的裸单位吸附；带单位的量整体进公式（第 57 条 2026-12-04 修订）。"""
+
+    def test_62_dollar_number_absorbs_following_symbol_unit(self) -> None:
+        expected = r"$3\,\mathrm{cm}$"
+        for source in ("3 cm", "3cm", "$3$ cm", "$3$cm"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_63_dot_and_slash_composite_units_are_upright(self) -> None:
+        cases = {
+            "3 km·h⁻¹": r"$3\,\mathrm{km\cdot h^{-1}}$",
+            "3 m·s⁻¹": r"$3\,\mathrm{m\cdot s^{-1}}$",
+            "3 N·m": r"$3\,\mathrm{N\cdot m}$",
+            "3 kW·h": r"$3\,\mathrm{kW\cdot h}$",
+            "3 m/s²": r"$3\,\mathrm{m/s^{2}}$",
+            "3 m/s³": r"$3\,\mathrm{m/s^{3}}$",
+            "3 kg·m/s²": r"$3\,\mathrm{kg\cdot m/s^{2}}$",
+            "3 g·cm⁻³": r"$3\,\mathrm{g\cdot cm^{-3}}$",
+            "3 mol·L⁻¹": r"$3\,\mathrm{mol\cdot L^{-1}}$",
+            "3 Ω·m": r"$3\,\mathrm{\Omega\cdot m}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_64_cjk_units_stay_in_text_even_after_dollar_number(self) -> None:
+        self.assertEqual(norm("3立方米"), "3" + NB + "立方米")
+        self.assertEqual(norm("3千瓦时"), "3" + NB + "千瓦时")
+        self.assertEqual(norm("3 平方米"), "3" + NB + "平方米")
+        self.assertEqual(norm("$3$ 立方米"), "3" + NB + "立方米")
+        self.assertNotIn("$", norm("3 厘米"))
+
+    def test_65_variable_formula_is_not_touched(self) -> None:
+        for source in ("$x=1$ m", "$3-5$ cm", "$2n$ cm", "$x$ m"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_66_single_letter_unit_still_needs_evidence(self) -> None:
+        self.assertEqual(norm("$3$ m"), "$3$ m")
+        self.assertEqual(norm("长为 $3$ m"), r"长为 $3\,\mathrm{m}$")
+
+    def test_67_absorption_is_idempotent(self) -> None:
+        for source in ("$3$ cm", "3 km·h⁻¹", "3 N·m", "3立方米", "$3$ 厘米"):
+            with self.subTest(source=source):
+                once = norm(source)
+                self.assertEqual(norm(once), once)
+
+
 if __name__ == "__main__":
     unittest.main()

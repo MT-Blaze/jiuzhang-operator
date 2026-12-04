@@ -1,18 +1,86 @@
-"""unit_norm 的纯词表：单位表、百分位统计名词、字母单位维度与局部量词维度。"""
+r"""unit_norm 的纯词表：单位表、百分位统计名词、字母单位维度与局部量词维度。
+
+单位符号一律映射到 \mathrm{} 内的正体写法：复合单位的点乘写 \cdot，
+负指数写 ^{...}。中文单位只作正文匹配，不进公式。
+"""
 
 from __future__ import annotations
 
-SYMBOL_LATEX = {
-    "kg/m\u00b3": "kg/m^{3}", "m/s\u00b2": "m/s^{2}", "km/h": "km/h", "m/s": "m/s",
-    "m\u00b3": "m^{3}", "m\u00b2": "m^{2}", "cm\u00b3": "cm^{3}", "cm\u00b2": "cm^{2}",
-    "mm\u00b3": "mm^{3}", "mm\u00b2": "mm^{2}", "MPa": "MPa", "kPa": "kPa",
-    "kHz": "kHz", "MHz": "MHz", "km": "km", "cm": "cm", "mm": "mm", "dm": "dm",
-    "kg": "kg", "mg": "mg", "mL": "mL", "mol": "mol", "min": "min", "Pa": "Pa", "Hz": "Hz",
+# 单个符号单位：原文记号 → \mathrm 内正文。
+_SIMPLE_SYMBOLS = {
+    "MPa": "MPa", "kPa": "kPa", "kHz": "kHz", "MHz": "MHz",
+    "km": "km", "dm": "dm", "cm": "cm", "mm": "mm",
+    "kg": "kg", "mg": "mg", "mL": "mL", "mol": "mol", "min": "min",
+    "Pa": "Pa", "Hz": "Hz",
+    "kW": "kW", "MW": "MW", "GW": "GW", "mW": "mW",
+    "kN": "kN", "kV": "kV", "mA": "mA", "kA": "kA",
+    "\u03a9": "\\Omega", "k\u03a9": "k\\Omega", "M\u03a9": "M\\Omega",
+    "m\u00b2": "m^{2}", "m\u00b3": "m^{3}",
+    "cm\u00b2": "cm^{2}", "cm\u00b3": "cm^{3}",
+    "mm\u00b2": "mm^{2}", "mm\u00b3": "mm^{3}",
+    "dm\u00b2": "dm^{2}", "dm\u00b3": "dm^{3}",
+    "km\u00b2": "km^{2}", "km\u00b3": "km^{3}",
 }
+
+# 斜杠复合单位：ISO 80000 常见导出单位，指数一律 ^{n}。
+_SLASH_UNITS = {
+    "km/h": "km/h", "m/s": "m/s",
+    "m/s\u00b2": "m/s^{2}", "m/s\u00b3": "m/s^{3}",
+    "m\u00b2/s": "m^{2}/s", "m\u00b3/s": "m^{3}/s",
+    "kg/m\u00b3": "kg/m^{3}", "kg/m\u00b2": "kg/m^{2}",
+    "g/cm\u00b3": "g/cm^{3}", "g/L": "g/L", "g/mL": "g/mL",
+    "mol/L": "mol/L", "mol/m\u00b3": "mol/m^{3}",
+    "N/m\u00b2": "N/m^{2}", "N/m": "N/m",
+    "J/kg": "J/kg", "W/m\u00b2": "W/m^{2}", "rad/s": "rad/s",
+}
+
+# 点乘复合单位：键用 U+00B7（·），导入时自动补齐其它点乘字符的同义键。
+_DOT_UNITS = {
+    "km\u00b7h\u207b\u00b9": "km\\cdot h^{-1}",
+    "m\u00b7s\u207b\u00b9": "m\\cdot s^{-1}",
+    "m\u00b7s\u207b\u00b2": "m\\cdot s^{-2}",
+    "N\u00b7m": "N\\cdot m",
+    "J\u00b7s": "J\\cdot s",
+    "J\u00b7K\u207b\u00b9": "J\\cdot K^{-1}",
+    "J\u00b7kg\u207b\u00b9": "J\\cdot kg^{-1}",
+    "W\u00b7m\u207b\u00b2": "W\\cdot m^{-2}",
+    "W\u00b7m\u207b\u00b9\u00b7K\u207b\u00b9": "W\\cdot m^{-1}\\cdot K^{-1}",
+    "Pa\u00b7s": "Pa\\cdot s",
+    "kg\u00b7m\u207b\u00b3": "kg\\cdot m^{-3}",
+    "kg\u00b7m\u00b2": "kg\\cdot m^{2}",
+    "kg\u00b7m/s\u00b2": "kg\\cdot m/s^{2}",
+    "kg\u00b7m\u00b2/s\u00b2": "kg\\cdot m^{2}/s^{2}",
+    "kg\u00b7m\u00b2/s\u00b3": "kg\\cdot m^{2}/s^{3}",
+    "g\u00b7cm\u207b\u00b3": "g\\cdot cm^{-3}",
+    "mol\u00b7L\u207b\u00b9": "mol\\cdot L^{-1}",
+    "\u03a9\u00b7m": "\\Omega\\cdot m",
+    "\u03a9\u00b7cm": "\\Omega\\cdot cm",
+    "A\u00b7m\u00b2": "A\\cdot m^{2}",
+    "V\u00b7m\u207b\u00b9": "V\\cdot m^{-1}",
+    "kW\u00b7h": "kW\\cdot h",
+}
+
+# 同一个点乘可能被录成不同码位；全部映射到同一条正体写法。
+_DOT_ALTS = ("\u22c5", "\u2219", "\u30fb")
+
+SYMBOL_LATEX = {}
+SYMBOL_LATEX.update(_SIMPLE_SYMBOLS)
+SYMBOL_LATEX.update(_SLASH_UNITS)
+for _key, _latex in _DOT_UNITS.items():
+    for _alt in ("\u00b7",) + _DOT_ALTS:
+        SYMBOL_LATEX[_key.replace("\u00b7", _alt)] = _latex
 SYMBOL_ORDER = sorted(SYMBOL_LATEX, key=len, reverse=True)
+
 SINGLE_LETTERS = frozenset("m s g h t L N J W V A K".split())
-CJK_UNITS = ("厘米", "千米", "毫米", "分米", "千克", "毫克", "分钟", "小时", "米", "克",
-             "吨", "秒", "分", "人", "年", "月", "日", "天", "题", "页", "元")
+CJK_UNITS = (
+    "立方厘米", "立方毫米", "立方分米", "立方千米", "立方米",
+    "平方厘米", "平方毫米", "平方分米", "平方千米", "平方米", "平方公里",
+    "千瓦时", "摄氏度", "毫秒", "微秒", "公顷",
+    "牛顿", "帕斯卡", "焦耳", "瓦特", "伏特", "安培", "欧姆", "赫兹", "摩尔",
+    "毫升", "升",
+    "厘米", "千米", "毫米", "分米", "千克", "毫克", "分钟", "小时",
+    "米", "克", "吨", "秒", "分", "人", "年", "月", "日", "天", "题", "页", "元",
+)
 CJK_ORDER = sorted(CJK_UNITS, key=len, reverse=True)
 PCT_STAT_NOUNS = ("分位数", "百分位", "分位点")
 
@@ -54,11 +122,11 @@ def letter_dimension(token: str) -> frozenset[str]:
 
 
 def latex_unit(token: str) -> str:
-    """复合单位的 \mathrm 正文：去掉花括号按真实指数重写。"""
+    r"""复合单位的 \mathrm 正文：去掉花括号按真实指数重写。"""
     text = token.replace("^", "").replace("{", "").replace("}", "")
     if text.endswith("2") and text[:-1] in {"m", "cm", "mm", "m/s"}:
         return text[:-1] + "^{2}"
-    if text.endswith("3") and text[:-1] in {"m", "cm", "mm", "kg/m"}:
+    if text.endswith("3") and text[:-1] in {"m", "cm", "mm", "kg/m", "m/s"}:
         return text[:-1] + "^{3}"
     return text
 
