@@ -1003,16 +1003,24 @@ class PoolEvictionHttpTest(unittest.TestCase):
         ``approve`` 只会 404（题已不在待审），走 ``POST /api/pending/pool/{id}/act``
         带 ``{"action": "keep_separate"}`` 才真的**另立一题**（``written=true``、
         新 ``q_`` 号、该池行退场、另一条仍在池里）。
-        考点要落真号：v15 主库直接从种子考点表取一个真实 code。
+        考点要落真号：干净发版后种子考点已清空，夹具先补一条真实 code 再取。
         """
         bank_db = self.data_dir / "banks" / f"{PLUGIN_ID}.v2.db"
         con = sqlite3.connect(bank_db, timeout=10.0)
         try:
+            # 2026-12-04 干净发版：考点种子下线，夹具自建一条数学考点供真号校验。
+            con.execute(
+                "INSERT OR IGNORE INTO dim_exam_points "
+                "(id, name, code, sort_order, subject_id) "
+                "SELECT 90000001, '待审夹具考点', 'tp_pending0001', 1, id "
+                "FROM dict_subjects WHERE code = 'mathematics'"
+            )
+            con.commit()
             row = con.execute(
                 "SELECT code FROM dim_exam_points ORDER BY id LIMIT 1").fetchone()
         finally:
             con.close()
-        self.assertIsNotNone(row, "v15 引擎必须带种子考点")
+        self.assertIsNotNone(row, "夹具库必须有可引用的考点 code")
         topic_id = str(row[0])
 
         stem = "分开存探针题：底面半径 $1$、高 $3$ 的圆锥，求体积。"

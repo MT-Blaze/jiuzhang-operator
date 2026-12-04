@@ -186,6 +186,15 @@ class TaxonomyRoundTripTest(_EngineCase):
     def _points(self) -> tuple[str, str, str, str]:
         con = sqlite3.connect(self.db_path)
         try:
+            # 2026-12-04 干净发版后考点种子为空：夹具自建一条数学考点，
+            # 继续覆盖「v18 停写不停读」的旧考点回显路径。
+            con.execute(
+                "INSERT OR IGNORE INTO dim_exam_points "
+                "(id, name, code, sort_order, subject_id) "
+                "SELECT 90000001, '契约考点', 'tp_contract0001', 1, id "
+                "FROM dict_subjects WHERE code = 'mathematics'"
+            )
+            con.commit()
             row = con.execute(
                 "SELECT ep.code, ep.name, kp.code, kp.name "
                 "FROM dim_exam_points ep JOIN dim_knowledge_points kp "
@@ -193,7 +202,7 @@ class TaxonomyRoundTripTest(_EngineCase):
             ).fetchone()
         finally:
             con.close()
-        self.assertIsNotNone(row, "种子库必须同时有同科考点与知识点")
+        self.assertIsNotNone(row, "夹具库必须同时有同科考点与知识点")
         return tuple(str(item) for item in row)
 
     def test_echo_names_and_update_without_taxonomy_keeps_relations(self) -> None:
