@@ -282,6 +282,10 @@ class LegacyBankCopyTest(unittest.TestCase):
         created = self.bank.create_question(ENGINE, {
             "schema_version": "1.0",
             "id": "q_engine_0003",
+            # 契约 3.0 两层入口：写入链路先把版本归一成 3.0 再校验，必须显式给题干引用与问法。
+            "stem_key": "s_engine_0003",
+            "prompt": "",
+            "ordinal": 1,
             "type": "fill_blank",
             "stem": "拆分后新录的题",
             "answer": {"kind": "text", "content": "$x$", "final": ""},

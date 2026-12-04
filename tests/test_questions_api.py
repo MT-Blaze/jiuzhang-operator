@@ -12,6 +12,7 @@ _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 from app.core import wire  # noqa: E402
 
+import itertools
 import os
 import socket
 import subprocess
@@ -29,6 +30,14 @@ from app.core.config import plugin_source_root  # noqa: E402
 
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 TOKEN = "contract-test-token"
+
+
+_STEM_SEQUENCE = itertools.count(1)
+
+
+def _stem_key() -> str:
+    """契约 3.0 的题干引用：写入必须带 stem_key，用递增序号保证每题一干。"""
+    return "s_api" + f"{next(_STEM_SEQUENCE):08d}"
 
 
 def _free_port() -> int:
@@ -125,7 +134,13 @@ class QuestionsApiContractTest(unittest.TestCase):
             return raw.decode("utf-8", errors="replace")
 
     def create(self, stem: str, **overrides) -> dict:
-        payload = {"type": "fill_blank", "stem": stem, "difficulty": "basic"}
+        payload = {
+            "type": "fill_blank",
+            "stem": stem,
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         payload.update(overrides)
         status, document, _ = self.call("POST", "/api/questions", payload, token=TOKEN)
         self.assertEqual(status, 201, document)
@@ -141,7 +156,7 @@ class QuestionsApiContractTest(unittest.TestCase):
     def test_02_create_fills_server_fields_and_reads_back(self) -> None:
         document = self.create("写入并读取：$x+1=2$")
         self.assertTrue(document["id"].startswith("q_"))
-        self.assertEqual(document["schema_version"], "2.1")
+        self.assertEqual(document["schema_version"], "3.0")
         self.assertEqual(document["meta"]["revision"], 1)
         self.assertEqual(document["meta"]["status"], "draft")
         self.assertIn("created_at", document["meta"])
@@ -197,7 +212,14 @@ class QuestionsApiContractTest(unittest.TestCase):
         status, body, _ = self.call(
             "POST",
             "/api/questions",
-            {"id": question_id, "type": "fill_blank", "stem": "复用已删除 ID", "difficulty": "basic"},
+            {
+                "id": question_id,
+                "type": "fill_blank",
+                "stem": "复用已删除 ID",
+                "stem_key": _stem_key(),
+                "prompt": "",
+                "difficulty": "basic",
+            },
             token=TOKEN,
         )
         self.assertEqual(status, 409, body)
@@ -370,12 +392,24 @@ class OneTimeTokenTest(unittest.TestCase):
         self.assertTrue(len(token1) > 20)
 
         # Use token for write operation (minimal payload as per existing tests)
-        payload = {"type": "fill_blank", "stem": "令牌测试1", "difficulty": "basic"}
+        payload = {
+            "type": "fill_blank",
+            "stem": "令牌测试1",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         status, _, _ = self.call("POST", "/api/questions", payload, token=token1)
         self.assertEqual(status, 201, f"First use should succeed, got {status}")
 
         # Try to reuse the same token - should be rejected
-        payload2 = {"type": "fill_blank", "stem": "令牌测试2", "difficulty": "basic"}
+        payload2 = {
+            "type": "fill_blank",
+            "stem": "令牌测试2",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         status, body2, _ = self.call("POST", "/api/questions", payload2, token=token1)
         self.assertEqual(status, 401, "Second use of same token should be rejected")
         error = wire.loads(body2)
@@ -393,7 +427,13 @@ class OneTimeTokenTest(unittest.TestCase):
         token2 = settings["local_token"]
 
         # Use new token - should succeed
-        payload = {"type": "fill_blank", "stem": "新令牌测试", "difficulty": "medium"}
+        payload = {
+            "type": "fill_blank",
+            "stem": "新令牌测试",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "medium",
+        }
         status, _, _ = self.call("POST", "/api/questions", payload, token=token2)
         self.assertEqual(status, 201, "New token should work")
 
@@ -410,7 +450,13 @@ class OneTimeTokenTest(unittest.TestCase):
         status, rejected, _ = self.call("POST", "/api/questions", bad, token=token)
         self.assertEqual(status, 400, rejected)
 
-        good = {"type": "fill_blank", "stem": "同一枚令牌第二次", "difficulty": "basic"}
+        good = {
+            "type": "fill_blank",
+            "stem": "同一枚令牌第二次",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         status, reused, _ = self.call("POST", "/api/questions", good, token=token)
         self.assertEqual(status, 401, "被 400 拒掉的写入也必须已经用完这枚令牌")
 
@@ -516,7 +562,13 @@ class MultiWorkspaceIsolationTest(unittest.TestCase):
         self.assertEqual(status, 200, f"Should switch to workspace A")
         self.token = self._get_current_token()
         
-        payload_a = {"type": "fill_blank", "stem": "工作区A专属题目", "difficulty": "basic"}
+        payload_a = {
+            "type": "fill_blank",
+            "stem": "工作区A专属题目",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         status, _, _ = self.call("POST", "/api/questions", payload_a, token=self.token)
         self.assertEqual(status, 201, f"Should create question in workspace A, got {status}")
         
@@ -578,7 +630,13 @@ class MultiWorkspaceIsolationTest(unittest.TestCase):
         self.assertNotEqual(token_before, token_after, "Token should change after workspace switch")
         
         # Old token should be invalid
-        payload = {"type": "fill_blank", "stem": "旧令牌测试", "difficulty": "basic"}
+        payload = {
+            "type": "fill_blank",
+            "stem": "旧令牌测试",
+            "stem_key": _stem_key(),
+            "prompt": "",
+            "difficulty": "basic",
+        }
         status, _, _ = self.call("POST", "/api/questions", payload, token=token_before)
         self.assertEqual(status, 401, "Old token should be rejected after workspace switch")
 

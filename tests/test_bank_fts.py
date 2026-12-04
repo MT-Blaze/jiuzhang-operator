@@ -14,6 +14,7 @@ v15 引擎不再建 FTS5 虚拟表，检索统一走 ``stem LIKE ? ESCAPE '\\'``
 
 from __future__ import annotations
 
+import itertools
 import os
 import sys
 import tempfile
@@ -30,15 +31,34 @@ PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 PLUGIN_ID = "org.jiuzhang.bank-engine"
 
 
+_STEM_SEQUENCE = itertools.count(1)
+
+
+def _stem_key() -> str:
+    """契约 3.0 的题干引用：测试里每次造卷都是一题一干，用递增序号保证不撞题干。"""
+    return "s_fts" + f"{next(_STEM_SEQUENCE):08d}"
+
+
 def _document(**overrides) -> dict:
     document = {
         "schema_version": "1.0",
+        # 契约 3.0 两层入口：写入链路先把版本归一成 3.0 再校验，旧版式也必须显式给
+        # stem_key/prompt（旧 1.0 文档的缺省推导只发生在读/归一阶段）。
+        "stem_key": _stem_key(),
+        "prompt": "",
+        "ordinal": 1,
         "type": "fill_blank",
         "stem": "占位题干",
         "answer": {"kind": "expression", "content": "$x=1$", "final": "1"},
         "difficulty": "basic",
         "extensions": {"org.jiuzhang.editor": {"grade": "高一"}},
-        "meta": {"status": "published", "author": "测试"},
+        "meta": {
+            "created_at": "2026-10-22T20:00:00+08:00",
+            "updated_at": "2026-10-22T20:00:00+08:00",
+            "revision": 1,
+            "status": "published",
+            "author": "测试",
+        },
     }
     document.update(overrides)
     return document

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import sys
@@ -31,16 +32,35 @@ PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 PLUGIN_ID = "org.jiuzhang.bank-engine"
 
 
+_STEM_SEQUENCE = itertools.count(1)
+
+
+def _stem_key() -> str:
+    """契约 3.0 的题干引用：测试里每次造卷都是一题一干，用递增序号保证不撞题干。"""
+    return "s_search" + f"{next(_STEM_SEQUENCE):08d}"
+
+
 def _document(**overrides) -> dict:
     document = {
         "schema_version": "1.0",
+        # 契约 3.0 两层入口：写入链路先把版本归一成 3.0 再校验，旧版式也必须显式给
+        # stem_key/prompt（旧 1.0 文档的缺省推导只发生在读/归一阶段）。
+        "stem_key": _stem_key(),
+        "prompt": "",
+        "ordinal": 1,
         "type": "fill_blank",
         "stem": r"求 \(\dfrac{1}{2}\) 的值",
         "answer": {"kind": "expression", "content": "$x=1$", "final": "1"},
         "solution": r"由 \[x^2-1=0\] 得 $x=1$。",
         "difficulty": "basic",
         "extensions": {"org.jiuzhang.editor": {"grade": "高一"}},
-        "meta": {"status": "published", "author": "测试"},
+        "meta": {
+            "created_at": "2026-10-22T20:00:00+08:00",
+            "updated_at": "2026-10-22T20:00:00+08:00",
+            "revision": 1,
+            "status": "published",
+            "author": "测试",
+        },
     }
     document.update(overrides)
     return document
@@ -103,10 +123,16 @@ class SearchSqlTest(unittest.TestCase):
         backend = bank_v2_support._load_backend(PLUGIN_ID)
         compat_query = sys.modules[backend.__name__ + ".bank_engine.compat_query"]
         conn = sqlite3.connect(":memory:")
+        # v18 检索除题干/题号外还会按卷名、学校名展开（_search_clauses 会查这两张表），
+        # 内存库补最小表结构即可，不触真库。
+        conn.execute("CREATE TABLE exams (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute(
+            "CREATE TABLE dim_schools (id INTEGER PRIMARY KEY, name TEXT, short_name TEXT)")
         try:
             where, params = compat_query._build_where(
-                conn, grade="", difficulty="", question_type="", chapter="",
-                textbook="", topic="", flag="", **kwargs,
+                conn, grade="", difficulty="", question_type="", module="",
+                module_id=None, source_kind="", chapter="", textbook="", topic="",
+                flag="", **kwargs,
             )
             return " AND ".join(where), params
         finally:
@@ -114,7 +140,8 @@ class SearchSqlTest(unittest.TestCase):
 
     def test_01_search_is_a_like_subquery(self) -> None:
         clause, params = self._clause(search="二次方程")
-        self.assertIn("q.stem LIKE ?", clause)
+        # v18 两层模型：题干正文在 stems，筛选 SQL 用 s.stem。
+        self.assertIn("s.stem LIKE ?", clause)
         self.assertIn("%二次方程%", params)
 
     def test_02_search_escapes_wildcards_literally(self) -> None:
