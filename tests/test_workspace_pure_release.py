@@ -142,7 +142,7 @@ class PluginPackagePurityTest(unittest.TestCase):
         self.assertIn("org.jiuzhang.bank-engine/plugin.toml", joined)
 
     def test_release_script_excludes_structural_backups(self) -> None:
-        """结构升级备份是 456 题库的整份副本，漏进发行包等于把真题再发一遍。
+        """结构升级备份是整份题库副本，漏进发行包等于把真题再发一遍。
 
         v0.8.2 迁移会在库旁边落 ``*.pre-v082.bak``；robocopy 的 /XF 只按后缀剔文件，
         所以 ``*.bak`` 必须显式出现在剔除清单里。

@@ -10,13 +10,13 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/css/app.css?v=20261113" />
   <!-- workspace.css 按域拆五份，加载次序 = 原单文件次序（同特异度的覆盖靠次序，不许重排） -->
-  <link rel="stylesheet" href="/static/css/workspace.css?v=20261130" />
+  <link rel="stylesheet" href="/static/css/workspace.css?v=20261202" />
   <link rel="stylesheet" href="/static/css/workspace_context.css?v=20261130" />
   <link rel="stylesheet" href="/static/css/workspace_controls.css?v=20261114" />
   <link rel="stylesheet" href="/static/css/workspace_canvas.css?v=20261114" />
   <link rel="stylesheet" href="/static/css/workspace_overlay.css?v=20261114" />
   <!-- 多用户切换（2026-11-05）：独立一份样式，整块功能下架时删掉本行与 ws_users.js 即可 -->
-  <link rel="stylesheet" href="/static/css/ws_users.css?v=20261114" />
+  <link rel="stylesheet" href="/static/css/ws_users.css?v=20261202c" />
   <!-- 字典页原地层（2026-11-11）：整块下架删本行与 stage_dict_view.js 即可 -->
   <link rel="stylesheet" href="/static/css/workspace_dict_inplace.css?v=20261113" />
   <!-- 电源按钮（2026-12-01）：整块下架删本行、体尾 ws_power.js 引用与按钮本身即可 -->
@@ -40,31 +40,33 @@
         </section>
       </div>
       <footer class="ws-sidebar-foot">
-        <!-- 底部栏（2026-11-14）：只留工作区胶囊（首字头像 + 名称）与设置齿轮。
-             工作区胶囊点开三合一弹窗：切换 / 新建 / 重命名当前工作区。 -->
+        <!-- 底部栏（2026-11-14）：只留工作区名与设置齿轮；2026-12-02 去掉首字头像，
+             名称直接起排。工作区按钮点开三合一弹窗：切换 / 新建 / 重命名当前工作区。 -->
         <button class="ws-ws-switch" id="wsWorkspaceBtn" type="button"
           aria-haspopup="dialog" aria-label="切换或管理工作区">
-          <span class="ws-ws-avatar" id="wsWorkspaceAvatar" aria-hidden="true">默</span>
           <span class="ws-ws-name" id="wsWorkspaceName">读取中…</span>
         </button>
-        <!-- 电源按钮（2026-12-01）：整块下架删掉本按钮、head 的 ws_power.css 与体尾的 ws_power.js 两处引用即可 -->
-        <button class="ws-foot-btn ws-power-btn" id="wsPowerBtn" type="button"
-          aria-label="退出九章（停止服务）" title="退出九章（停止服务）">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-            <path d="M12 3.2v8.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-            <path d="M6.4 6.4a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="1.7"
-              stroke-linecap="round" />
-          </svg>
-        </button>
-        <button class="ws-foot-btn ws-console-entry" id="wsConsoleBtn" type="button"
-          aria-label="打开设置与控制台" title="设置与控制台">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-            <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <path d="M19.3 12c0-.5-.05-1-.15-1.5l1.7-1.3-1.8-3.1-2 .8c-.75-.6-1.6-1.05-2.5-1.35L14.2 3h-4.4l-.35 2.55c-.9.3-1.75.75-2.5 1.35l-2-.8-1.8 3.1 1.7 1.3a7.3 7.3 0 0 0 0 3l-1.7 1.3 1.8 3.1 2-.8c.75.6 1.6 1.05 2.5 1.35L10.2 21h4.4l.35-2.55c.9-.3 1.75-.75 2.5-1.35l2 .8 1.8-3.1-1.7-1.3c.1-.5.15-1 .15-1.5Z"
-              fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-          </svg>
-          <span class="ws-console-badge" id="wsConsoleDot" aria-live="polite" hidden></span>
-        </button>
+        <!-- 右侧动作组（2026-12-02）：电源与齿轮紧贴栏底最右，开关仍占满左侧剩余宽度。 -->
+        <div class="ws-foot-actions">
+          <!-- 电源按钮（2026-12-01）：整块下架删掉本按钮、head 的 ws_power.css 与体尾的 ws_power.js 两处引用即可 -->
+          <button class="ws-foot-btn ws-power-btn" id="wsPowerBtn" type="button"
+            aria-label="退出九章（停止服务）" title="退出九章（停止服务）">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+              <path d="M12 3.2v8.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M6.4 6.4a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="1.7"
+                stroke-linecap="round" />
+            </svg>
+          </button>
+          <button class="ws-foot-btn ws-console-entry" id="wsConsoleBtn" type="button"
+            aria-label="打开设置与控制台" title="设置与控制台">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" />
+              <path d="M19.3 12c0-.5-.05-1-.15-1.5l1.7-1.3-1.8-3.1-2 .8c-.75-.6-1.6-1.05-2.5-1.35L14.2 3h-4.4l-.35 2.55c-.9.3-1.75.75-2.5 1.35l-2-.8-1.8 3.1 1.7 1.3a7.3 7.3 0 0 0 0 3l-1.7 1.3 1.8 3.1 2-.8c.75.6 1.6 1.05 2.5 1.35L10.2 21h4.4l.35-2.55c.9-.3 1.75-.75 2.5-1.35l2 .8 1.8-3.1-1.7-1.3c.1-.5.15-1 .15-1.5Z"
+                fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            </svg>
+            <span class="ws-console-badge" id="wsConsoleDot" aria-live="polite" hidden></span>
+          </button>
+        </div>
       </footer>
     </aside>
 
@@ -290,7 +292,7 @@
   <script src="/static/js/ws_dropzone.js?v=20261113"></script>
   <script src="/static/js/ws_ctxmenu.js?v=20261113"></script>
   <script src="/static/js/ws_dock.js?v=20261113"></script>
-  <script src="/static/js/ws_sidebar.js?v=20261113"></script>
+  <script src="/static/js/ws_sidebar.js?v=20261202"></script>
   <script src="/static/js/ws_users.js?v=20261114"></script>
   <!-- 启动落脚点：上次停留的插件页优先，首次打开落数据看板（须早于 workspace.js） -->
   <script src="/static/js/ws_startup.js?v=20261113"></script>

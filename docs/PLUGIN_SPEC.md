@@ -669,10 +669,9 @@ frontend = "dist/index.html"
 
 // 宿主 → 插件
 { protocol: "jzo-plugin/1", id: "p1_x8", kind: "response", ok: true,
-  result: { items: [...], total: 456, page: 1, page_size: 12, total_pages: 38 } }
+  result: { items: [...], total: 0, page: 1, page_size: 12, total_pages: 0 } }
 ```
 
-> 示例中 `total: 456` 等数字属历史示例口径（2026-11-18 实测现网空库），不是契约语义的一部分。
 
 | 方法 | 用途 | 关键约束 |
 | --- | --- | --- |

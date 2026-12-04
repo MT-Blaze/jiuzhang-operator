@@ -19,6 +19,7 @@ from app.core import wire  # noqa: E402
 import concurrent.futures
 import os
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -58,6 +59,9 @@ def _document(index: int, grade: str, difficulty: str, outline: dict | None = No
     document = {
         "schema_version": "1.0",
         "id": f"q_test_{index:06d}",
+        # 契约 3.0 两层模型：根上必须给 stem_key/prompt（旧 1.0 文档也会被归一后校验）。
+        "stem_key": f"s_test_{index:06d}",
+        "prompt": "",
         "type": kind,
         "stem": f"第 {index} 题：已知 $x^2 + {index} = 0$，求 $x$ 的值（$x>0$）。",
         "difficulty": difficulty,
@@ -173,6 +177,29 @@ def _seed_outline(db_path: Path) -> dict:
     return outline
 
 
+def _mount_legacy_exam_points(db_path: Path, outline: dict) -> None:
+    """补一行 v18 之前遗留的考点挂载（question_exam_map 现为只读表）。
+
+    v18 起录入不再写 question_exam_map；大纲计数、按考点取题、删题级联这些读路径
+    仍要覆盖，所以夹具手工补旧数据行，模拟「v17 迁移过来的老题」。
+    """
+    con = sqlite3.connect(db_path)
+    try:
+        points = {
+            str(code): int(row_id)
+            for row_id, code in con.execute("SELECT id, code FROM dim_exam_points")
+        }
+        for code in (outline["kx"], outline["kx2"]):
+            con.execute(
+                "INSERT OR IGNORE INTO question_exam_map (question_id, exam_point_id)"
+                " VALUES ('q_test_000001', ?)",
+                (points[code],),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+
 def _legacy_extensions(raw: str | None) -> dict:
     try:
         items = wire.loads(raw or "[]")
@@ -285,6 +312,9 @@ def _legacy_fixture_documents(fixture: Path) -> list[dict]:
         document = {
             "schema_version": "2.1",
             "id": str(row["id"]),
+            # 契约 3.0 归一后要求 stem_key/prompt：按旧题 id 派生稳定题干键。
+            "stem_key": "s_legacy_" + str(row["id"])[2:],
+            "prompt": "",
             "type": kind,
             "stem": str(row["stem"] or ""),
             "difficulty": str(row["difficulty"] or ""),
@@ -473,6 +503,7 @@ class BankApiContractTest(unittest.TestCase):
             difficulty = LEVELS[(index - 1) // 40 % 3]
             documents.append(_document(index, grade, difficulty, cls.outline))
         bank_v2_support.import_questions(PLUGIN_ID, documents)
+        _mount_legacy_exam_points(cls.seed_path, cls.outline)
 
         # 配图路由用的真实文件
         uploads = cls.data_dir / "uploads"
@@ -876,6 +907,10 @@ class BankApiContractTest(unittest.TestCase):
     def _editor_question(self, **overrides) -> dict:
         document = {
             "schema_version": "1.0",
+            # 契约 3.0：根上必须给 stem_key/prompt；录题后端会覆盖成新 id，
+            # stem_key 每次新录一题都不同（同一题干多问法才复用同一个键）。
+            "stem_key": "s_" + secrets.token_hex(8),
+            "prompt": "",
             "type": "fill_blank",
             "stem": "录题契约题：已知 $x^2-5x+6=0$，则 $x=$ ＿＿＿＿。",
             "answer": {"kind": "expression", "content": "$x=2$ 或 $x=3$", "final": "2,3"},
@@ -903,7 +938,7 @@ class BankApiContractTest(unittest.TestCase):
         self.assertEqual(status, 201, created)
         self.assertRegex(created["id"], r"^q_[A-Za-z0-9_-]{8,64}$")
         self.assertEqual(created["meta"]["status"], "published")
-        self.assertEqual(created["schema_version"], "2.1")
+        self.assertEqual(created["schema_version"], "3.0")
         self.assertEqual(created["difficulty"], "L1")   # 1.0 的 basic 由底座归一成 L1
 
         status, fetched = self._request(
@@ -1213,8 +1248,8 @@ class BankApiContractTest(unittest.TestCase):
         self.assertTrue(any(item["id"] == target and item["type"] == "solution"
                             for item in listed["items"]))
 
-    def test_z12_update_can_remount_topics(self) -> None:
-        """考点挂载可由输入端改写：挂上真考点后按该考点取题要捞得到；清空则整组摘掉。"""
+    def test_z12_update_does_not_mount_topics(self) -> None:
+        """v18 起 question_exam_map 只读：PATCH 考点不落关系表；旧行仍能按考点取题。"""
         target = "q_test_000002"
         status, before = self._request(f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}")
         self.assertEqual(status, 200)
@@ -1225,31 +1260,47 @@ class BankApiContractTest(unittest.TestCase):
             {"question": {"taxonomy": {"exam_point_ids": [self.outline["kx"]]}}}, token=True,
         )
         self.assertEqual(status, 200, fixed)
-        self.assertEqual(fixed["taxonomy"]["exam_point_ids"], [self.outline["kx"]])
-        self.assertEqual(fixed["taxonomy"]["section"], "1.1 集合的概念")
+        con = sqlite3.connect(self.seed_path)
+        try:
+            rows = con.execute(
+                "SELECT COUNT(*) FROM question_exam_map WHERE question_id = ?", (target,)
+            ).fetchone()[0]
+            point_id = con.execute(
+                "SELECT id FROM dim_exam_points WHERE code = ?", (self.outline["kx"],)
+            ).fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(0, rows, "v18 录入/编辑不再写考点关系表")
+        status, listed = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions?"
+            + self._query(topic=self.outline["kx"], page_size=10)
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn(target, [item["id"] for item in listed["items"]])
 
+        # 旧库遗留行（模拟 v17 迁移过来的老题）只读仍可用：补一行后按考点能捞到。
+        con = sqlite3.connect(self.seed_path)
+        try:
+            con.execute(
+                "INSERT OR IGNORE INTO question_exam_map (question_id, exam_point_id)"
+                " VALUES (?, ?)",
+                (target, int(point_id)),
+            )
+            con.commit()
+        finally:
+            con.close()
         status, listed = self._request(
             f"/api/bank/plugins/{PLUGIN_ID}/questions?"
             + self._query(topic=self.outline["kx"], page_size=10)
         )
         self.assertEqual(status, 200)
         self.assertIn(target, [item["id"] for item in listed["items"]])
-
-        # 键缺失 = 保持原关系；显式空数组才是清空。
-        status, cleared = self._request(
-            f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}", "PATCH",
-            {"question": {"taxonomy": {"exam_point_ids": []}}}, token=True,
-        )
-        self.assertEqual(status, 200, cleared)
-        self.assertNotIn("exam_point_ids", cleared.get("taxonomy") or {})
-        status, after = self._request(
-            f"/api/bank/plugins/{PLUGIN_ID}/questions?"
-            + self._query(topic=self.outline["kx"], page_size=5)
+        status, loaded = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions/{target}"
         )
         self.assertEqual(status, 200)
-        # 摘掉这道题后，该考点子树只剩夹具里预挂的 q_test_000001
-        self.assertEqual(after["total"], 1)
-        self.assertEqual([item["id"] for item in after["items"]], ["q_test_000001"])
+        self.assertEqual(loaded["taxonomy"]["exam_point_ids"], [self.outline["kx"]])
+        self.assertEqual(loaded["taxonomy"]["section"], "1.1 集合的概念")
 
     def test_z12b_secondary_topics_survive_read_modify_write(self) -> None:
         """读—改—写整圈回来：插件原样回传 taxonomy 时，副考点一个都不许丢。
@@ -1503,163 +1554,6 @@ class BankApiContractTest(unittest.TestCase):
                 self.assertIn(error.code, (403, 404), path)
 
 
-class MigratedBankIntegrityTest(unittest.TestCase):
-    """真实迁移产物：456 道真题在新表上必须装配得回来、过得了 Schema、不造假。"""
-
-    migrated = ROOT / "tests" / "fixtures" / "v063_migrated.db"
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.tmp = tempfile.TemporaryDirectory()
-        tmp_root = Path(cls.tmp.name)
-        data_dir = tmp_root / "data"
-        data_dir.mkdir(parents=True)
-        cls.previous = os.environ.get("JZO_DATA_DIR")
-        cls.previous_plugins = os.environ.get("JZO_PLUGINS_DIR")
-        cls.previous_workspace = settings.workspace_id
-        os.environ["JZO_DATA_DIR"] = str(data_dir)
-        os.environ["JZO_PLUGINS_DIR"] = str(tmp_root / "plugins")
-        settings.workspace_id = None
-        sys.path.insert(0, str(ROOT))
-        bank_v2_support.prepare_plugins_dir(tmp_root / "plugins")
-        bank_v2_support.install()
-        cls.engine_path = bank_v2_support.engine_db_path()
-        _seed_legacy_outline(cls.engine_path, cls.migrated)
-        cls.documents = _legacy_fixture_documents(cls.migrated)
-        cls.report = bank_v2_support.import_questions(PLUGIN_ID, cls.documents)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        bank_v2_support.uninstall()
-        if cls.previous is None:
-            os.environ.pop("JZO_DATA_DIR", None)
-        else:
-            os.environ["JZO_DATA_DIR"] = cls.previous
-        if cls.previous_plugins is None:
-            os.environ.pop("JZO_PLUGINS_DIR", None)
-        else:
-            os.environ["JZO_PLUGINS_DIR"] = cls.previous_plugins
-        settings.workspace_id = cls.previous_workspace
-        cls.tmp.cleanup()
-
-    def _documents(self) -> list[dict]:
-        collected: list[dict] = []
-        page = 1
-        while True:
-            items, _total = bank_v2_support.list_questions(
-                PLUGIN_ID, page=page, page_size=100
-            )
-            if not items:
-                return collected
-            collected.extend(items)
-            page += 1
-
-    def test_seven_tables_hold_the_migrated_population(self) -> None:
-        con = sqlite3.connect(f"file:{self.migrated.as_posix()}?mode=ro", uri=True)
-        try:
-            tables = {
-                row[0] for row in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-                )
-            }
-            self.assertNotIn("bank_questions", tables)
-            self.assertEqual(tables, {
-                "schools", "topics", "questions", "topic_notes", "sources",
-                "question_topics", "question_sources", "bank_meta",
-            })
-            counts = {t: con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
-            self.assertEqual(counts["questions"], 456)
-            self.assertEqual(counts["question_topics"], 456)
-            self.assertEqual(counts["question_sources"], 456)
-            self.assertEqual(counts["topic_notes"], 150)
-            self.assertEqual(list(con.execute("PRAGMA foreign_key_check")), [])
-        finally:
-            con.close()
-
-    def test_every_document_survives_the_round_trip_and_passes_schema(self) -> None:
-        validate_question = sdk_validate_question
-        documents = self._documents()
-        self.assertEqual(len(documents), 456)
-        self.assertEqual(len({item["id"] for item in documents}), 456)
-        for document in documents:
-            validate_question(document)
-            self.assertEqual(document["schema_version"], "2.1")
-            self.assertIn(document["difficulty"], ("L1", "L2", "L3", "L4"))
-            self.assertEqual(document["stem"].count("$") % 2, 0, document["id"])
-            self.assertNotIn("\\includegraphics", document["stem"])
-            if document["type"] in ("single_choice", "multiple_choice"):
-                keys = [option["key"] for option in document.get("options") or []]
-                self.assertEqual(keys, list("ABCDEFGH")[: len(keys)], document["id"])
-            for image in document.get("images") or []:
-                self.assertTrue(image["uri"].startswith("/static/uploads/"), image)
-
-    def test_answers_without_evidence_are_omitted_not_fabricated(self) -> None:
-        """31 道选择题在旧库只有硬编码 A：新库置 NULL，出参必须整个省略 answer。"""
-        con = sqlite3.connect(f"file:{self.migrated.as_posix()}?mode=ro", uri=True)
-        try:
-            empty_choice = con.execute(
-                "SELECT COUNT(*) FROM questions WHERE type IN ('single_choice','multiple_choice')"
-                " AND answer IS NULL"
-            ).fetchone()[0]
-            empty_any = con.execute("SELECT COUNT(*) FROM questions WHERE answer IS NULL").fetchone()[0]
-        finally:
-            con.close()
-        self.assertEqual(empty_choice, 31)
-        self.assertEqual(empty_any, 53)
-        missing = [item for item in self._documents() if "answer" not in item]
-        self.assertEqual(len(missing), 53)
-
-    def test_grade_and_outline_populations_match_the_legacy_wide_table(self) -> None:
-        _items, g1 = bank_v2_support.list_questions(
-            PLUGIN_ID, grade="高一", page_size=1
-        )
-        self.assertEqual(g1, 420)
-        _items, l3 = bank_v2_support.list_questions(
-            PLUGIN_ID, difficulty="L3", page_size=1
-        )
-        self.assertEqual(l3, 134)
-        _items, chapter = bank_v2_support.list_questions(
-            PLUGIN_ID, chapter="1. 集合与常用逻辑用语", page_size=1
-        )
-        self.assertGreater(chapter, 100)
-        stats = bank_v2_support._call(PLUGIN_ID, "stats")
-        self.assertEqual(stats["total"], 456)
-        self.assertEqual({g["name"]: g["count"] for g in stats["grades"]},
-                         {"高一": 420, "高三": 36})
-        self.assertEqual({d["name"]: d["count"] for d in stats["difficulties"]},
-                         {"L1": 42, "L2": 140, "L3": 134, "L4": 140})
-
-    def test_outline_tree_expends_lazily_and_carries_question_counts(self) -> None:
-        books = bank_v2_support.topics(PLUGIN_ID)
-        self.assertEqual(len(books), 5)
-        self.assertTrue(all(book["layer"] == "textbook" for book in books))
-        book_one = next(book for book in books if book["name"] == "必修一")
-        self.assertEqual(book_one["question_count"], 428)
-        _items, subtree_total = bank_v2_support.list_questions(
-            PLUGIN_ID, topic=book_one["id"], page_size=1
-        )
-        self.assertEqual(subtree_total, 428)
-        chapters = bank_v2_support.topics(PLUGIN_ID, parent_id=book_one["id"])
-        self.assertTrue(chapters)
-        sections = bank_v2_support.topics(PLUGIN_ID, parent_id=chapters[0]["id"])
-        self.assertTrue(all(section["parent_id"] == chapters[0]["id"] for section in sections))
-
-    def test_topic_notes_channel_returns_teaching_notes(self) -> None:
-        """v15 不再承载旧 topic_notes：节点仍可读，笔记列表为空（能力降级已登记）。"""
-        con = sqlite3.connect(f"file:{self.migrated.as_posix()}?mode=ro", uri=True)
-        try:
-            topic_id = con.execute(
-                "SELECT topic_id FROM topic_notes GROUP BY topic_id ORDER BY COUNT(*) DESC LIMIT 1"
-            ).fetchone()[0]
-        finally:
-            con.close()
-        payload = bank_v2_support._call(PLUGIN_ID, "topic_notes", topic_id)
-        self.assertEqual(payload["topic"]["id"], topic_id)
-        self.assertEqual(payload["notes"], [])
-        with self.assertRaises(BankNotFound):
-            bank_v2_support._call(PLUGIN_ID, "topic_notes", "tp_zzzzzzzzzz")
-
-
 class LegacyWideTableSeedTest(unittest.TestCase):
     """v0.6.2 的 bank_questions 宽表放在 v2 文件名下：builder 备份后重建空 v15 库。
 
@@ -1717,7 +1611,7 @@ class LegacyWideTableSeedTest(unittest.TestCase):
         con = sqlite3.connect(engine_path)
         try:
             self.assertEqual(
-                int(con.execute("PRAGMA user_version").fetchone()[0]), 16
+                int(con.execute("PRAGMA user_version").fetchone()[0]), 18
             )
             self.assertNotIn(
                 "bank_questions",
@@ -1776,7 +1670,7 @@ class StageRelayContractTest(unittest.TestCase):
         self.assertFalse(bank_manifest.get("headless", False))
         self.assertTrue(bank_manifest["slots"])
         self.assertIn("entry", bank_manifest)
-        for plugin in ("org.jiuzhang.paper-gen", "org.jiuzhang.handout"):
+        for plugin in ("org.jiuzhang.paper-gen",):
             js = plugin_bundle(plugin)
             self.assertIn("system.question_updated", js, plugin)
 

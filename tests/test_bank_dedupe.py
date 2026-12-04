@@ -71,6 +71,10 @@ def _doc(question_id: str, *, stem: str, qtype: str = "single_choice",
     document = {
         "schema_version": "1.0",
         "id": question_id,
+        # 契约 3.0 两层模型：根上必须给 stem_key/prompt；这里按题号派生稳定键，
+        # 让查重用例各自是独立题干（同正文的重复由查重引擎按正文判，不靠题干键）。
+        "stem_key": "s_" + question_id[2:],
+        "prompt": "",
         "type": qtype,
         "stem": stem,
         "answer": answer or {"kind": "choice", "choice_keys": ["A"], "final": "A"},
@@ -285,7 +289,7 @@ class ScanTest(DedupeCase):
         first = next(document for document in big["documents"]
                      if document["id"] == self.q("q_dup00001"))
         self.assertEqual(first["id"], self.q("q_dup00001"))
-        self.assertEqual(first["schema_version"], "2.1")
+        self.assertEqual(first["schema_version"], "3.0")
         self.assertEqual(len(first["options"]), 4)
         self.assertEqual(first["answer"]["choice_keys"], ["A"])
         self.assertEqual(first["difficulty"], "L2")
@@ -328,9 +332,10 @@ class ScanTest(DedupeCase):
         self.assertEqual(len(report["groups"]), 1)
 
     def _digest(self) -> str:
+        # v18 两层模型：题干正文/题型格式在 stems，问法级属性在 questions。
         rows = self._sql(
-            "SELECT id, stem, question_type_id, difficulty_id, status, revision"
-            " FROM questions ORDER BY id")
+            "SELECT q.id, s.stem, s.format_id, q.difficulty_id, q.status, q.revision"
+            " FROM questions q JOIN stems s ON s.id = q.stem_id ORDER BY q.id")
         return wire.dumps([tuple(row) for row in rows], ensure_ascii=False)
 
 

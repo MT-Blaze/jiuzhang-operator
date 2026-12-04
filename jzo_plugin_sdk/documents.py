@@ -5,8 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from app.core.question_contract import ContractError, normalize_document
 from jzo_plugin_sdk.content import question_parser
-from jzo_plugin_sdk.contract import normalize_contract_version, normalize_difficulty
+from jzo_plugin_sdk.contract import (
+    CONTRACT_VERSION,
+    DIFFICULTY_LEVELS,
+    LEGACY_SCHEMA_VERSIONS,
+    SOURCE_KINDS,
+    normalize_contract_version,
+    normalize_difficulty,
+)
 from jzo_plugin_sdk.dedupe_ext import extension_entry
 from jzo_plugin_sdk.questions import QuestionValidationError, now_iso, validate_question
 
@@ -42,6 +50,10 @@ def intake_document(
     cleaned, issues = question_parser.clean_question(document)
     if not isinstance(cleaned, dict):
         raise QuestionValidationError(["(root): 请求体必须是 JSON 对象"])
+    # 3.0 的问法文字与题干同口径清洗（Markdown + LaTeX）；题干引用/序号是标识，不动。
+    prompt = cleaned.get("prompt")
+    if isinstance(prompt, str) and prompt:
+        cleaned["prompt"] = question_parser.normalize_latex(prompt)
     if strict:
         known: set[str] = set()
         if baseline is not None:
@@ -129,6 +141,14 @@ def grade_of(document: dict[str, Any]) -> str:
     return str(entry["grade"])[:20] if entry else ""
 
 
+def normalize_question(document: Any) -> dict[str, Any]:
+    """旧版本（1.0/2.0/2.1）题目文档 → 3.0 标准文档：版本、难度、题干引用一并归一。"""
+    try:
+        return normalize_document(document)
+    except ContractError as exc:
+        raise QuestionValidationError(exc.errors) from exc
+
+
 def prepare_import_documents(
     documents: Iterable[Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -139,9 +159,11 @@ def prepare_import_documents(
         try:
             cleaned = intake_document(with_default_meta(document), strict=False)
             cleaned = dict(cleaned)
-            cleaned["schema_version"] = normalize_contract_version(cleaned.get("schema_version"))
-            cleaned["difficulty"] = normalize_difficulty(cleaned.get("difficulty"))
-            validate_question(cleaned)
+            if "difficulty" in cleaned:
+                cleaned["difficulty"] = normalize_difficulty(cleaned["difficulty"])
+            # 先按原 schema_version 走旧版归一（旧文档补 stem_key/prompt/ordinal），
+            # 再产出 3.0 标准文档；版本号不提前改写，避免旧文档被当成 3.0 缺字段。
+            prepared.append(normalize_question(cleaned))
         except QuestionValidationError as exc:
             errors.append({
                 "index": index,
@@ -149,7 +171,6 @@ def prepare_import_documents(
                 "errors": exc.errors[:5],
             })
             continue
-        prepared.append(cleaned)
     return prepared, errors
 
 
@@ -166,14 +187,20 @@ def answer_from_storage(value: str | None, question_type: str) -> dict[str, Any]
 __all__ = [
     "BLOCKING_ISSUES",
     "CHOICE_TYPES",
+    "CONTRACT_VERSION",
+    "DIFFICULTY_LEVELS",
+    "LEGACY_SCHEMA_VERSIONS",
     "MAX_QUESTION_SOURCES",
     "SOURCE_FIELDS",
+    "SOURCE_KINDS",
     "STORAGE_YEAR_MAX",
     "STORAGE_YEAR_MIN",
     "answer_from_storage",
     "clean_source_entry",
     "grade_of",
     "intake_document",
+    "normalize_contract_version",
+    "normalize_question",
     "normalize_sources",
     "prepare_import_documents",
     "with_default_meta",

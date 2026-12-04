@@ -42,6 +42,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -70,6 +71,9 @@ def _doc(stem: str = STEM, *, answer: str = "A", solution: str | None = None,
          images: list | None = None) -> dict[str, Any]:
     document: dict[str, Any] = {
         "type": "single_choice",
+        # 契约 3.0：根上必须给 stem_key/prompt；每个待审件是独立题干。
+        "stem_key": "s_" + uuid.uuid4().hex,
+        "prompt": "",
         "stem": stem,
         "difficulty": difficulty,
         "options": [
@@ -99,6 +103,8 @@ def _other_doc(*, taxonomy: dict | None = None, tags: list | None = None) -> dic
     """
     document: dict[str, Any] = {
         "type": "single_choice",
+        "stem_key": "s_" + uuid.uuid4().hex,
+        "prompt": "",
         "stem": ("重题池口径题：一个袋里有 3 个红球 2 个白球，任取一球是红球的概率（　　）。"),
         "difficulty": "L2",
         "options": [

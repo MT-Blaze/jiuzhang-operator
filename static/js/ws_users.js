@@ -10,7 +10,6 @@
 
   var workspaceBtn = document.getElementById("wsWorkspaceBtn");
   var nameEl = document.getElementById("wsWorkspaceName");
-  var avatarEl = document.getElementById("wsWorkspaceAvatar");
   var modal = document.getElementById("wsWorkspaceModal");
   var modalClose = document.getElementById("wsWorkspaceModalClose");
   var listEl = document.getElementById("wsWorkspaceList");
@@ -51,11 +50,6 @@
     statusEl.hidden = !text;
   }
 
-  function initialOf(name) {
-    var text = String(name || "").trim();
-    return text ? text.slice(0, 1).toUpperCase() : "工";
-  }
-
   function paintWorkspace(ws) {
     var id = String((ws && (ws.id || ws.workspace_id)) || currentId || "default");
     var label = String((ws && ws.name) || (id === "default" ? "默认工作区" : id));
@@ -65,7 +59,6 @@
       nameEl.textContent = label;
       nameEl.title = label;
     }
-    if (avatarEl) avatarEl.textContent = initialOf(label);
     if (renameInput && document.activeElement !== renameInput) renameInput.value = label;
     if (workspaceBtn) workspaceBtn.title = "当前工作区：" + label;
   }
@@ -369,6 +362,5 @@
 
   loadWorkspaces().catch(function () {
     if (nameEl) nameEl.textContent = "默认工作区";
-    if (avatarEl) avatarEl.textContent = "默";
   });
 })();

@@ -1,11 +1,21 @@
 /* ============ 左栏底部栏（2026-11-14） ============
-   工作区胶囊 + 设置齿轮；独立一份样式，整块下架时删掉本文件与 ws_users.js 即可。 */
+   工作区名 + 设置齿轮；独立一份样式，整块下架时删掉本文件与 ws_users.js 即可。 */
 
 .ws-sidebar-foot {
   justify-content: space-between;
   align-items: center;
   gap: 4px;
-  padding: 8px 10px;
+  /* 右侧只留 2px：30px 按钮自身留白已够，图标不再显得离栏边远。 */
+  padding: 8px 2px 8px 10px;
+}
+
+/* 电源 + 齿轮：整组贴右，组内零间隙，两个 30px 热区直接相邻。 */
+.ws-foot-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-left: auto;
 }
 
 .ws-ws-switch {
@@ -13,9 +23,9 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
   height: 44px;
-  padding: 0 8px;
+  /* 无头像后名称直接从左侧起排：栏左 10px + 胶囊内 10px。 */
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
@@ -36,20 +46,6 @@
   outline-offset: 1px;
 }
 
-.ws-ws-avatar {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 0.76rem;
-  font-weight: 700;
-}
-
 .ws-ws-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -61,23 +57,25 @@
 .ws-foot-btn {
   position: relative;
   flex: none;
-  width: 44px;
-  height: 44px;
+  /* 点击热区与悬停高亮统一 30×30；18px 图标居中，不做偏移补偿。 */
+  width: 30px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: #6b645b;
   cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
 }
 
 .ws-foot-btn:hover {
   color: #a5382f;
-  border-color: #e3c9c3;
   background: #f4e7e3;
+  border-color: #e3c9c3;
 }
 
 .ws-foot-btn:focus-visible {

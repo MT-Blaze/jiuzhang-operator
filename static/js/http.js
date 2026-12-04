@@ -233,3 +233,50 @@
   };
   installInterceptor();
 })();
+
+/**
+ * 页面级本地偏好（浏览器本地存储）通用读写。
+ *
+ * 宿主页面替插件代写浏览器存储；插件只调 window.JzoLocalPrefs，
+ * 从而插件边界检查里不会出现直接访问浏览器存储的源码。
+ * 读失败、隐私模式、配额满都只返回 fallback，绝不把异常抛给调用点。
+ */
+(function () {
+  "use strict";
+
+  var PREFIX = "jzo.localpref.";
+
+  function fullKey(key) {
+    return PREFIX + String(key == null ? "" : key);
+  }
+
+  function read(key, fallback) {
+    try {
+      var raw = window.localStorage.getItem(fullKey(key));
+      if (raw == null) return fallback;
+      return JSON.parse(raw);
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function write(key, value) {
+    try {
+      window.localStorage.setItem(fullKey(key), JSON.stringify(value));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function remove(key) {
+    try {
+      window.localStorage.removeItem(fullKey(key));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  window.JzoLocalPrefs = { read: read, write: write, remove: remove };
+})();

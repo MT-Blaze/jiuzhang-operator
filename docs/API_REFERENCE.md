@@ -46,10 +46,9 @@
 
 ```json
 { "protocol": "jzo-plugin/1", "id": "p1_lz4x8a", "kind": "response", "ok": true,
-  "result": { "items": [ ... ], "total": 456, "page": 1, "page_size": 12, "total_pages": 38 } }
+  "result": { "items": [ ... ], "total": 0, "page": 1, "page_size": 12, "total_pages": 0 } }
 ```
 
-> 示例数字属历史示例口径（456 题时代；2026-11-18 实测现网空库），非现网数据断言。
 
 失败（`code` 常见值见 §1.4）：
 
@@ -163,16 +162,15 @@ result：`{items: [题目标准结构...], total, page, page_size, total_pages}`
 payload：无。result：
 
 ```json
-{ "total": 456,
-  "grades":       [{"id": "", "name": "高一", "count": 420}],
-  "difficulties": [{"id": "", "name": "L3",   "count": 134}],
-  "types":        [{"id": "", "name": "single_choice", "count": 200}],
-  "chapters":     [{"id": "tp_ch...", "name": "...", "count": 23}],
-  "textbooks":    [{"id": "tp_bo...", "name": "...", "count": 456}],
+{ "total": 0,
+  "grades":       [{"id": "", "name": "高一", "count": 0}],
+  "difficulties": [{"id": "", "name": "L3",   "count": 0}],
+  "types":        [{"id": "", "name": "single_choice", "count": 0}],
+  "chapters":     [{"id": "tp_ch...", "name": "...", "count": 0}],
+  "textbooks":    [{"id": "tp_bo...", "name": "...", "count": 0}],
   "meta": { "...": "bank_meta 表的键值" } }
 ```
 
-> 示例数字属历史示例口径（456 题时代；2026-11-18 实测现网空库），非现网数据断言。
 
 ### 2.4 `bank.get` — 单题全文（活跃公共题库）
 
@@ -256,15 +254,13 @@ payload：无。result：
 ```json
 { "plugin_id": "org.jiuzhang.bank-engine",
   "date": "2026-10-23",
-  "total_questions": 456,
-  "today_added": 5,
-  "pending_review": 209,
-  "stored_total": 247,
-  "recent": [ { "id": "q_...", "type": "single_choice", "difficulty": "L3",
-                "stem": "题干前 80 字…", "created_at": "2026-10-23T11:00:00+08:00" } ] }
+  "total_questions": 0,
+  "today_added": 0,
+  "pending_review": 0,
+  "stored_total": 0,
+  "recent": [] }
 ```
 
-> 示例数字属历史示例口径（456 题时代；2026-11-18 实测现网空库），非现网数据断言。
 
 口径：`total_questions` = 题库总行数；`today_added` = 按 `created_at`（东八区本地日）等于今天的入库数；
 `pending_review` = 仍带未清审核标记的题数（与 `bank.review` 的 `flag=any` 同判据）；

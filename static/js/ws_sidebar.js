@@ -16,20 +16,11 @@
     var wsState = deps.wsState;
 
   // ============ 已安装插件：动态渲染左栏插件区 ============
-  var KIND_LABELS = { renderer: "渲染", importer: "导入", exporter: "导出", tool: "工具" };
 
   function pluginPriority(plugin) {
     var stage = plugin && plugin.stage;
     var value = stage && typeof stage.priority === "number" ? stage.priority : 0;
     return Math.max(-100, Math.min(100, value));
-  }
-
-  // 左栏插件的直白功能副标题：清单 description 的第一句就是唯一来源，
-  // 其次才是类型标签——底座不按插件 id 维护第二份文案。
-  function pluginSidebarSubtitle(plugin) {
-    var desc = String(plugin.description || "").trim();
-    if (desc) return desc.split(/[：:。\n]/)[0].slice(0, 24);
-    return KIND_LABELS[plugin.kind] || "插件";
   }
 
   // ============ 左栏树：顺序与分组的唯一事实来源在后端（军令 #16） ============
@@ -144,12 +135,8 @@
     var name = document.createElement("span");
     name.className = "ws-plugin-item-name";
     name.textContent = rowTitle(plugin);
-    var meta = document.createElement("span");
-    meta.className = "ws-plugin-item-meta";
-    meta.textContent = pluginSidebarSubtitle(plugin);
     btn.title = rowTip(plugin);
     btn.appendChild(name);
-    btn.appendChild(meta);
     li.appendChild(btn);
     return li;
   }
@@ -343,7 +330,6 @@
   }
 
     return {
-      KIND_LABELS: KIND_LABELS,
       buildFolderRow: buildFolderRow,
       buildPluginRow: buildPluginRow,
       clearDropMarks: clearDropMarks,
@@ -352,7 +338,6 @@
       keyPluginId: keyPluginId,
       notifyConsolePrefs: notifyConsolePrefs,
       pluginPriority: pluginPriority,
-      pluginSidebarSubtitle: pluginSidebarSubtitle,
       pluginVisible: pluginVisible,
       postJson: postJson,
       renderPlugins: renderPlugins,

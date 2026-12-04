@@ -1,6 +1,7 @@
-"""v15 教材多版本地基契约（原 v0.8.2 多版本契约的等价改写）。
+"""v18 教材多版本地基契约（沿用 v15 的多版本口径，原 v0.8.2 契约等价改写）。
 
-v15 不再有 ``topics`` / ``node_topic_map`` 那套 v1 表，版本身份搬到
+v18 起题目拆成 ``stems`` + ``questions`` 两层；本文件守的仍是版本/目录/考点并集，
+题目侧只按新两层模型各插一行。v15 不再有 ``topics`` / ``node_topic_map`` 那套 v1 表，版本身份搬到
 ``dim_textbook_versions`` → ``dim_textbooks`` → ``dim_textbook_chapters``，
 考点 ``dim_exam_points`` 只按学科归并、**不带 textbook_id**，跨版本共享；
 旧 ``tb_`` ID 经 ``legacy_textbook_map`` 稳定换算。守住的底线：
@@ -92,15 +93,19 @@ class MultiversionSchemaTest(unittest.TestCase):
         exam_points = exam_points.split(";", 1)[0]
         self.assertNotIn("textbook_id", exam_points, "考点是并集，不许绑版本")
 
-    def test_02_engine_layer_knows_the_v16_tables(self) -> None:
-        """原 #02：结构守卫和版本号认 v16 新表。"""
+    def test_02_engine_layer_knows_the_v18_tables(self) -> None:
+        """原 #02：结构守卫和版本号认 v18 新表（含两层题目模型与四类新对象）。"""
         paths = self.modules["paths"]
         builder = self.modules["builder"]
-        self.assertEqual(paths.SCHEMA_VERSION, 16)
+        self.assertEqual(paths.SCHEMA_VERSION, 18)
         for table in ("dim_textbook_versions", "dim_textbooks", "dim_textbook_chapters",
-                      "dim_exam_points", "legacy_textbook_map"):
+                      "dim_exam_points", "legacy_textbook_map",
+                      "stems", "stem_options", "stem_exams", "dim_modules",
+                      "question_usage", "question_tag_states"):
             self.assertIn(table, builder.BASE_TABLES,
                           f"结构守卫没把 {table} 当必需表，缺表库会被静默打开")
+        for table in ("question_options", "question_exams", "question_statistics"):
+            self.assertNotIn(table, builder.BASE_TABLES, f"v18 已删除 {table}")
 
     def test_03_constraints_reject_real_violations(self) -> None:
         """原 #03：真插违规记录必须被拒，CHECK/UNIQUE 不是摆设。"""
@@ -181,9 +186,14 @@ class UpgradeStructureTest(unittest.TestCase):
                               "dict_difficulties", "dict_question_qualities")
             )
             con.execute(
-                "INSERT INTO questions (id, stem, subject_id, question_type_id,"
-                " difficulty_id, quality_id) VALUES ('q_v14keep0001', '旧题', ?, ?, ?, ?)",
-                (subject, qtype, difficulty, quality))
+                "INSERT INTO stems (id, subject_id, stem, format_id)"
+                " VALUES ('s_v14keep0001', ?, '旧题', ?)",
+                (subject, qtype))
+            con.execute(
+                "INSERT INTO questions (id, stem_id, ordinal, prompt,"
+                " difficulty_id, quality_id) VALUES ('q_v14keep0001',"
+                " 's_v14keep0001', 1, '', ?, ?)",
+                (difficulty, quality))
             con.execute("DROP TABLE question_extensions")
             con.execute("DROP TABLE legacy_textbook_map")
             con.execute("DROP TABLE bank_meta")
@@ -197,10 +207,11 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertFalse(report.created, "合法 v14 库应原地升级，不该重建")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(16, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
-            for table in ("question_extensions", "legacy_textbook_map", "bank_meta"):
+            for table in ("question_extensions", "legacy_textbook_map", "bank_meta",
+                          "stems", "stem_options", "stem_exams"):
                 self.assertIn(table, names, f"升级后缺表 {table}")
             columns = {row[1] for row in con.execute("PRAGMA table_info(questions)")}
             for column in ("status", "revision", "author", "schema_version"):
@@ -301,7 +312,7 @@ class UpgradeStructureTest(unittest.TestCase):
             con.close()
 
     def test_08_unrecognised_structure_is_backed_up_and_rebuilt(self) -> None:
-        """原 #08：认不出的老库不硬迁，先留备份再按 v16 重建。"""
+        """原 #08：认不出的老库不硬迁，先留备份再按 v18 重建。"""
         path = self.dir / "wide.db"
         con = sqlite3.connect(path)
         con.execute("CREATE TABLE bank_questions (id TEXT PRIMARY KEY, raw TEXT NOT NULL)")
@@ -315,7 +326,7 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertEqual(1, len(backups), "重建前必须留下 .invalid-*.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(16, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertIn("question_extensions", names)

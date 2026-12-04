@@ -132,15 +132,17 @@
   border-top: 1px solid var(--line);
 }
 
-/* 插件条目统一用 .ws-plugin-item（44px 热区，键盘可达） */
+/* 插件条目统一用 .ws-plugin-item（44px 热区，键盘可达）。
+   2026-12-02 起只留插件名：单行垂直居中，不再给描述留第二行空位。 */
 .ws-plugin-item {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: flex-start;
-  gap: 2px;
+  gap: 0;
   width: 100%;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -207,13 +209,6 @@
 .ws-plugin-item-name {
   font-weight: inherit;
   word-break: break-word;
-}
-
-.ws-plugin-item-meta {
-  color: var(--faint);
-  font-size: 0.7rem;
-  font-weight: 400;
-  line-height: 1.4;
 }
 
 .ws-plugin-empty {

@@ -4,10 +4,10 @@
 用法：``.venv/Scripts/python.exe tools/command_contract_probe.py <out_dir_tag>``
 （脚本自己在 8787 起隔离服务，跑完关掉；工作区数据与插件目录都在临时目录里）
 
-取证对象是仓库里的四个官方插件，不装任何替身夹具（只额外装一个第三方调用方，
+取证对象是仓库里的三个官方插件，不装任何替身夹具（只额外装一个第三方调用方，
 用来走真实的 postMessage / command.execute 通道）：
 
-1. ``/api/plugins``：12 条命令、四类命名空间（data/input/output/process）、requires_user 标记、说明与参数 schema 同源；
+1. ``/api/plugins``：9 条命令、四类命名空间（data/input/output/process）、requires_user 标记、说明与参数 schema 同源；
 2. ``command.list`` 从调用方 iframe 查表：每条都带 description / params_schema / returns；
 3. 三条数据命令（统计/检索/考点）经宿主转发到引擎 iframe 真执行，返回摘要而不是
    ``COMMAND_HEADLESS``；
@@ -51,7 +51,6 @@ CALLER_CMD = "com.example.contract-caller.ping"
 OFFICIAL = [
     "org.jiuzhang.bank-engine",
     "org.jiuzhang.paper-gen",
-    "org.jiuzhang.handout",
     "org.jiuzhang.editor",
 ]
 EXPECTED_IDS = [
@@ -60,13 +59,10 @@ EXPECTED_IDS = [
     "org.jiuzhang.action.data.bank_topics",
     "org.jiuzhang.action.input.open_question",
     "org.jiuzhang.action.input.save_question",
-    "org.jiuzhang.action.input.set_handout_markdown",
-    "org.jiuzhang.action.output.export_handout",
     "org.jiuzhang.action.output.export_paper",
     "org.jiuzhang.action.process.clean_latex",
     "org.jiuzhang.action.process.create_variant",
     "org.jiuzhang.action.process.generate_paper",
-    "org.jiuzhang.action.process.render_handout",
 ]
 DATA_CMD = "org.jiuzhang.action.data.bank_stats"
 SEARCH_CMD = "org.jiuzhang.action.data.bank_search"
@@ -312,13 +308,13 @@ def run(tag: str) -> dict:
             [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "uvicorn", "app.main:app",
              "--host", "127.0.0.1", "--port", str(PORT)],
             cwd=str(ROOT), env=env, stdout=log_path.open("wb"), stderr=subprocess.STDOUT)
-        check("01 隔离底座起来了（只装仓库里的四个官方插件）", wait_port(60), f"log={log_path}")
+        check("01 隔离底座起来了（只装仓库里的三个官方插件）", wait_port(60), f"log={log_path}")
 
         status, listing = call("GET", "/api/plugins", key="plugins")
         commands = {item.get("id"): item for item in listing.get("commands") or []}
         evidence["registry_ids"] = sorted(commands)
         evidence["commands_rejected"] = listing.get("commands_rejected")
-        check("02 /api/plugins 收齐四个官方插件的 12 条命令，零丢弃",
+        check("02 /api/plugins 收齐三个官方插件的 9 条命令，零丢弃",
               status == 200 and sorted(commands) == EXPECTED_IDS
               and (listing.get("commands_rejected") or []) == [],
               {"ids": sorted(commands), "rejected": listing.get("commands_rejected")})
@@ -334,11 +330,9 @@ def run(tag: str) -> dict:
                for cid, item in list(commands.items())[:3]})
         flagged = sorted(cid for cid, item in commands.items() if item.get("requires_user"))
         evidence["requires_user"] = flagged
-        check("04 高副作用命令的确认标记与说明书一致（6 条）",
+        check("04 高副作用命令的确认标记与说明书一致（4 条）",
               flagged == sorted([
                   "org.jiuzhang.action.input.save_question",
-                  "org.jiuzhang.action.input.set_handout_markdown",
-                  "org.jiuzhang.action.output.export_handout",
                   "org.jiuzhang.action.output.export_paper",
                   "org.jiuzhang.action.process.clean_latex",
                   "org.jiuzhang.action.process.create_variant",
@@ -351,7 +345,7 @@ def run(tag: str) -> dict:
               and str(engine.get("entry_url") or "").endswith("/dist/index.html")
               and len(engine.get("commands") or []) == 3,
               {"version": engine.get("version"), "entry": engine.get("entry_url")})
-        check("06 四个官方插件版本与仓内清单一致",
+        check("06 三个官方插件版本与仓内清单一致",
               {item.get("id"): item.get("version") for item in listing.get("plugins") or []
                if item.get("id") in OFFICIAL} == manifest_versions(),
               {item.get("id"): item.get("version") for item in listing.get("plugins") or []})

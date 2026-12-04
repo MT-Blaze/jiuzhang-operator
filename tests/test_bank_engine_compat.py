@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -38,8 +39,12 @@ TOKEN = "bank-engine-compat-token"
 
 
 def _doc(stem: str = "兼容面探针题：已知 $x+1=2$，求 $x$。") -> dict:
+    # 契约 3.0：题干/问法两层，根上必须给 stem_key 与 prompt；按正文派生稳定键，
+    # 保证同一用例里多道题的题干互不共用（同 stem_key 会被判成同题干的第二问法）。
     return {
         "type": "single_choice",
+        "stem_key": "s_" + hashlib.sha1(stem.encode("utf-8")).hexdigest()[:16],
+        "prompt": "",
         "stem": stem,
         "difficulty": "L2",
         "options": [
@@ -83,7 +88,7 @@ class _EngineCase(unittest.TestCase):
 
 
 class SchemaVersionTest(_EngineCase):
-    def test_v16_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
+    def test_v18_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
         first = bank.ensure_bank(PLUGIN_ID)
         con = sqlite3.connect(self.db_path)
         try:
@@ -95,7 +100,7 @@ class SchemaVersionTest(_EngineCase):
             }
         finally:
             con.close()
-        self.assertEqual(16, version)
+        self.assertEqual(18, version)
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -103,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(16, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)
@@ -126,11 +131,23 @@ class ExtensionRoundTripTest(_EngineCase):
         }
         created = self._create(document)
         loaded = bank.get_question(PLUGIN_ID, created["id"])
-        self.assertEqual(document["extensions"], loaded["extensions"])
+        loaded_ext = loaded["extensions"]
+        # 调用方的扩展命名空间必须逐字节原样往返。
+        for namespace, value in document["extensions"].items():
+            self.assertEqual(value, loaded_ext.get(namespace), namespace)
+        # v18：引擎把自己推导出的模块/卷别/引用次数/题源放在独立命名空间回显（不落库）。
+        engine_meta = loaded_ext["org.jiuzhang.bank-engine"]
+        self.assertEqual("", engine_meta["module_code"])
+        self.assertEqual("", engine_meta["volume_code"])
+        self.assertEqual(0, engine_meta["usage_count"])
+        self.assertEqual("self_made", engine_meta["source_kind"])
         # 同一题再写一次普通字段，扩展必须原样保留
         updated = bank.update_question(PLUGIN_ID, created["id"],
                                        {"stem": document["stem"] + "（改）"})
-        self.assertEqual(document["extensions"], updated["extensions"])
+        updated_ext = updated["extensions"]
+        for namespace, value in document["extensions"].items():
+            self.assertEqual(value, updated_ext.get(namespace), namespace)
+        self.assertIn("org.jiuzhang.bank-engine", updated_ext)
 
 
 class StatusRevisionTombstoneTest(_EngineCase):
@@ -180,35 +197,40 @@ class TaxonomyRoundTripTest(_EngineCase):
         return tuple(str(item) for item in row)
 
     def test_echo_names_and_update_without_taxonomy_keeps_relations(self) -> None:
-        exam_code, exam_name, knowledge_code, knowledge_name = self._points()
+        exam_code, _, knowledge_code, knowledge_name = self._points()
         document = _doc("考点知识点回显题：$x^2=1$。")
         document["taxonomy"] = {
             "exam_point_ids": [exam_code],
             "knowledge_point_ids": [knowledge_code],
         }
         created = self._create(document)
+        # v18 新设计：录入不再写 question_exam_map（考点台账降级只读），
+        # 新建题不要求考点回显；知识点关系照旧写入并回显。
+        con = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(
+                0,
+                con.execute(
+                    "SELECT COUNT(*) FROM question_exam_map WHERE question_id = ?",
+                    (created["id"],),
+                ).fetchone()[0],
+            )
+        finally:
+            con.close()
         loaded = bank.get_question(PLUGIN_ID, created["id"])
         taxonomy = loaded["taxonomy"]
-        self.assertEqual([exam_code], taxonomy["exam_point_ids"])
+        self.assertNotIn("exam_point_ids", taxonomy)
         self.assertEqual([knowledge_code], taxonomy["knowledge_point_ids"])
-        self.assertEqual({exam_code: exam_name}, taxonomy["exam_point_names"])
         self.assertEqual({knowledge_code: knowledge_name}, taxonomy["knowledge_names"])
 
-        # 只改题干：文档没提 taxonomy，关系必须原样保留。
+        # 只改题干：文档没提 taxonomy，知识点关系必须原样保留。
         updated = bank.update_question(
             PLUGIN_ID, created["id"], {"stem": "考点知识点回显题改：$x^2=1$。"}
         )
-        self.assertEqual([exam_code], updated["taxonomy"]["exam_point_ids"])
+        self.assertNotIn("exam_point_ids", updated["taxonomy"])
         self.assertEqual([knowledge_code], updated["taxonomy"]["knowledge_point_ids"])
 
-        # 只清考点：知识点仍在；键缺失不等于清空。
-        cleared = bank.update_question(
-            PLUGIN_ID, created["id"], {"taxonomy": {"exam_point_ids": []}}
-        )
-        self.assertNotIn("exam_point_ids", cleared["taxonomy"])
-        self.assertEqual([knowledge_code], cleared["taxonomy"]["knowledge_point_ids"])
-
-        # 再只清知识点：两类关系都清掉，但不会误伤别的字段。
+        # 只清知识点：键在但空数组 = 明确清空，不误伤别的字段。
         cleared = bank.update_question(
             PLUGIN_ID, created["id"], {"taxonomy": {"knowledge_point_ids": []}}
         )
@@ -228,31 +250,53 @@ class TaxonomyRoundTripTest(_EngineCase):
         self.assertEqual(
             [knowledge_code], exported[0]["taxonomy"]["knowledge_point_ids"]
         )
+        # v18 停写考点：新建题的导出文档不再带 exam_point_ids。
+        self.assertNotIn("exam_point_ids", exported[0]["taxonomy"])
 
-        # 清空两类关系后，用导出的文档整题导回：两类关系都要回来。
+        # 清知识点后用导出的文档整题导回：知识点要回来。
         bank.update_question(
-            PLUGIN_ID, created["id"],
-            {"taxonomy": {"exam_point_ids": [], "knowledge_point_ids": []}},
+            PLUGIN_ID, created["id"], {"taxonomy": {"knowledge_point_ids": []}}
         )
         report = bank.import_questions(PLUGIN_ID, exported, mode="upsert")
         self.assertEqual(0, report["dropped_knowledge"])
         restored = bank.get_question(PLUGIN_ID, created["id"])
-        self.assertEqual([exam_code], restored["taxonomy"]["exam_point_ids"])
         self.assertEqual([knowledge_code], restored["taxonomy"]["knowledge_point_ids"])
 
-        # 旧文档的 topic_ids / exam_direction_ids 仍能恢复考点，且不误删知识点。
-        bank.update_question(
-            PLUGIN_ID, created["id"], {"taxonomy": {"exam_point_ids": []}}
-        )
+        # 旧文档的 topic_ids / exam_direction_ids 仍被接受（不报错），不误删知识点。
         legacy = json.loads(json.dumps(exported))
         legacy[0]["taxonomy"].pop("exam_point_ids", None)
         legacy[0]["taxonomy"]["exam_direction_ids"] = [exam_code]
         legacy[0]["taxonomy"].pop("knowledge_point_ids", None)
         bank.import_questions(PLUGIN_ID, legacy, mode="upsert")
         restored = bank.get_question(PLUGIN_ID, created["id"])
-        self.assertEqual([exam_code], restored["taxonomy"]["exam_point_ids"])
         self.assertEqual([knowledge_code], restored["taxonomy"]["knowledge_point_ids"])
 
+    def test_legacy_question_exam_map_rows_are_still_read_back(self) -> None:
+        """v18 停写不停读：旧库遗留的考点行仍能从真表读回并随导出带回。"""
+        exam_code, exam_name, knowledge_code, _ = self._points()
+        document = _doc("旧考点行回读题：$x-1=0$。")
+        document["taxonomy"] = {"knowledge_point_ids": [knowledge_code]}
+        created = self._create(document)
+        con = sqlite3.connect(self.db_path)
+        try:
+            exam_point_id = con.execute(
+                "SELECT id FROM dim_exam_points WHERE code = ?", (exam_code,)
+            ).fetchone()[0]
+            con.execute(
+                "INSERT INTO question_exam_map (question_id, exam_point_id) VALUES (?, ?)",
+                (created["id"], int(exam_point_id)),
+            )
+            con.commit()
+        finally:
+            con.close()
+        loaded = bank.get_question(PLUGIN_ID, created["id"])
+        taxonomy = loaded["taxonomy"]
+        self.assertEqual([exam_code], taxonomy["exam_point_ids"])
+        self.assertEqual({exam_code: exam_name}, taxonomy["exam_point_names"])
+        self.assertEqual([knowledge_code], taxonomy["knowledge_point_ids"])
+
+        exported = bank.export_documents(PLUGIN_ID)
+        self.assertEqual([exam_code], exported[0]["taxonomy"]["exam_point_ids"])
 
 class DashboardAndTransferTest(_EngineCase):
     def test_dashboard_and_heatmap_share_the_engine_counts(self) -> None:

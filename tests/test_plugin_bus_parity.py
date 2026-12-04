@@ -141,7 +141,6 @@ class BusParityContract(unittest.TestCase):
                                     "editor.dup_compare",
                                     # 录题偏好：辅助栏改、画布收（AI 提示词 / 预设难度 / 自动暂存）
                                     "editor.settings"},
-            "org.jiuzhang.handout": {"ui.params.changed", "system.question_updated", "question.updated"},
             "org.jiuzhang.paper-gen": {"ui.params.changed", "basket.changed",
                                        "system.question_updated", "question.updated"},
         }

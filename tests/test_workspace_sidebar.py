@@ -85,16 +85,17 @@ class SidebarStructureTest(unittest.TestCase):
         # 工作台脚本也不再引用已删除的安装按钮
         self.assertNotIn("wsPluginInstallBtn", JS)
 
-    def test_07_footer_has_gear_entry_and_44px_hit_area(self) -> None:
-        """2026-11-14 定调：栏底工作区胶囊 + 齿轮；2026-12-01 增电源按钮，三枚可点目标。"""
+    def test_07_footer_has_gear_entry_and_compact_hit_area(self) -> None:
+        """2026-11-14 定调：栏底工作区名 + 齿轮；2026-12-01 增电源按钮，三枚可点目标。
+        2026-12-02：电源/齿轮热区与悬停高亮统一收到 30×30，图标仍 18×18。"""
         self.assertNotIn('id="wsSettingsLink"', HTML, "齿轮链接应已被控制台入口取代")
         self.assertIn('id="wsConsoleBtn"', HTML)
         self.assertIn('aria-label="打开设置与控制台"', HTML)
         self.assertIn('JzoStage.activate("console")', JS, "入口应开画布页签而不是跳页")
         block = re.search(r"\.ws-foot-btn\s*\{([^}]*)\}", USER_CSS)
         self.assertIsNotNone(block, "缺少底部图标按钮样式")
-        self.assertRegex(block.group(1), r"width:\s*44px", "图标热区必须 44px 宽")
-        self.assertRegex(block.group(1), r"height:\s*44px", "图标热区必须 44px 高")
+        self.assertRegex(block.group(1), r"width:\s*30px", "图标热区必须 30px 宽")
+        self.assertRegex(block.group(1), r"height:\s*30px", "图标热区必须 30px 高")
         self.assertNotIn(".ws-settings-link", CSS, "旧齿轮样式已零引用，该删干净")
         foot = re.search(r'<footer class="ws-sidebar-foot">(.*?)</footer>', HTML, re.S)
         self.assertIsNotNone(foot, "左栏栏底不见了")

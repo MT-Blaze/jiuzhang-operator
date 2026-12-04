@@ -490,20 +490,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "requires_user": ["org.jiuzhang.action.output.export_paper"],
             "headless": False,
         },
-        "org.jiuzhang.handout": {
-            "version": "1.0.1",
-            "min_host_version": "1.0.0",
-            "commands": [
-                "org.jiuzhang.action.process.render_handout",
-                "org.jiuzhang.action.input.set_handout_markdown",
-                "org.jiuzhang.action.output.export_handout",
-            ],
-            "requires_user": [
-                "org.jiuzhang.action.input.set_handout_markdown",
-                "org.jiuzhang.action.output.export_handout",
-            ],
-            "headless": False,
-        },
         "org.jiuzhang.editor": {
             "version": "2.27.14",
             "min_host_version": "1.2.2",

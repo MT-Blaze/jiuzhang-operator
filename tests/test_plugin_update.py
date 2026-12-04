@@ -376,18 +376,18 @@ class ApplyPluginUpdateTest(IsolatedDirsMixin):
     def test_02_data_files_survive_the_overwrite(self):
         """ADR-006 死命令 1：老师的题库、备份与灌库报告住在插件目录里，更新不许动。"""
         self.install_local("1.0.0", files={
-            "bank/bank.db": "456 道真题的二进制内容",
+            "bank/bank.db": "题库的二进制内容",
             "bank/bank.db.pre-v082.bak": "上一版备份",
             "bank/v063.db": "灌库中间产物",
-            "bank/migration_report.toml": "migrated = 456\n",
+            "bank/migration_report.toml": "migrated = 3\n",
         })
         result = apply_plugin_update(entry("2.0.0"), local_version="1.0.0", data=build_zip("2.0.0"))
         root = self.plugins_dir / PLUGIN_ID
-        self.assertEqual((root / "bank" / "bank.db").read_text(encoding="utf-8"), "456 道真题的二进制内容")
+        self.assertEqual((root / "bank" / "bank.db").read_text(encoding="utf-8"), "题库的二进制内容")
         self.assertEqual((root / "bank" / "bank.db.pre-v082.bak").read_text(encoding="utf-8"), "上一版备份")
         self.assertEqual((root / "bank" / "v063.db").read_text(encoding="utf-8"), "灌库中间产物")
         self.assertEqual(toml_io.load(root / "bank" / "migration_report.toml"),
-                         {"migrated": 456})
+                         {"migrated": 3})
         self.assertEqual(sorted(result["preserved"]),
                          ["bank/bank.db", "bank/bank.db.pre-v082.bak", "bank/migration_report.toml",
                           "bank/v063.db"])

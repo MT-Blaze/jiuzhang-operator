@@ -289,6 +289,13 @@
       params.set("grade", filterValue(payload, "grade", 32));
       params.set("difficulty", filterValue(payload, "difficulty", 32));
       params.set("type", filterValue(payload, "type", 32));
+      // v18 只读透传：模块与题源五类（题库看板 / 检索命令的筛选按钮用）
+      var moduleName = textValue(payload, "module", 64);
+      if (moduleName) params.set("module", moduleName);
+      var moduleId = intValue(payload, "module_id", 0, 0, 99999);
+      if (moduleId) params.set("module_id", String(moduleId));
+      var sourceKind = filterValue(payload, "source_kind", 32);
+      if (sourceKind) params.set("source_kind", sourceKind);
       params.set("chapter", filterValue(payload, "chapter", 64));
       params.set("textbook", filterValue(payload, "textbook", 64));
       var topic = textValue(payload, "topic", 20);

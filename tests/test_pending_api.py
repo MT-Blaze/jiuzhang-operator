@@ -40,6 +40,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -64,6 +65,9 @@ def _question(index: int = 1, stem: str = "", images: list | None = None) -> dic
     text = stem or f"第 {index} 题：已知 $x^2 + {index} = 0$，求 $x$ 的值（$x>0$）。"
     document = {
         "type": "single_choice",
+        # 契约 3.0：根上必须给 stem_key/prompt；每个待审件是独立题干。
+        "stem_key": "s_" + uuid.uuid4().hex,
+        "prompt": "",
         "stem": text,
         "difficulty": "L2",
         "options": [
@@ -1022,8 +1026,16 @@ class PoolEvictionHttpTest(unittest.TestCase):
             f"/api/pending/items/{first['saved_ids'][0]}/approve", "POST", {})
         self.assertEqual(status, 200, approved)
 
+        # 同一题面被两次独立导入：契约 3.0 每条新录题各自带 stem_key（两层模型下
+        # 同 stem_key 会被判成同题干的第二问法，keep_separate 就写不进去），这里按真实
+        # 导入形态各造一份，题面逐字相同仍会被查重抽进池。
+        dup_docs = []
+        for _ in range(2):
+            copy_doc = _question(83, stem=stem)
+            copy_doc["taxonomy"] = {"exam_point_ids": [topic_id]}
+            dup_docs.append(copy_doc)
         status, dup = self._request("/api/pending/batches", "POST",
-                                    {"questions": [{"question": doc}, {"question": doc}],
+                                    {"questions": [{"question": item} for item in dup_docs],
                                      "origin": "g2.gate.52"})
         self.assertEqual(status, 201, dup)
         frames = self._settle(dup["batch_id"])
@@ -1048,8 +1060,9 @@ class PoolEvictionHttpTest(unittest.TestCase):
         # 新题真落了主库、题面逐字对得上
         con = sqlite3.connect(bank_db, timeout=10.0)
         try:
-            new_stem = con.execute("SELECT stem FROM questions WHERE id = ?",
-                                   (created_id,)).fetchone()
+            new_stem = con.execute(
+                "SELECT s.stem FROM questions q JOIN stems s ON s.id = q.stem_id"
+                " WHERE q.id = ?", (created_id,)).fetchone()
         finally:
             con.close()
         self.assertIsNotNone(new_stem, created_id)
@@ -1169,8 +1182,8 @@ class FinalGateHttpTest(PoolEvictionHttpTest):
         con = sqlite3.connect(bank_db, timeout=10.0)
         try:
             count_before = con.execute(
-                "SELECT COUNT(*) FROM questions WHERE stem LIKE ?",
-                (f"%{stem[:8]}%",)).fetchone()[0]
+                "SELECT COUNT(*) FROM questions q JOIN stems s ON s.id = q.stem_id"
+                " WHERE s.stem LIKE ?", (f"%{stem[:8]}%",)).fetchone()[0]
         finally:
             con.close()
 
@@ -1190,8 +1203,8 @@ class FinalGateHttpTest(PoolEvictionHttpTest):
         con = sqlite3.connect(bank_db, timeout=10.0)
         try:
             count_after = con.execute(
-                "SELECT COUNT(*) FROM questions WHERE stem LIKE ?",
-                (f"%{stem[:8]}%",)).fetchone()[0]
+                "SELECT COUNT(*) FROM questions q JOIN stems s ON s.id = q.stem_id"
+                " WHERE s.stem LIKE ?", (f"%{stem[:8]}%",)).fetchone()[0]
         finally:
             con.close()
         self.assertEqual(count_after, count_before, "409 之后主库不许多出一道")
@@ -1239,8 +1252,9 @@ class FinalGateHttpTest(PoolEvictionHttpTest):
         #  单题行会在扫描里被搬出待审；行数归 3.5 那条链管，不归这道闸门。）
         con = sqlite3.connect(self.data_dir / "banks" / f"{PLUGIN_ID}.v2.db", timeout=10.0)
         try:
-            same = con.execute("SELECT COUNT(*) FROM questions WHERE stem LIKE ?",
-                               (f"%{stem[:8]}%",)).fetchone()[0]
+            same = con.execute(
+                "SELECT COUNT(*) FROM questions q JOIN stems s ON s.id = q.stem_id"
+                " WHERE s.stem LIKE ?", (f"%{stem[:8]}%",)).fetchone()[0]
         finally:
             con.close()
         self.assertEqual(same, 1, f"拒动作不该写库，主库同题面应只有一道，实际 {same}")

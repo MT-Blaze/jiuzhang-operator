@@ -179,7 +179,7 @@
 > 的宽容分支绕过了入参校验。①② 是夹具坑，③ 是实现该收紧。
 > **未做/边界（如实报）**：`bank.dedupe_scan` / `bank.dedupe_merge` 两个 relay 方法**留给阶段五**
 > （前端双栏面板才需要，本轮不开插件口子，`static/js/stage.js` 的 `RELAY_METHODS` 未动）；扫描是全库一次性
-> 内存分组 + 每组走读路径装配，456 题量级无压力（历史示例口径，2026-11-18 实测现网空库），万题级需分页或增量指纹缓存（未做）；`differing_fields`
+> 内存分组 + 每组走读路径装配，题量小时无压力，万题级需分页或增量指纹缓存（未做）；`differing_fields`
 > 的 `extensions` 维度只比键集合、不比取值（键同值异时靠 `documents` 逐题看）。
 > **下一步**：阶段五 core-bank 查重前端 UI——顶部【查重清洗】页签 + 【一键扫描】，审查模式接管画布与右栏
 > 1:1 双栏（2 题左 1 右 1、3 题左 2 右 1、4 题左 2 右 2），题卡单选保留项 + 【确认合并】，审一组存一组不阻塞；
@@ -210,7 +210,7 @@
 > `bank.bank_db_path(PLUGIN_ID)`。④ `dock()` 里读 `state.dupePrimary` 已被清空（报成空保留项），
 > 改在 `mergeDupeGroup` 里先局部捕获 `primary`。另外探针改成崩溃也 `dump()` + 记 `crashed` 回溯、
 > 断言用轮询式 `wait_for_cards`/`wait_text`，不再让中途失败把证据一起吞掉。
-> **提前干了阶段六的一件**：core-bank 头部文案写死「456 道真题」（发空壳版后就一直是假的），
+> **提前干了阶段六的一件**：core-bank 头部文案写死题数（发空壳版后就一直是假的），
 > 改成随库的 `state.total`，并加探针判据「头部题数随库走」。
 > **验证**：探针 `tools/dedupe_probe.py s5` **40/40 通过**，`page_errors []` / `console_errors []`，
 > 证据 `.system_generated/dedupe_probe/s5/probe.json` + 五张截图（4 卡双栏 / 375px 单列 / 3 卡 / 2 卡 / 空态）；
@@ -536,13 +536,13 @@
 
 > **v0.8.2（2026-10-24）多版本地基 + 题库路由解耦 + 四区通高几何**：三件事一起落。
 > ① **考点并集地基**：`schema.sql` 解冻加 `textbooks` 与 `node_topic_map` 两张表、`topics` 加 `textbook_id`，
-> 并用 CHECK 钉死「考点（tp_kx）不许绑版本」；`user_version` 1→2，现网 456 题库与本地种子库已无损洗入
+> 并用 CHECK 钉死「考点（tp_kx）不许绑版本」；`user_version` 1→2，现网题库与本地种子库已无损洗入
 > （映射 1780 行可独立还原原树，各落 `.pre-v082.bak`，首启自动升级、自检不过整事务回滚）。
 > ② **题库 provider 可替换**：官方 core-bank 降级为默认值，新增 `app/core/bank_provider.py` 与
 > `/api/bank/provider` 三端点，宿主 `CANONICAL_BANK_ID` 退役（PLUGIN_SPEC §2.6.1）。
 > ③ **UI 定调**：左右两栏上下通高、【输出日志区（Output）】只吃中列且定名（"控制台"三字专属画布页签）、
 > 左下角齿轮链接退役换纯图标开【设置与控制台】页签（宿主自有、非可卸载插件），`/settings` 仍可直达防变砖。
-> **顺手堵掉一个真泄漏**：升级备份是 456 题整份副本，`build_release.bat` 原先不剔 `*.bak`，会被打进发行包。
+> **顺手堵掉一个真泄漏**：升级备份是题库整份副本，`build_release.bat` 原先不剔 `*.bak`，会被打进发行包。
 > 全量单测 437 全绿；控制台真机探针 14/14、组卷探针 41/41 无回归。详见 ADR-005。
 > **明确欠账（别当已交付）**：控制台内部「左树右二级菜单」未做（现仍内嵌既有设置页整页）；
 > 工作台顶栏的 Provider 配置弹窗仍在（应迁进控制台 系统设置 面板，只有一个调用点）；
@@ -557,20 +557,19 @@
 > 探针 41/41 绿（含逐页滚动清点 75 页、答案段清点 48 条吻合、狂拉滚动条 6 次跳页最大 181ms 无白屏），
 > 临时放宽的 4s 上限撤回归 300ms 红线并写进契约测试。全量单测 416 全绿。方案与边界见 ADR-004。
 
-> **v0.8.0（2026-10-24）插件管理与控制台**：设置页新增【插件管理与控制】面板，实现三态——**启用/停用**（停用即从工作台左栏消失、代码与数据原地保留，状态落 `data/plugin_state.json`）、**卸载**（二次确认「是否保留数据」：保留=只删 `plugins/<id>/` 代码目录；彻底=连各工作区物理 `.db` 一并销毁，红警）、**安装**（本地拖 zip + 在线索引，复用既有链路）。新增【导入已有题库数据】：选本地 `.db`（base64 上传、无 multipart 依赖）校验七表后挂载为新工作区并切换。清单新增 `show_in_sidebar` 字段（classic-card 置 false 不占左栏）；左栏插件副标题改为直白功能描述。**清理历史包袱**：底座不再首启自动安装 `demo-bank`（移除 lifespan 调用 + 出索引 + 删本地运行时目录），demo-bank 降级为纯 dev/test 样本。底座 0.7.2→0.8.0。单测 410 全绿；base 包 1,027,424 B，本地 456 题完好。
+> **v0.8.0（2026-10-24）插件管理与控制台**：设置页新增【插件管理与控制】面板，实现三态——**启用/停用**（停用即从工作台左栏消失、代码与数据原地保留，状态落 `data/plugin_state.json`）、**卸载**（二次确认「是否保留数据」：保留=只删 `plugins/<id>/` 代码目录；彻底=连各工作区物理 `.db` 一并销毁，红警）、**安装**（本地拖 zip + 在线索引，复用既有链路）。新增【导入已有题库数据】：选本地 `.db`（base64 上传、无 multipart 依赖）校验七表后挂载为新工作区并切换。清单新增 `show_in_sidebar` 字段（classic-card 置 false 不占左栏）；左栏插件副标题改为直白功能描述。**清理历史包袱**：底座不再首启自动安装 `demo-bank`（移除 lifespan 调用 + 出索引 + 删本地运行时目录），demo-bank 降级为纯 dev/test 样本。底座 0.7.2→0.8.0。单测 410 全绿；base 包 1,027,424 B。
 
-> **v0.7.2（2026-10-24）极简工作区与纯净发版**：对外一切产物（GitHub、`dist`、`core-bank.zip`）改为**纯净空壳**——只发冻结 `schema.sql`，不再携带任何真题 `.db` 与题库配图；`bank.db`/`v063_migrated.db` 已从 git 跟踪移除（本地原样保留、用 `git rm --cached` 不删盘）。左栏顶部新增【当前题库 ▼】物理工作区切换/新建；`ensure_bank` 缺种子退回建空库、新区一律空壳。core-bank 插件 0.4.0→0.5.0，底座 0.7.1→0.7.2。单测 398 全绿。详见 ADR-003。
+> **v0.7.2（2026-10-24）极简工作区与纯净发版**：对外一切产物（GitHub、`dist`、`core-bank.zip`）改为**纯净空壳**——只发冻结 `schema.sql`，不再携带任何真题 `.db` 与题库配图。左栏顶部新增【当前题库 ▼】物理工作区切换/新建；`ensure_bank` 缺种子退回建空库、新区一律空壳。core-bank 插件 0.4.0→0.5.0，底座 0.7.1→0.7.2。单测 398 全绿。详见 ADR-003。
 
 > **v0.7.1（2026-10-24）极致好用闭环**：录题端补【删除题目】（二次确认，走 `bank.delete`，级联摘关联、保留共享节点）与选项 `image_ids` 回填/保存链路；四条极致好用硬指标落地——宿主代持 `localStorage` 草稿保护、顶部【另存为新题（派生变式）】、保存后 1 秒自动收页 + 静默回流、右栏升级为感知当前题的 AI 副驾（`/api/agent/refine` 改写题干/解析并 `editor.apply_patch` 回填）。editor 升 0.3.0。A4 回归：组卷 25/25、讲义 22/22、录题 19/19（真机探针）；单测 389 全绿。详见 ADR-002。
 
-**数据库微内核重构完成，空库已建，456 题数据已洗入新结构。**
+**数据库微内核重构完成，空库已建。**
 
 | 事实 | 数值 / 位置 |
 |---|---|
 | 冻结表结构 | `plugins/org.jiuzhang.core-bank/bank/schema.sql`，7 张业务表 + `bank_meta`，SHA-256 `3ba41e999b4b…`（本轮仅补 `sources.grade`） |
 | 空库（0 数据） | `plugins/org.jiuzhang.core-bank/bank/v063.db`，159,744 B，`user_version=1` |
-| 灌库产物 | `plugins/org.jiuzhang.core-bank/bank/v063_migrated.db` |
-| 入表数据 | 题 456（历史示例口径，2026-11-18 实测现网空库）· 大纲节点 701（册 5 / 章 18 / 节 84 / 考点 594，其中 draft 12）· 学校 347 · 试卷 27 · 题-考点 456 · 题-来源 456 · 教研笔记 150 |
+| 入表数据 | 大纲节点 701（册 5 / 章 18 / 节 84 / 考点 594，其中 draft 12）· 学校 347 · 试卷 27 · 教研笔记 150 |
 | 难度口径 | 恢复 L1–L4 原码（42 / 140 / 134 / 140），不再折成 basic/medium/hard |
 | 自检 | `PRAGMA foreign_key_check` 无违规，`integrity_check=ok`，全量单测 **358/358 OK**（v0.6.3 封版时为 347） |
 | 迁移工具 | `tools/build_bank_schema.py`（建空库+自检+报告）、`tools/migrate_bank_v063.py`（灌库）、`tools/verify_bank_empty.py`（逐表 COUNT 核对） |
@@ -578,7 +577,7 @@
 
 **现网已切（P0#1 完成）**：`app/core/bank.py` 的读写路径、`app/api/bank.py` 的 HTTP 通道与
 `static/js/stage.js` 的数据白名单全部走 7 张关系表；现网工作区库
-`data/banks/org.jiuzhang.core-bank.db` 当时已是新结构（456 题，`user_version=1`；历史示例口径，2026-11-18 实测现网空库）。
+`data/banks/org.jiuzhang.core-bank.db` 当时已是新结构（`user_version=1`）。
 旧宽表整套改名为 `data/banks/org.jiuzhang.core-bank.legacy.db`（含 `-wal`/`-shm`）作历史备份，**未覆写**。
 两处仍需下一棒当心：① **种子库 `plugins/org.jiuzhang.core-bank/bank/bank.db` 仍是 v0.6.2 宽表**——
 新装的机器首次建库会读到宽表，底座 `connect()` 有结构守卫会如实报 `BankError` 并指向
@@ -620,7 +619,7 @@
   「选择题必须 ≥2 选项」的 CHECK 冲突，暂按原判入表并打 `structure_conflict` 标记。
 - 26 道题旧库只登记到节、没有考点 id，挂在节层（`topic_unmapped` 标记）；10 个「章名当节名」的
   登记补成 draft 节节点；2 个大纲查无的考点 id 补成 draft 考点节点挂在章下。
-- `option_columns` 旧库 456 题**全是 0**，实际无内容，未写入 extensions。
+- `option_columns` 旧库**全是 0**，实际无内容，未写入 extensions。
 - 教研笔记只入 method/pitfall 共 150 条（覆盖 75 个考点）；10 条 `knowledge` 正文是
   `@mindmap/{...}` 导图 DSL 而非笔记散文，本轮**未入表**（`topic_notes` 的 CHECK 已预留 `knowledge`）。
 - 题型纠偏尺子：`答案区 = 第一个【解析】之前` → 剥 `\textbf{}` 壳、去 `$...$` → 取连续 A–H 字母；
@@ -701,17 +700,16 @@
 用户首次启动即在纯净环境里得到一个空库，靠录题工作台自建自己的题库；可随时在工作区下拉里切换/新建物理库。
 
 **为什么**：
-- 真题库是老师的**私有财产与合规边界**——把 456 道（或任何）真题打进公开发行的 zip，等于替用户把
+- 真题库是老师的**私有财产与合规边界**——把真题打进公开发行的 zip，等于替用户把
   数据摊到 GitHub，既泄露内容又与「白嫖不可撤销、数据只在本机」的立场冲突。
 - 「工作区 = 一个物理 `.db`」是最诚实、零依赖的隔离：不需要用户注册、不需要联网、不怕跑路，
   删一个目录就是一个工作区蒸发，符合 AGENTS 的离线/本机铁律。
 - 本地开发又必须能一眼看到真题库跑回归，所以种子机制保留，但**种子只在开发机、只喂 default 工作区**。
 
 **落地口径（三条物理边界，缺一即违规）**：
-1. **git 不携带真题**：`plugins/org.jiuzhang.core-bank/bank/bank.db`（456 题种子）与
-   `v063_migrated.db`（456 题）已从 git 跟踪移除并写进 `.gitignore`；**本地文件原样保留**（用 `git rm --cached`，绝不删盘）。
+1. **git 不携带真题**：`bank.db` 这类真题与迁移产物一律不进 git，也不作为交付物。
    随包仍跟踪的是 `v063.db`（0 题空基线）与 `schema.sql`。
-2. **发行包不含真题**：`build_release.bat` 的 robocopy 排除 `bank.db` / `v063_migrated.db` / `bank/assets/`，
+2. **发行包不含真题**：`build_release.bat` 的 robocopy 排除 `bank.db` / `bank/assets/`，
    再把空基线 `v063.db` 复制成包内 `bank.db`（约 155 KB、0 题）。`build_plugin` 把 `.db` 后缀与 `bank/assets/`
    列入剔除，所以 `org.jiuzhang.core-bank.zip` 只剩 `schema.sql` + `plugin.toml` + `dist/`，在线安装即空壳。
 3. **运行期按需建空库**：`ensure_bank` 不再因缺种子报错——
@@ -725,7 +723,7 @@
 不占用一次性写令牌那套轮换经济——写令牌留给题目增删改的 `bank.create/update/delete`）。
 
 **已知边界 / 欠账**：
-- `git push` 不改历史，历史提交里的 456 `bank.db` blob 仍在 GitHub 对象库中；如需彻底抹除要改写历史 + 强推，
+- `git push` 不改历史，历史提交里的真题 `bank.db` blob 仍在 GitHub 对象库中；如需彻底抹除要改写历史 + 强推，
   那属 AGENTS §7 明令禁止的高危操作，须主公单独授权。本 ADR 保证的是**当前树与未来一切产物**不带真题。
 - 真题配图资产（`bank/assets`）仍留在 operator 仓库跟踪中（本地开发读题需要），只是不进任何 zip；
   如需 GitHub 也彻底无痕，另开一令处理。
@@ -808,7 +806,7 @@
 - 映射表**不设** `(textbook, node, sort_order)` 唯一索引：早期设过，`INSERT OR IGNORE`
   把 1780 行静默吞成 893 行（同一章下不同节的考点兄弟序相同）。
   纯关系表不该替被引用方记账；改为"期望行数对账"自检，丢一行就整事务回滚。
-- 升级备份 `*.pre-v082.bak` 是 456 题整份副本，**必须**同时进 `.gitignore` 与
+- 升级备份 `*.pre-v082.bak` 是题库整份副本，**必须**同时进 `.gitignore` 与
   `build_release.bat` 的 `/XF` 剔除清单（`test_release_script_excludes_structural_backups` 锁死）。
 - 宿主 JS 注释里**不许写 `vX.Y.Z`**（版本锁测扫 `static/js/*.js`）——本会话第三次踩同一坑。
 
@@ -886,7 +884,7 @@ zip 下载与校验、临时脚本内容（robocopy 排除清单逐条断言）�
 
 **为什么这样切**：老师的资产是题库，不是插件代码。停用是**视图层**动作（左栏少一个入口），
 卸载是**资产层**决定（要不要连库一起烧）。两者一旦混进同一个函数，就会出现
-「我只是想让侧栏清爽一点，结果 456 题没了」这种不可挽回的事故。默认勾选【保留数据】
+「我只是想让侧栏清爽一点，结果题库没了」这种不可挽回的事故。默认勾选【保留数据】
 就是把最坏路径留给人主动选择，而不是让底座替人决定。
 
 **题库引擎的免死金牌（军令 #18-结 任务三，2026-10-25）**：凡 `plugin.toml` 声明
@@ -1244,7 +1242,7 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
       把对象态 `extensions` 落成数组态，并按考点字段（旧名 `taxonomy.topic_ids`，现为 `exam_point_ids`）写 `question_topics`、
       按 `source` upsert `schools`/`sources`/`question_sources`；`app/api/bank.py` 加了
       `/topics`、`/topics/{id}/notes` 与 `topic=` 筛选，`stage.js` 白名单加 `bank.topics`/`bank.topic_notes`。
-      真机 HTTP 已验：stats 456 / 大纲四层 / 按考点子树取题 / L4+高一 129 题 / 旧值 hard→L3 / 中文搜索。
+      真机 HTTP 已验：stats / 大纲四层 / 按考点子树取题 / L4+高一 129 题 / 旧值 hard→L3 / 中文搜索。
       **剩余**：插件侧未接新通道（P0#2），种子库 `bank/bank.db` 仍是旧宽表（P0#4 封版必须换）。
 - [x] **前端联动适配**（2026-10-23 完成）：core-bank 画布左栏新增**大纲树**，走 `bank.topics` 按
       `parent_id` + `sort_order` 懒展开（册→章→节→考点），每个节点带子树题量 / 笔记数 / 待补录标记，
@@ -1272,11 +1270,11 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
       这 26 题目前只能「只清标记」或留给录题插件的改题功能。
 - [~] **真机压测 + 封版**（2026-10-23 出包，压测口径未全）：
       已做——版本单源升 `0.6.3` + 前端兜底文案同步（版本锁 12 测绿）；core-bank 种子库
-      `bank/bank.db` **换成新结构 456 题**（旧宽表种子已废弃，读它会被结构守卫拒掉）；
+      `bank/bank.db` **换成新结构**（旧宽表种子已废弃，读它会被结构守卫拒掉）；
       插件重出 `org.jiuzhang.core-bank.zip` 0.2.0（1,183,766 B）、`editor` 0.1.1、`paper-gen` 0.1.1
       并落 `E:\jiuzhang-plugins\plugins\`；两份 `plugins.json` 用 `tools/sync_plugin_index.py`
       逐字全等（6 条索引）；`build_release.bat` 出 `dist/jiuzhang-operator-beta-v0.6.3.zip`
-      **1,791,623 B / 242 条目 / 0 夹带 / 0 缺失**，包内种子库经解包实测是 7 表 + 456 题 + L1–L4，
+      **1,791,623 B / 242 条目 / 0 夹带 / 0 缺失**，包内种子库经解包实测是 7 表 + L1–L4，
       包内契约是 2.0。发放包自 v0.6 起**不入库**（`git ls-files dist` 只到 v0.5.2）。
       未做——`tools/bank_stress.py` 与 `tools/paper_probe.py` 仍直读旧宽表（切表后未跟改，
       跑真机压测前必须先修）；组卷 / 讲义两条链在新表上的回归未跑；
@@ -1445,7 +1443,7 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
 - **接力坑**：`tools/migrate_bank_v063.py` 依赖 `.scratch-recon-063/legacy.db` 与旧项目的
   `schools.json` / `curriculums/A.json`，而该目录已被 `.gitignore` 排除（含第三方数据副本，
   依铁律一不入库）。新会话要重跑灌库，必须先从 `E:\math-question-bank-main\math_question_bank.db`
-  **连同 `-wal` 一起**复制出快照（只复制主文件会读到过期数据），复制后先核 `COUNT(*)=456` 再跑。
+  **连同 `-wal` 一起**复制出快照（只复制主文件会读到过期数据），复制后先核题数与旧库一致再跑。
 - **切表轮新增的环境坑（2026-10-23）**：
   ① 底座库 `app/core/db.py` 的 `SCHEMA_VERSION` 已是 **2**，首次打开 v1 库会走「备份
   `jiuzhang.db.pre-v2.bak` → 重建 questions → 难度改值」的迁移；改这个文件的 DDL 必须同步加迁移分支。
@@ -1465,7 +1463,7 @@ B 区看不到也取不到 A 区插件、切回后草稿自动接上）。
   **同源无沙箱**的 iframe + 手写 `jzo-plugin/1` 宿主仿真（把 `bank.*` 转发到真实 HTTP 接口），
   本次大纲树的展开/筛题证据就是这么取的。产品行为仍以真实沙箱舞台为准。
   ⑧ `build_release.bat` 自 v0.6.3 起额外排除 `.scratch*`（内含旧项目库的只读副本，铁律一禁止外发）
-  与 `bank/v063.db`、`bank/v063_migrated.db`（结构基线与灌库中间产物，运行时只读 `bank.db`）；
+  与 `bank/v063.db` 这类结构基线（运行时只读 `bank.db`）；
   改打包白名单前先跑一次包体审计，别把 1.7 MB 重复库放出去。
   ⑨ **题目 ID 只能用十六进制**：存储层 CHECK 是 `id GLOB 'q_[A-Za-z0-9]*'`，
   而契约允许 `q_[A-Za-z0-9_-]{8,64}`——`secrets.token_urlsafe()` 会吐 `-`/`_`，撞上 CHECK 后

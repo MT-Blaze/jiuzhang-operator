@@ -39,6 +39,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -66,6 +67,9 @@ STEM_UNRELATED = r"某工厂第三季度产值为 $a$ 万元，第四季度比�
 def _doc(stem: str, answer: str = "A") -> dict:
     return {
         "type": "single_choice",
+        # 契约 3.0：根上必须给 stem_key/prompt；每个待审件是独立题干。
+        "stem_key": "s_" + uuid.uuid4().hex,
+        "prompt": "",
         "stem": stem,
         "difficulty": "L2",
         "options": [

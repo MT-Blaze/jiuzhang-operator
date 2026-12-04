@@ -36,6 +36,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -55,6 +56,9 @@ def _doc(stem: str = STEM) -> dict:
     """一道合契约的选择题；只换题干就能造出「指纹相同 / 不同」两种料。"""
     return {
         "type": "single_choice",
+        # 契约 3.0：根上必须给 stem_key/prompt；每个待审件是独立题干。
+        "stem_key": "s_" + uuid.uuid4().hex,
+        "prompt": "",
         "stem": stem,
         "difficulty": "L2",
         "options": [
