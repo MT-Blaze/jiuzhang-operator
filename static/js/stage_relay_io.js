@@ -608,8 +608,8 @@
     }
 
     if (method === "meta.school_create" || method === "meta.school_suggest"
-        || method === "meta.tag_remember") {
-      // 字典写：建档、AI 补全、记住手打标签。令牌照旧只在宿主手里。
+        || method === "meta.school_pick" || method === "meta.tag_remember") {
+      // 字典写：建档、AI 补全、记一次使用频次、记住手打标签。令牌照旧只在宿主手里。
       var dictWrites = (tab.plugin && tab.plugin.permissions) || [];
       if (dictWrites.indexOf("questions:write") < 0) {
         replyHost(tab, message, false, {
@@ -619,6 +619,21 @@
         return true;
       }
       var dictHeaders = { "Content-Type": "application/json" };
+      if (method === "meta.school_pick") {
+        // 选中回执：只累加次数与时间，不建档、不改学校行。
+        // 编号不合法的回执就地回「未记录」，不往底座送一次注定被拒的写请求。
+        var pickCode = textValue(payload, "code", 40);
+        if (!SCHOOL_ID_RE.test(pickCode)) {
+          done({ code: pickCode, recorded: false, pick_count: 0 });
+          return true;
+        }
+        withWriteToken("/api/meta/schools/pick", {
+          method: "POST",
+          headers: dictHeaders,
+          body: JSON.stringify({ code: pickCode })
+        }).then(done, fail);
+        return true;
+      }
       if (method === "meta.school_suggest") {
         var suggestName = textValue(payload, "short_name", 60);
         if (!suggestName) {
@@ -659,7 +674,10 @@
         headers: dictHeaders,
         body: JSON.stringify({
           full_name: schoolFull,
-          short_name: textValue(payload, "short_name", 60)
+          short_name: textValue(payload, "short_name", 60),
+          // 地区文本一并带上：底座 upsert_school 用「省核心名+市核心名」反查 region_id；
+          // 少这一行，新建学校在引擎里就永远没有地区。
+          region: textValue(payload, "region", 60)
         })
       }).then(done, fail);
       return true;

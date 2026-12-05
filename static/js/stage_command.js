@@ -53,6 +53,8 @@
     // 军令 #28：全域数据字典。读场景/学校/标签，写学校与标签（写走一次性令牌）。
     "meta.scenes", "meta.schools", "meta.tags",
     "meta.school_create", "meta.school_suggest", "meta.tag_remember",
+    // 学校使用频次（2026-12-05）：选中即记一次，只影响候选排序，不建档。
+    "meta.school_pick",
     // 军令 #25：拖入/粘贴的文件进中转站。
     "ingest.files",
     // 本地 YOLO 模型仓库：查硬件/模型落地状态（只读），按需下载（老师点击才出网）。
