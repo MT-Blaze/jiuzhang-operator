@@ -1,11 +1,8 @@
-"""试卷名称拼装：只由 exams 的属性动态算出，任何表都不存冗余试卷名。
+"""试卷命名的**类型 × 字段矩阵**：只留「哪些类型有学期 / 轮次怎么认」两条规则。
 
-四条规则（主公 2026-11-11 定案）：
-- 月考：年份 + 组织/学校 + 年级 + 月份 + 月考 + 学科；
-- 模拟考：年份 + 组织/学校 + 年级 + 轮次 + 模拟考 + 学科（不显示月份，轮次优先显示 2模）；
-- 期中/期末：年份 + 组织/学校 + 年级 + 学期 + 类型 + 学科；
-- 其他：年份 + 组织/学校 + 年级 + 类型 + 学科。
-空段不占位，段与段之间不加分隔符。
+2026-12-05 主公拍板：**卷名不再自动拼装**，由老师手定（默认原文件名，可改）。
+本模块只保留结构化字段仍要用的规则——学期是否适用、月份推学期、模考轮次解析；
+旧的拼装函数已整块下线，任何地方都不许再按元数据现拼卷名。
 """
 
 from __future__ import annotations
@@ -17,6 +14,8 @@ _ROUND_DIGITS = {
     "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
 }
 MOCK_ROUND_RE = re.compile(r"([零一二三四五六七八九十\d]+)\s*模")
+# 类型 × 字段矩阵（主公 2026-12）：学期不适用的类型。模拟考一族另按轮次正则认。
+NO_SEMESTER_TYPES = frozenset({"竞赛", "自主招生", "强基计划", "模拟考", "模考", "高考"})
 
 
 def parse_mock_round(text: object) -> int | None:
@@ -38,47 +37,19 @@ def parse_mock_round(text: object) -> int | None:
     return value if 1 <= value <= 10 else None
 
 
-def round_label(mock_round: int | None) -> str:
-    return f"{int(mock_round)}模" if mock_round else ""
+def semester_applies(exam_type: object) -> bool:
+    """这一类型有没有「学期」：竞赛/自招/强基/模拟考/高考没有，其余都有。
+
+    模拟考一族（一模 / 2模）与「模考」同属模拟考，同样没有学期；
+    字典外的类型（联考、开学考…）保持既有口径——有学期就拼。
+    """
+    name = str(exam_type or "").strip()
+    return name not in NO_SEMESTER_TYPES and parse_mock_round(name) is None
 
 
-def compose_exam_name(
-    *,
-    year: int | None,
-    exam_type: str,
-    exam_org_name: str | None = None,
-    school_name: str | None = None,
-    grade_name: str = "",
-    month: int | None = None,
-    mock_round: int | None = None,
-    semester: str | None = None,
-    subject_name: str = "",
-) -> str:
-    parts: list[str] = []
-    if year:
-        parts.append(f"{int(year)}年")
-    org = str(exam_org_name or school_name or "").strip()
-    if org:
-        parts.append(org)
-    if grade_name:
-        parts.append(str(grade_name).strip())
-    exam_type = str(exam_type or "").strip()
-    if exam_type == "月考":
-        if month:
-            parts.append(f"{int(month)}月")
-        parts.append("月考")
-    elif exam_type in ("模考", "模拟考"):
-        parts.append(round_label(mock_round) or "模拟考")
-    elif exam_type in ("期中", "期末"):
-        if semester:
-            parts.append(str(semester).strip())
-        parts.append(exam_type)
-    else:
-        if exam_type:
-            parts.append(exam_type)
-    if subject_name:
-        parts.append(str(subject_name).strip())
-    return "".join(part for part in parts if part)
-
-
-__all__ = ["MOCK_ROUND_RE", "compose_exam_name", "parse_mock_round", "round_label"]
+__all__ = [
+    "MOCK_ROUND_RE",
+    "NO_SEMESTER_TYPES",
+    "parse_mock_round",
+    "semester_applies",
+]

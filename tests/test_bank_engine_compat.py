@@ -88,7 +88,7 @@ class _EngineCase(unittest.TestCase):
 
 
 class SchemaVersionTest(_EngineCase):
-    def test_v18_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
+    def test_v19_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
         first = bank.ensure_bank(PLUGIN_ID)
         con = sqlite3.connect(self.db_path)
         try:
@@ -100,7 +100,7 @@ class SchemaVersionTest(_EngineCase):
             }
         finally:
             con.close()
-        self.assertEqual(18, version)
+        self.assertEqual(19, version)
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -108,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(19, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)
@@ -135,10 +135,11 @@ class ExtensionRoundTripTest(_EngineCase):
         # 调用方的扩展命名空间必须逐字节原样往返。
         for namespace, value in document["extensions"].items():
             self.assertEqual(value, loaded_ext.get(namespace), namespace)
-        # v18：引擎把自己推导出的模块/卷别/引用次数/题源放在独立命名空间回显（不落库）。
+        # v18：引擎把自己推导出的模块/引用次数/题源放在独立命名空间回显（不落库）。
+        # v19 删掉 exams.volume_code 后，引擎不再回显册次。
         engine_meta = loaded_ext["org.jiuzhang.bank-engine"]
         self.assertEqual("", engine_meta["module_code"])
-        self.assertEqual("", engine_meta["volume_code"])
+        self.assertNotIn("volume_code", engine_meta)
         self.assertEqual(0, engine_meta["usage_count"])
         self.assertEqual("self_made", engine_meta["source_kind"])
         # 同一题再写一次普通字段，扩展必须原样保留

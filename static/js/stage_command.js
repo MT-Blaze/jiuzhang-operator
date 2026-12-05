@@ -435,6 +435,16 @@
 
   function replyHost(tab, message, ok, value) {
     if (!tab.frame || !tab.frame.contentWindow) return;
+    // AI 用量：插件后端把每次调用的真实 token 拼成 ai_log 随响应回来（失败时
+    // stage.js 的 fail 会把 detail.ai_log 提到 value.ai_log）。AI 调用是插件业务、
+    // 不是底座系统事件，一律落【运行日志】。通道只有这一处：插件前端不用改一行，
+    // 批量识别走批次 progress 的那一条。
+    var aiLines = (value && Array.isArray(value.ai_log)) ? value.ai_log : [];
+    // topic 必须给业务名：空 topic 会被 ws_dock 按 event.topic（region.dock）判成
+    // 系统事件，落【系统终端】——AI 用量是业务流水，要进【运行日志】。
+    aiLines.forEach(function (line) {
+      if (typeof line === "string" && line) dock(line, "editor.ai", "info");
+    });
     var packet = { protocol: PROTOCOL, id: message.id, kind: "response", ok: ok };
     if (ok) {
       packet.result = value === undefined ? {} : value;

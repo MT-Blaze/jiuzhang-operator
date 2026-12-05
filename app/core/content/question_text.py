@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.core.content import blank_slots, dollar_number, latex_norm, latex_style_dict
+from app.core.content import blank_slots, cfrac_norm, dollar_number, latex_norm, latex_style_dict
 
 # 等价记号的写法字典住在 app/core/content/latex_style_dict.py——全仓唯一一份（军令 #32 · S1）。
 # 这里不再重复规则表：编辑器【清洗当前题 LaTeX】与查重比对共用同一张表。
@@ -33,6 +33,10 @@ def normalize_latex(text: str) -> str:
     text = re.sub(r"(?<!\\)\\\[", "$$", text)
     text = re.sub(r"(?<!\\)\\\]", "$$", text)
 
+    # 分数套分数先逐层落 \cfrac（台账第 58 条，清晰优先、允许撑高行距）。
+    # 必须跑在 rewrite_alias_spans 之前：那一步会把 \frac 全收敛成 \dfrac，
+    # 之后就再也分不出哪条是「分数链」了。
+    text = cfrac_norm.promote(text)
     text = latex_style_dict.rewrite_alias_spans(text)
 
     lines = [line.rstrip() for line in text.split("\n")]
@@ -380,6 +384,10 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
     original = text
     rules: list[str] = []
     warnings: list[str] = []
+    promoted = cfrac_norm.promote(text)
+    if promoted != text:
+        rules.append("cfrac")
+        text = promoted
     symbols = normalize_math_symbols(text)
     text = symbols["text"]
     rules.extend(symbols["rules"])

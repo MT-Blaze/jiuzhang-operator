@@ -19,6 +19,10 @@
   var INGEST_URL = "/api/ingest/files";
   var MAX_FILES = 20;
   var MAX_FILE_BYTES = 32 * 1024 * 1024;
+  // 全局设置（学段 / 学科 / 教材版本）住在宿主自己的本机存储里：插件沙箱是不透明源，
+  // 读不到 localStorage，而上传那一刻要按它给批次元数据兜底。所以这里替插件取一份，
+  // 随上传请求一起送过去（后端只填空着的字段：文件名解析 → 全局设置 → 留空）。
+  var GLOBALS_KEY = "jzo.dictConsole.globals.v1";
 
   var writeQueue = Promise.resolve();
 
@@ -54,6 +58,26 @@
       };
       reader.readAsDataURL(file);
     });
+  }
+
+  /** 全局设置只认这三个键：学段名 / 学科主键 / 教材版本主键，别的原样丢弃。 */
+  function readGlobals() {
+    try {
+      var raw = window.localStorage.getItem(GLOBALS_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || typeof parsed !== "object") return null;
+      var out = {};
+      var stage = String(parsed.stage || "").slice(0, 20);
+      if (stage) out.stage = stage;
+      var subjectId = Math.floor(Number(parsed.subject_id));
+      if (subjectId > 0) out.subject_id = subjectId;
+      var versionId = Math.floor(Number(parsed.version_id));
+      if (versionId > 0) out.version_id = versionId;
+      return (out.stage || out.subject_id || out.version_id) ? out : null;
+    } catch (error) {
+      // 本机存储读不出来就当没设置过：上传绝不因为一行设置挂掉。
+      return null;
+    }
   }
 
   // ---------- 写通道：一次性令牌永远在宿主侧 ----------
@@ -172,12 +196,15 @@
     if (!prepared.length) {
       return Promise.resolve({ skipped: true, warnings: oversized ? ["文件超过 32 MB 上限。"] : [] });
     }
+    var body = {
+      files: prepared,
+      layout_engine: layoutEngine,
+      recognize_engine: recognizeEngine
+    };
+    var globalsHint = readGlobals();
+    if (globalsHint) body.globals = globalsHint;
     return serialize(function () {
-      return postJson(INGEST_URL, {
-        files: prepared,
-        layout_engine: layoutEngine,
-        recognize_engine: recognizeEngine
-      });
+      return postJson(INGEST_URL, body);
     }).then(function (result) {
       if (opts.silent !== true) announce(result);
       return result;

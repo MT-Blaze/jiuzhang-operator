@@ -127,8 +127,8 @@
   "answer": { "kind": "choice", "choice_keys": ["A"], "final": "A" },
   "solution": "解析（Markdown + LaTeX）",
   "grade": "高一",
-  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "exam_point_ids": ["tp_kx..."] },
-  "source": { "paper_title": "...", "question_no": "12", "year": 2024, "region": "黑吉辽", "body": "三省六校", "scene_type": "校考题", "exam_type": "高三联考", "school_id": "sch_xxx", "school_ids": ["sch_xxx"] },
+  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "exam_point_ids": ["（考点维度已停用，编辑器不再写入；契约字段保留）"] },
+  "source": { "paper_title": "...", "question_no": "12", "year": 2024, "region": "黑吉辽", "body": "三省六校", "scene_type": "（已移除，编辑器不再写入）", "exam_type": "高三联考", "school_id": "sch_xxx", "school_ids": ["sch_xxx"] },
   "images": ["/static/uploads/xxx.png"],
   "extensions": { "org.example.yourplugin": { "...": "私有数据只放这里，键用反向域名" } },
   "meta": { "created_at": "...", "updated_at": "...", "revision": 1, "status": "published" }
@@ -139,7 +139,7 @@
 入参时由底座归一（basic→L1、medium→L2、hard→L3、novel→L4），出参只发 L 码。
 `answer` 为 `null` 时出参**整个省略**该字段；非选择题的 `answer.kind` 恒为 `text`。
 
-契约 2.1 只做加法：`source` 增补 `body` / `scene_type` / `school_id` / `school_ids`，
+契约 2.1 只做加法：`source` 增补 `body` / `school_id` / `school_ids`（`scene_type` 已于 2026-12-04 停止写入），
 **学校名不再作为题目字段写入**（旧 `source.school` 仅在读旧题时派生展示，新写入一律只存 `school_id`，
 校名回 `schools` 字典查）。`school_ids` 第一所即主学校。
 
@@ -448,17 +448,17 @@ payload = { command_id, context, from, trace }
 
 ### 3.5 数据字典与待审批次（本机 Host API，插件经宿主中继）
 
-字典是全工作区共享的只读+可增量写入的元数据事实源；写接口一律要 `X-JZO-Token`。
+字典现在只剩学校一维（场景与标签于 2026-12-04 移除，两条候选/记忆端点回 404）；写接口一律要 `X-JZO-Token`。
 学校的「简称」是唯一键：冲突时回 409，`detail = {code:"short_name_conflict", message:"❌ 简称冲突，已被【<已占用全称>】占用", short_name, existing_full_name}`，插件必须原话展示并拦下提交。
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /api/meta/scenes` | 11 个场景按固定次序返回：高考题、联考题、区域统考题、校考题、机构题、汇编题、自编题、强基题、竞赛题、自主招生题、外国题 |
+| ~~`GET /api/meta/scenes`~~ | **已移除（2026-12-04，回 404）**：场景维度只服务标签排序，随标签一起下线；`scene_types` 表结构保留但不再读写 |
 | `GET /api/meta/schools?q=` | 按简称/全称模糊搜学校；出参 `{items: [{id:"sch_...", full_name, short_name}]}` |
 | ✍ `POST /api/meta/schools` | 建档：`{"full_name","short_name"}`；新建回 201，同名同称已存在回 200 并复用原 `id`；简称冲突回 409（见上） |
 | ✍ `POST /api/meta/schools/suggest` | AI 补全：`{"short_name"}` → `{full_name, confidence, mock}`；**只回建议不落库**，老师确认后再走上一行建档；简称空串直接 400 |
-| `GET /api/meta/tags?scene=&q=` | 交叉标签候选：先按场景加权（外国题优先 AMC / A-Level / IB，校考题优先 9 月月考 / 一模），再按 `q` 模糊匹配；出参带 `scene_weight` |
-| ✍ `POST /api/meta/tags` | 记一个新标签：`{"name","scene"?}`；同名同场景已存在则权重 +1，下次自动出现在候选里 |
+| ~~`GET /api/meta/tags?scene=&q=`~~ | **已移除（2026-12-04，回 404）**：题目标签维度已下架（0 题使用）；`exam_types` 表结构保留但不再读写 |
+| ~~✍ `POST /api/meta/tags`~~ | **已移除（2026-12-04，回 404）**：标签记忆一并下线 |
 | `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。每张卡片另带 `dedupe`（军令 #31 · 3.1a 导入批次后台自动初查，进程内缓存派生注解、**不落库**）：`{"status":"pending"}`＝还没扫过或底座刚重启（**不等于没有重复**）；`{"status":"done","scanned","redundant","batch_redundant","bank_redundant","main_scanned","at"}`＝只读引擎 `batch_duplicate_groups` 的实扫结果，`redundant` 是批内组与主库组的并集条数、`batch_redundant`/`bank_redundant` 是两栏拆开的条数（与 3.5 弹窗默认勾选集同一把尺子）；`{"status":"failed","code":"dedupe_scan_bank_unavailable","retryable":true,"at"}`＝主库读不通，界面必须如实报「初查未完成」，**绝不降级成「没有重复」**。同一 `batch_id` 重复入池即重扫、后写覆盖先写（初查全程只读，池与主库一个字节都不写） |
 | `GET /api/pending/batches/{batch_id}/questions` | 某批次池内题目（每条带完整题目文档，可直接渲染） |
 | `GET /api/pending/meta/history` | 最近用过的地区 / 主体 / 考试类型 / 学科 / 明细学校，开新批次自动带出 |

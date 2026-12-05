@@ -7,19 +7,42 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.core.content import dollar_number, latex_style_dict
 
 __all__ = ["normalize_for_compare"]
 
+# 比对态把 \cfrac 整串换成 \dfrac：两者都是 display style 大号分式、字号一致
+# （第 58 条）。写库态不换——正文里老师要的正是 \cfrac；这里只为让同一道题的
+# 新旧写法（\cfrac 链 / \dfrac 链）撞同一个指纹。
+_CFRAC = re.compile(r"\\cfrac(?![A-Za-z])")
+
+
+def _as_display_fraction(text: str) -> str:
+    r"""数学段内的 \cfrac → \dfrac（命令级替换，后面不许紧跟字母）。"""
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, _unclosed in latex_style_dict.math_spans(text):
+        pieces.append(text[cursor:start])
+        pieces.append(_CFRAC.sub(r"\\dfrac", text[start:end]))
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
 
 def normalize_for_compare(text: Any, aliases: dict | None = None) -> dict[str, Any]:
-    """拆裸数字 ``$`` 后走冻结模块比对归一；非字符串原样交冻结模块。"""
+    r"""拆裸数字 ``$``、把 \cfrac 视同 \dfrac 后走冻结模块比对归一。"""
     if not isinstance(text, str):
         return latex_style_dict.normalize_for_compare(text, aliases)
     unwrapped_text, unwrapped = dollar_number.unwrap_bare_number_dollars(text)
-    out = latex_style_dict.normalize_for_compare(unwrapped_text, aliases)
+    comparable = _as_display_fraction(unwrapped_text)
+    out = latex_style_dict.normalize_for_compare(comparable, aliases)
+    if comparable != unwrapped_text:
+        if "cfrac" not in out["rules"]:
+            out["rules"].append("cfrac")
+        out["changed"] = True
     if unwrapped:
         if "dollar_number" not in out["rules"]:
             out["rules"].append("dollar_number")

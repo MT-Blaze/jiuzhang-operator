@@ -5,6 +5,10 @@
 
 最后更新：2026-11-13（命令十四「提交联动代码、发布 GitHub Release、排期 v15 迁移」：v1.2.0 Release 双附件已发布，`install.bat` 的 404 消除；字典冲突 A/B/C 结论排入 v1.3.0，以 v15 迁移落地，本次未动代码。此前命令九把底座 1.1.0 → 1.2.0，版本单源仍为 `app/__init__.py:8`）
 
+> **2026-12-04 三个维度退役**：考点（dim_exam_points）、题目标签、批次场景（scene_type）已从录题工作台整体移除。
+> 考点不再参与入库前置检查（ui_amber.js 与后端 _missing_required 的考点判据均已删除）；标签胶囊、场景输入、/api/meta/tags 与 /api/meta/scenes 一并下线。
+> 相关表（dim_exam_points、exam_types、scene_types）与函数保留，仅停止调用。本文其余章节里这三个维度的描述按此退役，作为历史记录保留。
+
 ---
 
 ## 项目基础信息

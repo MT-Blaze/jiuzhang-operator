@@ -8,10 +8,10 @@
 - 4.1 一条一题：``item_id`` 唯一，重复进池不多占一条，不分组不折叠；
 - 4.2 跨批次：``batches`` 行删掉（模拟批次消失）后池内条目与成品图仍可读；
 - 4.3 底图：池内只记题自己的成品图，没有任何整页底图的位置；
-- 4.4 合并元数据：只并来源/标签/考点（主考点仍是主库那道题的）、难度仅补缺，
+- 4.4 合并元数据：只并来源、难度仅补缺，
   题干/选项/答案/解析/配图逐字不变，冲突只列清单不覆盖；
 - 4.5 新增解析：并成下一个解法并追加来源；没有解析就拒绝；
-- 4.6 不重复：写进主库一道新题、原题不动；缺答案/考点时不写库、留在池里并报缺项；
+- 4.6 不重复：写进主库一道新题、原题不动；缺答案时不写库、留在池里并报缺项；
 - 4.7 删除：只删池内这条，主库题与批次不受影响；图只在没人引用时才删；
 - 4.8 答案闸门：答案明确不同时前两项锁死，后两项照走；
 - 4.9 重启可读：条目与已裁决状态都在库里，重开连接照读，拖档重扫不复活；
@@ -411,18 +411,16 @@ class PoolActionsTest(PoolCase):
     """判据 4.4–4.8 的四个动作语义。"""
 
     def test_10_merge_metadata_touches_only_metadata(self) -> None:
-        """4.4 只并元数据：题面五个字段逐字不变，标签/考点取并集，难度只在缺省时补。
+        """4.4 只并元数据：题面五个字段逐字不变，难度只在缺省时补。
 
         存储层 ``ck_questions_difficulty`` 把难度钉死成 L1–L4，主库那侧不可能真缺省，
         所以「仅补缺」这一支在真库上是防御性代码；两侧同值时既不覆盖也不报冲突。
+        标签与考点两个维度已下架：合并动作不再改写这两处。
         """
-        topic_main = self._seed_topic("1")["exam_point_ids"][0]
-        topic_incoming = self._seed_topic("2")["exam_point_ids"][0]
         main_id = self._seed_bank(_doc())[0]
-        self.bank.update_question(PLUGIN_ID, main_id, {
-            "taxonomy": {"exam_point_ids": [topic_main]}, "tags": ["基础"]})
+        self.bank.update_question(PLUGIN_ID, main_id, {"tags": ["基础"]})
         before = self._bank_row(main_id)
-        incoming = _doc(tags=["函数与方程"], taxonomy={"exam_point_ids": [topic_incoming]})
+        incoming = _doc(tags=["函数与方程"])
         batch_id, pool_id = self._prepare_pool(incoming, seed=False)
 
         result = self.pool.merge_metadata(pool_id)
@@ -430,10 +428,9 @@ class PoolActionsTest(PoolCase):
         after = self._bank_row(main_id)
         for field in ("stem", "options", "answer", "solution", "images"):
             self.assertEqual(after.get(field), before.get(field), f"{field} 被改动了")
-        self.assertEqual(sorted(after["tags"]), sorted(["基础", "函数与方程"]))
-        # 主考点仍是主库那道题的：层名与首位挂载都不许被池里这条顶掉。
-        self.assertEqual(after["taxonomy"]["exam_point_ids"][0], topic_main)
-        self.assertIn(topic_incoming, after["taxonomy"]["exam_point_ids"])
+        self.assertEqual(after.get("tags"), before.get("tags"), "标签维度已下架，合并不再动它")
+        self.assertEqual(after.get("taxonomy"), before.get("taxonomy"),
+                         "关系映射维度已下架，合并不再动它")
         self.assertEqual(after["difficulty"], "L2")
         self.assertEqual(result["conflicts"], [])
         self.assertEqual(self.pool.list_pool()["total"], 0)
@@ -471,17 +468,14 @@ class PoolActionsTest(PoolCase):
         self.assertEqual(bank_row["difficulty"], "L2")
 
     def test_11c_meta_diff_lists_only_differences(self) -> None:
-        """裁判台只看差异：标签/来源给并集，相同字段不出现。"""
+        """裁判台只看差异：来源给并集，相同字段不出现。"""
         pool_id = self._prepare_pool(_doc(
             tags=["基础", "函数"],
             source={"paper_title": "期末卷", "question_no": "7", "year": 2026}))[1]
         diff = self.pool.get_entry(pool_id)["meta_diff"]
         fields = [item["field"] for item in diff["multi"]]
-        self.assertIn("tags", fields)
         self.assertIn("source", fields)
-        tags = next(item for item in diff["multi"] if item["field"] == "tags")
-        self.assertEqual(tags["union"], ["基础", "函数"])
-        self.assertEqual(tags["added"], ["基础", "函数"])
+        self.assertNotIn("tags", fields, "标签维度已下架，不再进差异账")
         self.assertEqual(diff["unique"], [], "题型与难度相同就不该出现在差异里")
 
     def test_12_merge_metadata_appends_source(self) -> None:
@@ -546,7 +540,7 @@ class PoolActionsTest(PoolCase):
         self.assertFalse(result["written"])
         self.assertTrue(result["kept_in_pool"])
         self.assertIn("答案", result["missing"])
-        self.assertIn("考点", result["missing"])
+        self.assertEqual(result["missing"], ["答案"], "关系映射维度已下架，不再算缺项")
         self.assertEqual(self.pool.list_pool()["total"], 1)
         main_con = sqlite3.connect(self.db_path)
         try:

@@ -3,7 +3,7 @@
 运行：``.venv/Scripts/python.exe -m unittest tests.test_pending_meta``
 
 钉住十二条口径：
-- 标准名一律由底座按 ``年份-地区-主体-类型-学科`` 拼出来，客户端说了不算；
+- 卷名由老师手定（display_name，默认原文件名，可改），不再按元数据自动拼；
 - 改一次公共字段，这一批**池子里**的所有题立刻同步 ``sources``；
 - 明细学校拆成隐藏标签（井号开头），老师的可见标签一个都不许挤掉；
 - 主体 → 明细名单记在历史里，下次填同一主体自动带出；
@@ -278,7 +278,7 @@ class PendingMetaContractTest(unittest.TestCase):
 
     # ---------- 判据 ----------
 
-    def test_01_standard_name_is_built_by_the_backend(self) -> None:
+    def test_01_the_display_name_is_what_the_teacher_sets(self) -> None:
         status, body = self._save([{"question": _question(201)}])
         self.assertEqual(status, 201, body)
         batch_id = body["batch_id"]
@@ -289,11 +289,14 @@ class PendingMetaContractTest(unittest.TestCase):
             "exam_type": "高三联考",
             "subject": "数学",
             "schools": ["哈三中"],
+            "display_name": "2024年三省六校高三联考数学",
         })
         self.assertEqual(status, 200, result)
-        self.assertEqual(result["meta"]["standard_name"], "2024年三省六校高三联考数学")
+        self.assertEqual(result["meta"]["display_name"], "2024年三省六校高三联考数学")
+        self.assertNotIn("standard_name", result["meta"],
+                         "标准名已下线，批次 meta 里只留 display_name / source_name")
 
-    def test_02_client_cannot_hand_edit_the_standard_name(self) -> None:
+    def test_02_the_retired_standard_name_cannot_override_display_name(self) -> None:
         status, body = self._save([{"question": _question(211)}])
         self.assertEqual(status, 201, body)
         status, result = self._set_meta(body["batch_id"], {
@@ -302,11 +305,15 @@ class PendingMetaContractTest(unittest.TestCase):
             "body": "哈三中",
             "exam_type": "一模",
             "subject": "数学",
+            "display_name": "老师定的卷名",
+            "name_mode": "manual",
             "standard_name": "我手改的标准名",
         })
         self.assertEqual(status, 200, result)
-        self.assertEqual(result["meta"]["standard_name"], "2023年哈三中一模数学",
-                         "标准名是底座拼的，客户端带来的那一版一律作废")
+        self.assertEqual(result["meta"]["display_name"], "老师定的卷名",
+                         "正式卷名只认 display_name，旧 standard_name 一律作废")
+        self.assertNotIn("standard_name", result["meta"])
+        self.assertNotIn("name_mode", result["meta"])
 
     def test_03_every_question_in_the_batch_gets_the_sources(self) -> None:
         status, body = self._save([{"question": _question(221)}, {"question": _question(222)}])
@@ -318,6 +325,7 @@ class PendingMetaContractTest(unittest.TestCase):
             "body": "三省六校",
             "exam_type": "高三联考",
             "subject": "数学",
+            "display_name": "2024年三省六校高三联考数学",
         })
         self.assertEqual(status, 200, result)
         self.assertEqual(result["synced"], 2, "这一批的两道题都要同步")
@@ -327,7 +335,8 @@ class PendingMetaContractTest(unittest.TestCase):
             self.assertEqual(source["region"], "黑吉辽")
             self.assertEqual(source["body"], "三省六校")
             self.assertEqual(source["exam_type"], "高三联考")
-            self.assertEqual(source["paper_title"], "2024年三省六校高三联考数学")
+            self.assertEqual(source["paper_title"], "2024年三省六校高三联考数学",
+                             "卷名落 source.paper_title，题库写库时就是 exams.name")
 
     def test_04_detail_schools_are_stored_as_ids_not_names(self) -> None:
         """明细学校只落字典 ID：题目文档里一个校名字节都不许出现。"""
@@ -415,8 +424,12 @@ class PendingMetaContractTest(unittest.TestCase):
             if entry["batch_id"] == body["batch_id"]:
                 card = entry
         self.assertIsNotNone(card)
-        self.assertEqual(card["source_name"], "2024三省六校.md",
-                         "原文件名要留在批次卡片上，辅助栏顶部那行灰字就靠它")
+        # 2026-12-05 用户拍板：列表卡片读的 source_name 列建批次时就写**去后缀**的卷名，
+        # 原文件名（带 .md）留在 meta.source_name 做底档——列表首行从此不挂文件后缀。
+        self.assertEqual(card["source_name"], "2024三省六校",
+                         "卡片列挂去后缀的卷名，.md 不占标题")
+        self.assertEqual(card["meta"]["source_name"], "2024三省六校.md",
+                         "原文件名要留在底档上，删掉「解析版」时才有东西可退回")
 
     def test_08_zip_is_ignored_silently(self) -> None:
         status, before = self._request("/api/pending/batches")
@@ -577,8 +590,9 @@ class PendingMetaContractTest(unittest.TestCase):
         source_names = {entry["batch_id"]: entry["source_name"]
                         for entry in listing["batches"]}
         for batch_id, name in zip(body["batch_ids"], names):
-            self.assertEqual(source_names.get(batch_id), name,
-                             "每个批次卡片都要记着自己的原文件名")
+            stem = name.rsplit(".", 1)[0]
+            self.assertEqual(source_names.get(batch_id), stem,
+                             "每个批次卡片挂自己的卷名（建批次时就去掉后缀）")
 
         first_items = self._wait_parsed(body["batch_ids"][0], "f(x)")
         second_items = self._wait_parsed(body["batch_ids"][1], "g(x)")
@@ -636,87 +650,36 @@ class PendingMetaContractTest(unittest.TestCase):
         self.assertNotIn("哈三中", wire.dumps(source, ensure_ascii=False),
                          "题目文档只存 school_id，校名一个字节都不许进去")
 
-    def test_17_scenes_are_the_eleven_ruled_ones(self) -> None:
-        status, body = self._request("/api/meta/scenes")
-        self.assertEqual(status, 200, body)
-        names = [scene["name"] for scene in body["scenes"]]
-        self.assertEqual(names, [
-            "高考题", "联考题", "区域统考题", "校考题", "机构题", "汇编题",
-            "自编题", "强基题", "竞赛题", "自主招生题", "外国题",
-        ])
+    def test_17_the_retired_scene_field_is_ignored(self) -> None:
+        """场景字段已移除：不再提供候选接口，旧载荷带来的 scene_type 也不再落库。"""
+        status, _ = self._request("/api/meta/scenes")
+        self.assertEqual(status, 404, "场景候选接口已下线")
 
         status, saved = self._save([{"question": _question(311)}])
         self.assertEqual(status, 201, saved)
         batch_id = saved["batch_id"]
         status, result = self._set_meta(batch_id, {
             "year": 2025, "scene_type": "高考题", "subject": "数学",
+            "display_name": "2025年数学",
         })
         self.assertEqual(status, 200, result)
-        self.assertEqual(result["meta"]["standard_name"], "2025年高考题数学",
-                         "标准名里要有场景这一段")
+        self.assertEqual(result["meta"]["display_name"], "2025年数学",
+                         "卷名就是老师定的那一个，不再有场景那一段")
+        self.assertNotIn("scene_type", result["meta"], "场景字段不再回显")
         source = self._batch_items(batch_id)[0]["question"]["source"]
-        self.assertEqual(source["scene_type"], "高考题")
+        self.assertNotIn("scene_type", source, "场景字段不再写进题目文档")
 
         status, _ = self._set_meta(batch_id, {"scene_type": "野题"})
-        self.assertEqual(status, 400, "场景只收 11 个主场景之一")
+        self.assertEqual(status, 200, "场景字段已移除，不再做白名单校验")
 
-    def test_18_tag_weights_follow_scene_and_fuzzy_match_remembers(self) -> None:
-        status, foreign = self._request(
-            "/api/meta/tags?scene=" + urllib.parse.quote("外国题"))
-        self.assertEqual(status, 200, foreign)
-        names = [tag["name"] for tag in foreign["tags"][:3]]
-        self.assertEqual(names, ["AMC", "A-Level", "IB"],
-                         "选【外国题】，下拉优先显示 AMC、A-Level、IB")
+    def test_18_the_retired_tag_endpoints_are_gone(self) -> None:
+        """标签维度已下架：候选与记忆两个接口一并下线。"""
+        status, _ = self._request("/api/meta/tags")
+        self.assertEqual(status, 404, "标签候选接口已下线")
+        status, _ = self._request("/api/meta/tags", "POST", {"name": "集合"})
+        self.assertEqual(status, 404, "标签记忆接口已下线")
 
-        status, school = self._request(
-            "/api/meta/tags?scene=" + urllib.parse.quote("校考题"))
-        self.assertEqual(status, 200, school)
-        names = [tag["name"] for tag in school["tags"][:2]]
-        self.assertEqual(names, ["9月月考", "一模"],
-                         "选【校考题】，下拉优先显示 9月月考、一模")
-
-        status, fuzzy = self._request(
-            "/api/meta/tags?scene=" + urllib.parse.quote("校考题") + "&q="
-            + urllib.parse.quote("模"))
-        self.assertEqual(status, 200, fuzzy)
-        names = [tag["name"] for tag in fuzzy["tags"]]
-        for expected in ("零模", "一模", "二模", "三模", "四模", "五模", "六模", "七模"):
-            self.assertIn(expected, names, "打一个「模」字，零到七模一次带出来")
-        self.assertEqual(len(names), 8, f"模糊匹配只该出这 8 个，实际：{names}")
-
-        status, kept = self._request("/api/meta/tags", "POST", {
-            "name": "百日誓师考", "scene": "校考题",
-        })
-        self.assertEqual(status, 200, kept)
-        status, again = self._request(
-            "/api/meta/tags?scene=" + urllib.parse.quote("校考题") + "&q="
-            + urllib.parse.quote("百日"))
-        self.assertEqual(status, 200, again)
-        self.assertEqual([tag["name"] for tag in again["tags"]], ["百日誓师考"],
-                         "老师手打的新标签回车即入本地库，下次自动弹出")
-
-    def test_18b_pinyin_initials_open_a_second_road_to_tags(self) -> None:
-        """标签认拼音首字母：敲一个 ``j`` 就能捞出「集合」，敲 ``jh`` 也能。
-
-        手打的 ``%`` 是字符不是通配符——转义不到位，一个百分号就能把整库端上桌。
-        """
-        status, kept = self._request("/api/meta/tags", "POST", {
-            "name": "集合", "scene": "校考题",
-        })
-        self.assertEqual(status, 200, kept)
-        status, one = self._request("/api/meta/tags?q=" + urllib.parse.quote("j"))
-        self.assertEqual(status, 200, one)
-        self.assertEqual([tag["name"] for tag in one["tags"]], ["集合"],
-                         "敲首字母 j 就该捞出「集合」")
-        self.assertEqual(one["tags"][0]["pinyin"], "jh",
-                         "回执带上首字母，下拉里让老师看见凭什么是它")
-        status, both = self._request("/api/meta/tags?q=" + urllib.parse.quote("jh"))
-        self.assertEqual([tag["name"] for tag in both["tags"]], ["集合"])
-        status, wildcard = self._request("/api/meta/tags?q=" + urllib.parse.quote("%"))
-        self.assertEqual(status, 200, wildcard)
-        self.assertEqual(wildcard["tags"], [], "「%」得当字面量，不许当通配符")
-
-    def test_19_manual_standard_name_pauses_and_metadata_resumes_auto(self) -> None:
+    def test_19_the_teachers_name_survives_other_metadata_changes(self) -> None:
         status, saved = self._save([{"question": _question(321)}])
         self.assertEqual(status, 201, saved)
         batch_id = saved["batch_id"]
@@ -724,30 +687,17 @@ class PendingMetaContractTest(unittest.TestCase):
             "year": 2024, "region": "黑吉辽", "body": "三省六校",
             "exam_type": "高三联考", "subject": "数学",
         }
-        status, auto = self._set_meta(batch_id, base)
+        status, auto = self._set_meta(batch_id, dict(base, display_name="老师自己起的卷名"))
         self.assertEqual(status, 200, auto)
-        self.assertEqual(auto["meta"]["name_mode"], "auto")
-        self.assertEqual(auto["meta"]["standard_name"], "2024年三省六校高三联考数学")
+        self.assertEqual(auto["meta"]["display_name"], "老师自己起的卷名")
 
-        status, manual = self._set_meta(batch_id, {
-            "name_mode": "manual", "standard_name": "老师自己起的卷名",
-        })
-        self.assertEqual(status, 200, manual)
-        self.assertEqual(manual["meta"]["name_mode"], "manual")
-        self.assertEqual(manual["meta"]["standard_name"], "老师自己起的卷名",
-                         "手动改名后自动拼接暂停，手改名要留得住")
-
-        # 老师接着改元数据（前端会把整份元数据连同 name_mode=manual 一起送来）：
-        # 自动拼接立刻恢复，手改名让位。
-        status, resumed = self._set_meta(batch_id, dict(
-            base, region="黑龙江", name_mode="manual",
-            standard_name="老师自己起的卷名",
-        ))
+        # 老师接着改别的元数据：卷名一个字都不许被重算或覆盖。
+        status, resumed = self._set_meta(batch_id, dict(base, region="黑龙江"))
         self.assertEqual(status, 200, resumed)
-        self.assertEqual(resumed["meta"]["name_mode"], "auto")
-        self.assertEqual(resumed["meta"]["standard_name"],
-                         "2024年三省六校高三联考数学",
-                         "元数据再改，标准名继续自动重拼")
+        self.assertEqual(resumed["meta"]["display_name"], "老师自己起的卷名",
+                         "改结构化字段不许顺手改卷名")
+        self.assertNotIn("standard_name", resumed["meta"])
+        self.assertNotIn("name_mode", resumed["meta"])
 
     def test_20_ai_school_suggestion_only_suggests(self) -> None:
         status, before = self._request(
@@ -809,7 +759,7 @@ class PendingMetaContractTest(unittest.TestCase):
     def test_22_resaving_a_draft_keeps_batch_meta_in_its_source(self) -> None:
         """老师改一道题的源码再存回池子：这一批的公共元数据不许被抹掉。
 
-        插件只报它看得见的题级字段（年份、题型……），场景、学校 ID 与标准名
+        插件只报它看得见的题级字段（年份、题型……），学校 ID 与卷名
         全在批次上；暂存时必须按批次重写一遍，否则一道题存一次就丢一段出处。
         """
         status, created = self._request("/api/meta/schools", "POST", {
@@ -823,8 +773,9 @@ class PendingMetaContractTest(unittest.TestCase):
         batch_id = saved["batch_id"]
         status, result = self._set_meta(batch_id, {
             "year": 2024, "region": "黑龙江", "body": "哈九中",
-            "scene_type": "校考题", "exam_type": "一模", "subject": "数学",
+            "exam_type": "一模", "subject": "数学",
             "school_ids": [school_id],
+            "display_name": "2024年哈九中一模数学",
         })
         self.assertEqual(status, 200, result)
 
@@ -836,11 +787,10 @@ class PendingMetaContractTest(unittest.TestCase):
         self.assertEqual(status, 201, re_saved)
 
         source = self._batch_items(batch_id)[0]["question"]["source"]
-        self.assertEqual(source["scene_type"], "校考题", source)
         self.assertEqual(source["body"], "哈九中", source)
         self.assertEqual(source["school_ids"], [school_id], source)
         self.assertEqual(source["paper_title"], "2024年哈九中一模数学",
-                         "标准名要按批次重写回原卷名")
+                         "卷名要按批次重写回原卷名")
 
     def test_23_batch_grade_writes_the_root_field_and_the_bank(self) -> None:
         """年级回到批次公共元数据：一次填整批跟着走，入库也不丢。
@@ -863,11 +813,13 @@ class PendingMetaContractTest(unittest.TestCase):
             [str(item["question"].get("grade") or "") for item in self._batch_items(batch_id)],
             ["", "高二"], "批次没填年级时，老师手写的高二必须原样留着")
 
-        status, result = self._set_meta(batch_id, {"grade": "高一"})
+        status, result = self._set_meta(batch_id, {
+            "grade": "高一", "display_name": "2024年高一数学",
+        })
         self.assertEqual(status, 200, result)
         self.assertEqual(result["meta"]["grade"], "高一", "年级要留在批次上，不许静默丢弃")
-        self.assertEqual(result["meta"]["standard_name"], "2024年高一数学",
-                         "标准名按年份+年级+类型+学科拼，地区不再占用字节")
+        self.assertEqual(result["meta"]["display_name"], "2024年高一数学",
+                         "卷名只认老师给的那一个，不再按元数据现拼")
         self.assertEqual(
             [str(item["question"].get("grade") or "") for item in self._batch_items(batch_id)],
             ["高一", "高一"], "年级是契约根字段：改批次就得整批跟着改")
@@ -904,13 +856,307 @@ class PendingMetaContractTest(unittest.TestCase):
             "source_name": "2024 哈尔滨三中 九月月考.pdf",
         })
         self.assertEqual(status, 200, result)
+        self.assertEqual(result["meta"]["source_name"], "2024 哈尔滨三中 九月月考.pdf",
+                         "原文件名要留底档，扩展名一个字不动")
+        self.assertEqual(result["meta"]["display_name"], "2024 哈尔滨三中 九月月考",
+                         "老客户端只送原文件名时，卷名默认取它，但默认卷名要去掉扩展名")
         status, listing = self._request("/api/pending/batches")
         self.assertEqual(status, 200)
         card = next(
             entry for entry in listing["batches"] if entry["batch_id"] == batch_id
         )
-        self.assertEqual(card["source_name"], "2024 哈尔滨三中 九月月考.pdf",
-                         "原文件名可手改，点确定时要跟着批次一起封存")
+        # 批次卡片那一列是「卷名标题」（service 用 display_name 覆盖），同样不带扩展名；
+        # 原文件名底档仍在 meta.source_name，带后缀一个字不动。
+        self.assertEqual(card["source_name"], "2024 哈尔滨三中 九月月考",
+                         "批次卡片标题跟着正式卷名走，默认卷名不带扩展名")
+        self.assertEqual(card["meta"]["source_name"], "2024 哈尔滨三中 九月月考.pdf",
+                         "原文件名底档保留扩展名")
+
+    # ---------- 2026-12-04：批次元数据「传 ID」的五条判据 ----------
+
+    def _bank(self) -> sqlite3.Connection:
+        con = sqlite3.connect(self.data_dir / "banks" / f"{PLUGIN_ID}.v2.db")
+        con.row_factory = sqlite3.Row
+        return con
+
+    def _dict_id(self, table: str, name: str) -> int:
+        con = self._bank()
+        try:
+            row = con.execute(
+                "SELECT id FROM " + table + " WHERE name = ?", (name,)).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row, f"{table} 里没有 {name}")
+        return int(row[0])
+
+    def _exam_of(self, question_id: str) -> dict:
+        """题目 → 题干 → 卷：v18 两层模型下唯一合法的取卷路径。"""
+        con = self._bank()
+        try:
+            row = con.execute(
+                "SELECT e.id, e.region_id, e.exam_level_id, e.exam_type_id, e.exam_org_id"
+                " FROM questions q"
+                " JOIN stems s ON s.id = q.stem_id"
+                " JOIN stem_exams se ON se.stem_id = s.id"
+                " JOIN exams e ON e.id = se.exam_id"
+                " WHERE q.id = ? ORDER BY e.id DESC", (question_id,),
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row, f"题目 {question_id} 没有挂上任何卷")
+        return dict(row)
+
+    def _approve_first(self, batch_id: str) -> str:
+        pending_id = self._batch_items(batch_id)[0]["id"]
+        status, approved = self._request(
+            f"/api/pending/items/{pending_id}/approve", "POST", {})
+        self.assertEqual(status, 200, approved)
+        return str(approved["question_id"])
+
+    def test_31_region_id_from_the_dictionary_lands_in_exams_region_id(self) -> None:
+        """参考地区传的是字典 ID：大庆=71 / 黑龙江=65 / 全国=369，各自落到 exams.region_id。"""
+        cases = [
+            ("大庆", 71, 2024),
+            ("黑龙江", 65, 2025),
+            ("全国", 369, 2026),
+        ]
+        seen: list[tuple[str, int, int]] = []
+        for index, (region, region_id, year) in enumerate(cases):
+            status, body = self._save([{"question": _question(510 + index)}])
+            self.assertEqual(status, 201, body)
+            status, result = self._set_meta(body["batch_id"], {
+                "year": year, "region": region, "region_id": region_id,
+                "exam_type": "模拟考", "exam_level": "省内统考", "subject": "数学",
+            })
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result["meta"]["region_id"], region_id,
+                             "批次 meta 要原样记住字典 ID")
+            self.assertEqual(result["synced"], 1,
+                             f"这一批的题必须同步上（{result['warnings']}）")
+            item = self._batch_items(body["batch_id"])[0]["question"]
+            self.assertEqual(item["source"]["region"], region)
+            extension = item["extensions"]["org.jiuzhang.editor"]
+            self.assertEqual(extension["region_id"], region_id,
+                             "题目文档要走 extensions 把字典 ID 带进主库")
+            question_id = self._approve_first(body["batch_id"])
+            exam = self._exam_of(question_id)
+            seen.append((region, region_id, int(exam["region_id"] or 0)))
+        self.assertEqual([item[2] for item in seen], [71, 65, 369],
+                         f"三次真实写库的 region_id 对不上：{seen}")
+
+    def test_32_bad_dictionary_ids_are_rejected_instead_of_guessed(self) -> None:
+        """ID 只收正整数：写「黑龙江」这种名字进 ID 位一律 400，绝不猜。"""
+        status, body = self._save([{"question": _question(520)}])
+        self.assertEqual(status, 201, body)
+        status, bad = self._set_meta(body["batch_id"], {"region_id": "黑龙江"})
+        self.assertEqual(status, 400, bad)
+        status, bad = self._set_meta(body["batch_id"], {"region_id": -3})
+        self.assertEqual(status, 400, bad)
+        status, bad = self._set_meta(body["batch_id"], {"school_id": "237"})
+        self.assertEqual(status, 400, f"学校位只认字典号 sch_，整数主键不许混进来：{bad}")
+
+    def test_33_exam_type_is_deduplicated_by_normalization(self) -> None:
+        """「模拟考试」「 模拟考 」都归一成「模拟考」，dict_exam_types 不许长重复行。"""
+        type_id = self._dict_id("dict_exam_types", "模拟考")
+        con = self._bank()
+        try:
+            before = int(con.execute("SELECT COUNT(*) FROM dict_exam_types").fetchone()[0])
+        finally:
+            con.close()
+
+        for index, raw in enumerate(("模拟考试", " 模拟考 ")):
+            status, body = self._save([{"question": _question(530 + index)}])
+            self.assertEqual(status, 201, body)
+            status, result = self._set_meta(body["batch_id"], {
+                "year": 2024 + index, "region": "大庆", "region_id": 71,
+                "exam_type": raw, "exam_level": "省内统考", "subject": "数学",
+            })
+            self.assertEqual(status, 200, result)
+            question_id = self._approve_first(body["batch_id"])
+            exam = self._exam_of(question_id)
+            self.assertEqual(int(exam["exam_type_id"]), type_id,
+                             f"「{raw}」必须归一到字典里的「模拟考」")
+
+        con = self._bank()
+        try:
+            after = int(con.execute("SELECT COUNT(*) FROM dict_exam_types").fetchone()[0])
+            names = [str(row[0]) for row in con.execute(
+                "SELECT name FROM dict_exam_types WHERE name LIKE '%模拟%'")]
+        finally:
+            con.close()
+        self.assertEqual(after, before, f"考试类型不许因换个写法就长新行：{before} → {after}")
+        self.assertEqual(names, ["模拟考"], names)
+
+    def test_34_exam_level_id_is_carried_and_type_id_lands(self) -> None:
+        """层级是必填的 7 条字典行：ID 记在批次上、名字进文档，类型落 exam_type_id。"""
+        level_id = self._dict_id("dict_exam_levels", "省内统考")
+        status, body = self._save([{"question": _question(540)}])
+        self.assertEqual(status, 201, body)
+        status, result = self._set_meta(body["batch_id"], {
+            "year": 2024, "region": "大庆", "region_id": 71,
+            "exam_type": "模拟考", "exam_level": "省内统考", "exam_level_id": level_id,
+            "subject": "数学",
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["meta"]["exam_level_id"], level_id,
+                         "前端选的层级 ID 要原样记在批次上")
+        self.assertEqual(result["synced"], 1, f"层级不能把整批同步打断：{result['warnings']}")
+        item = self._batch_items(body["batch_id"])[0]["question"]
+        extension = item["extensions"]["org.jiuzhang.editor"]
+        self.assertEqual(extension["exam_level"], "省内统考")
+        self.assertEqual(extension["exam_level_id"], level_id)
+        self.assertNotIn("exam_level", item["source"],
+                         "契约的 source 没有 exam_level 这一格，写进去整批题都会不同步")
+        question_id = self._approve_first(body["batch_id"])
+        exam = self._exam_of(question_id)
+        self.assertEqual(int(exam["exam_type_id"]), self._dict_id("dict_exam_types", "模拟考"))
+
+    def test_35_a_school_body_links_exam_org_and_school_map(self) -> None:
+        """主体选的是学校：dict_exam_orgs 回挂 school_id，exam_school_map 补一行。"""
+        status, created = self._request("/api/meta/schools", "POST", {
+            "full_name": "大庆实验中学", "short_name": "大庆实验",
+        })
+        self.assertIn(status, (200, 201), created)
+        school_id = str(created["school"]["id"])
+
+        status, saved = self._save([{"question": _question(550)}])
+        self.assertEqual(status, 201, saved)
+        status, result = self._set_meta(saved["batch_id"], {
+            "year": 2027, "region": "大庆", "region_id": 71,
+            "body": "大庆实验", "exam_org_name": "大庆实验中学",
+            "school_id": school_id, "school_ids": [school_id],
+            "exam_type": "模拟考", "exam_level": "学校统考", "subject": "数学",
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["synced"], 1, result["warnings"])
+        question_id = self._approve_first(saved["batch_id"])
+        exam = self._exam_of(question_id)
+
+        con = self._bank()
+        try:
+            org = con.execute(
+                "SELECT id, name, org_type, school_id FROM dict_exam_orgs WHERE id = ?",
+                (exam["exam_org_id"],)).fetchone()
+            school = con.execute(
+                "SELECT id, name, short_name FROM dim_schools WHERE code = ?",
+                (school_id,)).fetchone()
+            mapped = [int(row[0]) for row in con.execute(
+                "SELECT school_id FROM exam_school_map WHERE exam_id = ?", (exam["id"],))]
+        finally:
+            con.close()
+        self.assertIsNotNone(org, "主体没有落成 dict_exam_orgs 的一行")
+        self.assertEqual(str(org["name"]), "大庆实验中学")
+        self.assertEqual(str(org["org_type"]), "学校", "回挂上学校的行必须认成学校类主体")
+        self.assertIsNotNone(school, "字典学校要登记进 dim_schools")
+        self.assertEqual(int(org["school_id"]), int(school["id"]),
+                         "dict_exam_orgs.school_id 要指向这一所学校")
+        self.assertEqual(mapped, [int(school["id"])],
+                         "exam_school_map 要按主体学校补一行，卷子才按学校搜得到")
+
+    def test_36_a_legacy_draft_without_ids_still_saves_by_name(self) -> None:
+        """老草稿只带名字（没有 ID）：走回退匹配，照样存得下、照样落对列。"""
+        status, saved = self._save([{"question": _question(560)}])
+        self.assertEqual(status, 201, saved)
+        status, result = self._set_meta(saved["batch_id"], {
+            "year": 2028, "region": "黑龙江", "body": "三省六校",
+            "exam_type": "一模", "exam_level": "省内统考", "subject": "数学",
+        })
+        self.assertEqual(status, 200, result)
+        self.assertIsNone(result["meta"]["region_id"], "没带 ID 就是空，不许瞎猜一个")
+        self.assertEqual(result["synced"], 1, result["warnings"])
+        question_id = self._approve_first(saved["batch_id"])
+        exam = self._exam_of(question_id)
+        self.assertEqual(int(exam["region_id"]), 65, "名字回退：黑龙江必须认成 65")
+
+    def test_37_the_edited_name_lands_in_exams_name_and_search(self) -> None:
+        """真机路径：改名 → 保存 → exams.name 与列表/搜索都认这一个名字。"""
+        status, saved = self._save([{"question": _question(570)}])
+        self.assertEqual(status, 201, saved)
+        batch_id = saved["batch_id"]
+        edited = "2024年高一上学期月考数学（改名验证）"
+        status, result = self._set_meta(batch_id, {
+            "year": 2024, "region": "黑龙江", "region_id": 65,
+            "grade": "高一", "exam_type": "月考", "exam_level": "省内统考",
+            "subject": "数学", "display_name": edited,
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["meta"]["display_name"], edited)
+        question_id = self._approve_first(batch_id)
+
+        con = self._bank()
+        try:
+            row = con.execute(
+                "SELECT e.name FROM questions q"
+                " JOIN stems s ON s.id = q.stem_id"
+                " JOIN stem_exams se ON se.stem_id = s.id"
+                " JOIN exams e ON e.id = se.exam_id"
+                " WHERE q.id = ? ORDER BY e.id DESC", (question_id,),
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row, "题目没有挂上卷")
+        self.assertEqual(str(row["name"]), edited,
+                         "exams.name 必须等于老师编辑后的卷名")
+
+        status, stored = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions/{question_id}")
+        self.assertEqual(status, 200, stored)
+        self.assertEqual(stored["source"]["paper_title"], edited,
+                         "读回的来源卷名也必须是改名后的那一个")
+
+        status, found = self._request(
+            f"/api/bank/plugins/{PLUGIN_ID}/questions?q="
+            + urllib.parse.quote("月考数学（改名验证）"))
+        self.assertEqual(status, 200, found)
+        self.assertIn(question_id, [item["id"] for item in found["items"]],
+                      "按编辑后的卷名搜索要能搜到这道题")
+
+    def test_38_drag_in_then_trim_the_filename_tail(self) -> None:
+        """真机口径：拖入「…解析版.md」→ 卡片显示原名 → 删掉「解析版」→ 存库。"""
+        original = "2024三省六校月考数学解析版.md"
+        payload = "data:text/markdown;base64," + base64.b64encode(
+            EXAM_ZH_MD.encode("utf-8")).decode("ascii")
+        status, body = self._request("/api/ingest/files", "POST", {
+            "files": [{"name": original, "data_url": payload}],
+        })
+        self.assertEqual(status, 201, body)
+        batch_id = body["batch_id"]
+        self.assertTrue(batch_id, "文本类要建出批次")
+        self._wait_parsed(batch_id, "f(x)")
+
+        status, listing = self._request("/api/pending/batches")
+        self.assertEqual(status, 200)
+        card = next(item for item in listing["batches"] if item["batch_id"] == batch_id)
+        self.assertEqual(card["source_name"], original.rsplit(".", 1)[0],
+                         "默认卷名就是原文件名（去掉后缀那一个）")
+
+        edited = "2024三省六校月考数学"
+        status, result = self._set_meta(batch_id, {
+            "year": 2024, "region": "黑龙江", "region_id": 65,
+            "grade": "高一", "exam_type": "月考", "exam_level": "省内统考",
+            "subject": "数学", "display_name": edited,
+        })
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["meta"]["display_name"], edited)
+        self.assertEqual(result["meta"]["source_name"], original,
+                         "原文件名底档一个字都不许被改名带走")
+
+        question_id = self._approve_first(batch_id)
+        con = self._bank()
+        try:
+            row = con.execute(
+                "SELECT e.name FROM questions q"
+                " JOIN stems s ON s.id = q.stem_id"
+                " JOIN stem_exams se ON se.stem_id = s.id"
+                " JOIN exams e ON e.id = se.exam_id"
+                " WHERE q.id = ? ORDER BY e.id DESC", (question_id,),
+            ).fetchone()
+        finally:
+            con.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(str(row["name"]), edited,
+                         "exams.name 要落删掉「解析版」之后的名字")
+        self.assertNotIn("解析版", str(row["name"]))
 
 
 if __name__ == "__main__":

@@ -102,7 +102,7 @@ _KNOWN_COMMANDS = frozenset({
     "Rightarrow", "Leftarrow", "leftrightarrow", "Leftrightarrow", "mapsto",
     "implies", "iff", "uparrow", "downarrow",
     # 结构、定界与字体
-    "frac", "binom", "dbinom", "sqrt", "root", "atop", "over", "choose",
+    "frac", "cfrac", "binom", "dbinom", "sqrt", "root", "atop", "over", "choose",
     "stackrel", "overset", "underset", "hat", "check", "acute", "grave",
     "dot", "ddot", "tilde", "widehat", "widetilde", "bar", "overline",
     "underline", "overrightarrow", "overleftarrow", "complement", "bigcap", "bigcup", "hspace", "phantom", "vphantom", "hphantom", "vec", "mathbb", "mathbf", "mathit", "mathrm", "mathsf",

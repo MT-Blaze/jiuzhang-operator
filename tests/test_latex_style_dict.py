@@ -35,7 +35,8 @@ import unittest
 from pathlib import Path
 
 from app.api.agents import CleanLatexRequest, agent_clean_latex
-from app.core.content import latex_compare, latex_style_dict, question_parser
+from app.core.content import (cfrac_norm, latex_compare, latex_style_dict,
+                               question_parser, question_text)
 
 
 def write(text: str) -> str:
@@ -366,5 +367,117 @@ class CompareEntryTest(unittest.TestCase):
             self.assertEqual(latex_compare.normalize_for_compare(value)["text"], "")
 
 
+class ContinuedFractionTest(unittest.TestCase):
+    r"""台账第 58 条：分数套分数逐层落 \cfrac；普通分式不碰。
+
+    规则口径（2026-12-04 拍板）：
+    - 正例 ``\frac{1}{2+\frac{1}{3+\frac{1}{4}}}`` → 三层全 ``\cfrac``；
+    - 普通分式 ``\frac{a}{b}`` / ``\dfrac{a}{b}`` / 并列的两个 ``\frac`` 不许出现 ``\cfrac``
+      （``\frac`` 收敛成 ``\dfrac`` 是第 49/56 条的既有字典，不算本规则）；
+    - ``\frac{a}{b+\frac{c}{d}}`` 属「分数套分数」，**整条链**逐层改（不是只改外层），
+      期望值写死在这里；
+    - 外层本来就是大号 ``\dfrac``、内层孤立 ``\frac``：不构成 ``\frac`` 链，不整条改；
+    - ``\text{}`` 里与数学段外一个字不动；
+    - 比对态 ``\cfrac`` 视同 ``\dfrac``，新旧写法撞同一指纹（第 50 条）。
+    """
+
+    GOLDEN_SOURCE = r"$\frac{1}{2+\frac{1}{3+\frac{1}{4}}}$"
+    GOLDEN_EXPECT = r"$\cfrac{1}{2+\cfrac{1}{3+\cfrac{1}{4}}}$"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name) / "data"
+        self.data.mkdir()
+        self._old = os.environ.get("JZO_DATA_DIR")
+        os.environ["JZO_DATA_DIR"] = str(self.data)
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("JZO_DATA_DIR", None)
+        else:
+            os.environ["JZO_DATA_DIR"] = self._old
+        self.tmp.cleanup()
+
+    def test_01_golden_case_frac_chain_becomes_cfrac(self) -> None:
+        r"""金串：三层 ``\frac`` → 三层 ``\cfrac``，写库入口与归一入口同一个结果。"""
+        self.assertEqual(question_parser.normalize_latex(self.GOLDEN_SOURCE),
+                         self.GOLDEN_EXPECT)
+        self.assertEqual(question_parser.clean_dirty_latex(self.GOLDEN_SOURCE)["text"],
+                         self.GOLDEN_EXPECT)
+
+    def test_02_idempotent(self) -> None:
+        once = question_parser.normalize_latex(self.GOLDEN_SOURCE)
+        self.assertEqual(question_parser.normalize_latex(once), once)
+        ten = self.GOLDEN_SOURCE
+        for _ in range(10):
+            ten = question_parser.normalize_latex(ten)
+        self.assertEqual(ten, once)
+        cleaned = question_parser.clean_dirty_latex(self.GOLDEN_SOURCE)["text"]
+        self.assertEqual(question_parser.clean_dirty_latex(cleaned)["text"], cleaned)
+        self.assertFalse(question_parser.clean_dirty_latex(cleaned)["changed"])
+
+    def test_03_plain_fractions_stay_plain(self) -> None:
+        r"""反例：普通分式不许被改成 ``\cfrac``（``\frac`` 仍按既有字典收敛成 ``\dfrac``）。"""
+        self.assertEqual(question_parser.normalize_latex(r"$\frac{a}{b}$"), r"$\dfrac{a}{b}$")
+        self.assertEqual(question_parser.normalize_latex(r"$\dfrac{a}{b}$"), r"$\dfrac{a}{b}$")
+        self.assertEqual(question_parser.normalize_latex(r"$\frac{1}{2}+\frac{3}{4}$"),
+                         r"$\dfrac{1}{2}+\dfrac{3}{4}$")
+        for source in (r"$\frac{a}{b}$", r"$\dfrac{a}{b}$", r"$\frac{1}{2}+\frac{3}{4}$"):
+            self.assertNotIn("cfrac", question_parser.normalize_latex(source), source)
+
+    def test_04_nested_chain_changes_every_layer_not_only_outer(self) -> None:
+        r"""「分数套分数」整条链逐层改：外层与内层都是 ``\cfrac``，不是只改外层。"""
+        self.assertEqual(question_parser.normalize_latex(r"$\frac{a}{b+\frac{c}{d}}$"),
+                         r"$\cfrac{a}{b+\cfrac{c}{d}}$")
+
+    def test_05_dfrac_outer_with_plain_inner_is_not_a_chain(self) -> None:
+        r"""外层 ``\dfrac`` 本来就大：内层孤立 ``\frac`` 不构成链，规则不碰；既有字典照常收敛内层。"""
+        source = r"$\dfrac{1}{2+\frac{1}{3}}$"
+        self.assertEqual(cfrac_norm.promote(source), source)
+        promoted = question_parser.normalize_latex(source)
+        self.assertEqual(promoted, r"$\dfrac{1}{2+\dfrac{1}{3}}$")
+        self.assertNotIn("cfrac", promoted)
+        self.assertEqual(cfrac_norm.promote(r"$\dfrac{\dfrac{1}{2}}{3}$"),
+                         r"$\dfrac{\dfrac{1}{2}}{3}$")
+
+    def test_06_tfrac_is_not_converted_to_cfrac(self) -> None:
+        r"""``\tfrac`` 不归本规则管：一个 ``\cfrac`` 都不许冒出来。"""
+        source = r"$\tfrac{1}{2+\tfrac{1}{3}}$"
+        self.assertEqual(cfrac_norm.promote(source), source)
+        self.assertNotIn("cfrac", cfrac_norm.promote(source))
+
+    def test_07_text_group_and_prose_are_untouched(self) -> None:
+        r"""``\text{}`` 组内与数学段外的裸命令原样——与写法字典「只在数学段内改」同口径。"""
+        quoted = r"$\text{\frac{a}{b+\frac{c}{d}}}$"
+        self.assertEqual(cfrac_norm.promote(quoted), quoted)
+        bare = r"\frac{1}{2+\frac{1}{3}}"
+        self.assertEqual(cfrac_norm.promote(bare), bare)
+        self.assertEqual(question_parser.normalize_latex(bare), bare)
+
+    def test_08_compare_treats_cfrac_as_dfrac(self) -> None:
+        r"""第 50 条：比对态 ``\cfrac`` 视同 ``\dfrac``，新旧写法不拆成两道题。"""
+        chain_cfrac = r"$\cfrac{1}{2+\cfrac{1}{3}}$"
+        chain_dfrac = r"$\dfrac{1}{2+\dfrac{1}{3}}$"
+        self.assertEqual(latex_compare.normalize_for_compare(chain_cfrac)["text"],
+                         latex_compare.normalize_for_compare(chain_dfrac)["text"])
+        self.assertEqual(
+            latex_compare.normalize_for_compare(
+                question_parser.normalize_latex(r"$\frac{1}{2+\frac{1}{3}}$"))["text"],
+            latex_compare.normalize_for_compare(chain_dfrac)["text"])
+        self.assertIn("cfrac", latex_compare.normalize_for_compare(chain_cfrac)["rules"])
+
+    def test_09_write_keeps_cfrac(self) -> None:
+        r"""写库态不许把 ``\cfrac`` 折回 ``\dfrac``：清晰优先，允许撑高行距。"""
+        self.assertEqual(latex_style_dict.clean_for_write(self.GOLDEN_EXPECT)["text"],
+                         self.GOLDEN_EXPECT)
+
+    def test_10_recognition_output_is_promoted_too(self) -> None:
+        """识别回填出口（AI/OCR 写公式）走同一条规则，预览里不再出现缩字号链。"""
+        result = question_text.clean_recognized_text(self.GOLDEN_SOURCE, "solution", "解析")
+        self.assertEqual(result["text"], self.GOLDEN_EXPECT)
+        self.assertIn("cfrac", result["rules"])
+
+
 if __name__ == "__main__":
     unittest.main()
+

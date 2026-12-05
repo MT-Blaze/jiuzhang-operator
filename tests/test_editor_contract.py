@@ -385,17 +385,18 @@ class EditorTopBarAndAlignmentTest(unittest.TestCase):
             at = canvas.index(f'id="{node_id}"')
             self.assertIn('class="ed-sr"', canvas[max(0, at - 60):at], f"{node_id} 必须 sr-only")
         # 画布上方一根毛的按钮都不留：返回列表已搬进辅助栏顶部死锁区。
-        # 画布内只许剩收集筐的【🚀 开始解析】、批次列表右上角的【API 配置】【模型配置】、
-        # 源码栏头部的【添加配图】与【重新切题】——各是建批次、任务配置、
-        # 模型就绪体检、插配图、重切原卷的唯一入口。
+        # 画布内只许剩收集筐的【🚀 开始解析】、批次列表右上角的【模型配置】【API 配置】、
+        # 源码栏头部的【添加配图】与【重新切题】——各是建批次、任务配置、模型就绪体检、
+        # 插配图、重切原卷的唯一入口。纸面预览已整块移除（2026-12-04 用户拍板）。
         # 一键剔除弹窗的按钮不算工具条：它平时 hidden，只在老师点「剔除重复」后出现。
         plain_canvas = (canvas[:canvas.index('id="epBatchPurgeModal"')]
                         + canvas[canvas.index('id="edToast"'):])
         self.assertEqual(plain_canvas.count("<button"), 5,
-                         "画布内只许剩【API 配置】【模型配置】【开始解析】【添加配图】【重新切题】")
+                         "画布内只许剩【模型配置】【API 配置】【开始解析】【添加配图】【重新切题】")
         self.assertIn('id="edLayoutEngine"', plain_canvas)
         self.assertIn('id="edRecognizeEngine"', plain_canvas)
         self.assertNotIn('id="edRouteChannels"', canvas, "四通道按钮已换双下拉框")
+        self.assertNotIn('id="edPaperToggle"', canvas, "纸面预览已整块移除，画布内不许再有开关")
         self.assertIn('id="epAiConfigList"', plain_canvas)
         self.assertIn('id="epModelConfigList"', plain_canvas)
         self.assertIn('id="edAddIllustration"', plain_canvas)
@@ -613,29 +614,121 @@ class EditorSourceContractTest(unittest.TestCase):
         """AGENTS §6：后行断言会让旧浏览器整份脚本报语法错。"""
         self.assertNotIn("(?<", read("plugin.js"))
 
-
-class EditorMetaStripContractTest(unittest.TestCase):
-    """渲染栏每道题顶部的只读信息条：待审进度 / 原卷题号 / 题型 / 难度。"""
-
-    def test_01_strip_is_read_only_and_carries_three_facts(self) -> None:
-        html = read("index.html")
-        self.assertIn('<script src="ui_meta_strip.js"></script>', html)
+    def test_08_multi_choice_type_uses_title_then_answer_letters(self) -> None:
+        """题型双重判定：标题里有「多选」就按多选；标题缺失时看答案字母数。"""
         js = read("plugin.js")
-        self.assertIn("metaStrip: uiMetaStrip", js, "只读条没接进三栏渲染模块")
+        self.assertIn("var MULTI_TITLE_RE = /多项选择|多选题|多项符合题目要求|有多项符合|（多选）|", js)
+        self.assertIn("result.multi = stemSaysMulti(result.stem)", js)
+        self.assertIn("if (result.hasChoices && !result.multi"
+                      " && answerLetterCount(result.answer) >= 2) {", js)
+        self.assertIn("result.multi = true", js)
+        save = read("core_save.js")
+        self.assertIn('if (type === "single_choice" && parsed.type === "multiple_choice") '
+                      'type = "multiple_choice";', save)
+        self.assertIn("lettersFrom(parsed.answer, type)", save)
+
+
+class EditorQMetaTableTest(unittest.TestCase):
+    """题块顶部的元数据表（2026-12-04 用户拍板）：九个字段就地改，整张表吸在题块顶部。
+
+    取代旧的只读信息条（ui_meta_strip.js）：题目级元数据已从辅助栏搬进画布题块，
+    表格吸顶跟随、点值就地改、候选懒挂载；辅助栏只留批次公共元数据。
+    """
+
+    def test_01_the_table_is_rendered_at_the_top_of_every_block(self) -> None:
+        html = read("index.html")
+        self.assertIn('<script src="ui_q_meta.js"></script>', html, "元数据表脚本必须被加载")
+        self.assertNotIn('<script src="ui_meta_strip.js"></script>', html,
+                         "旧只读条已停用：加载它只会多一份死代码")
+        js = read("ui_columns.js")
+        self.assertIn("global.JzoEditorQMeta ? global.JzoEditorQMeta.create({", js,
+                      "元数据表没接进三栏渲染模块")
         block = fn_body(js, "renderQuestionBlock")
         self.assertIn(
-            "block.appendChild(\n      metaStrip.render(item, index, parsed, meta, state.items.length))",
-            block, "只读条必须排在每一题最上方，并带上本批总数")
-        strip = read("ui_meta_strip.js")
-        self.assertNotIn("addEventListener", strip, "只读卡片不许挂任何点击/键盘事件")
-        self.assertIn('(index + 1) + " / "', strip, "第一格要报池内进度")
-        self.assertIn('" (原卷第" + no + "题)"', strip, "原卷题号只从私有元数据读")
-        self.assertIn("TYPE_LABELS[type]", strip)
-        self.assertNotIn("scoreText", strip, "题库已去掉分值，只读条不许再画")
-        self.assertNotIn("data.score", strip, "题库已去掉分值，只读条不许再读")
-        self.assertIn('difficulty ? (DIFFICULTY_LABELS[difficulty] || difficulty) : "—"', strip,
-                      "字典没到就显示占位，只有字典里有的 code 才显示名称")
-        self.assertIn('strip.setAttribute("role", "note")', strip)
+            "block.appendChild(\n      qMeta.render(item, index, parsed, meta, state.items.length))",
+            block, "元数据表必须排在每一题最上方，并带上本批总数")
+        table = read("ui_q_meta.js")
+        for label in ("题号", "题型", "难度", "模块", "知识点"):
+            self.assertIn('label: "%s"' % label, table, f"元数据表缺字段 {label}")
+        # 2026-12-04 用户定稿：卷别 / 问法 / 共几问 / 第几问 整项删除。
+        for gone in ("考点", "标签", "场景", "卷别", "问法", "共几问", "第几问"):
+            self.assertNotIn('label: "%s"' % gone, table, f"{gone} 已废弃，元数据表里不许再出现")
+        self.assertNotIn("volume_code", table)
+        self.assertNotIn("sub_count", table, "共几问整项删除")
+        self.assertNotIn("ordinal", table, "第几问整项删除")
+        self.assertNotIn("prompt", table, "问法整列删除")
+
+    def test_01d_knowledge_is_a_capsule_row_with_a_trailing_ghost(self) -> None:
+        """知识点（定稿）：每个知识点一颗胶囊，末尾永远跟一颗空胶囊「+ 知识点」；
+        删掉某个胶囊后空胶囊仍在；候选点开才拉。"""
+        table = read("ui_q_meta.js")
+        self.assertIn('var GHOST_TEXT = "+ 知识点";', table)
+        self.assertIn("function appendGhost(chips, cell, index, item)", table)
+        self.assertIn("chips.appendChild(ghost);", table)
+        paint = table[table.index("function paintKnowledge(chips, cell, index, item)"):]
+        paint = paint[:paint.index("// ---------- 单值字段")]
+        self.assertIn("ids.forEach(function (id) { buildChip(", paint)
+        self.assertIn("appendGhost(chips, cell, index, item);", paint,
+                      "空胶囊必须最后再补一颗：有值没值都在")
+        drop = table[table.index("function dropPoint("):table.index("function addPoint(")]
+        self.assertNotIn("removeChild(chips)", drop, "删一个知识点不许把整串（含空胶囊）拆掉")
+        self.assertIn("function openKnowledge(chips, cell, index, item)", table)
+        self.assertIn('hostCall("bank.engine_knowledge"', table)
+        css = read("plugin.css")
+        ghost = css_rule(css, ".ed-q-meta-ghost")
+        self.assertIn("border: 1px dashed #c9c6bf", ghost, "空胶囊是虚线")
+        self.assertIn("border-radius: 999px", ghost)
+
+    def test_01c_capsules_show_value_or_the_field_name_as_placeholder(self) -> None:
+        """胶囊样式（2026-12-04 用户二次拍板）：有值显值，没值显字段名当灰提示；
+        绝不画「字段名：值」那种标签对。"""
+        table = read("ui_q_meta.js")
+        self.assertIn("button.textContent = empty ? field.label : shown;", table)
+        self.assertIn('return field.numbered ? "第 " + value + " 题" : value;', table,
+                      "题号要显示成「第 2 题」，不是裸数字")
+        self.assertNotIn('el("span", "ed-q-meta-k"', table, "标签对样式已撤除")
+        css = read("plugin.css")
+        capsule = css_rule(css, ".ed-q-meta-v")
+        self.assertIn("border-radius: 999px", capsule, "值必须做成胶囊")
+        self.assertIn("background: #fff", capsule)
+        empty = css_rule(css, '.ed-q-meta-v[data-empty="true"]')
+        self.assertIn("border-style: dashed", empty, "空值态是虚线胶囊")
+        self.assertIn("color: #a3a09a", empty, "空值态用灰字提示")
+        self.assertNotIn("\n.ed-q-meta-k {", css, "键值对里的字段名样式连规则一起撤除")
+
+    def test_01b_every_cell_is_keyboard_editable_in_place(self) -> None:
+        """点值 → 就地变控件（文本框 / 下拉 / 知识点搜索），失焦或回车写回草稿。"""
+        table = read("ui_q_meta.js")
+        self.assertIn('el("button", "ed-q-meta-v")', table, "值必须是一颗可聚焦的按钮")
+        self.assertIn("button.addEventListener(\"click\", function () { beginEdit(", table,
+                      "点值才进编辑态：候选控件不许常驻")
+        self.assertIn("function beginEdit(cell, field, index, item)", table)
+        self.assertIn("document.createElement(\"select\")", table, "题型/难度/模块用下拉")
+        self.assertIn('global.JzoEditorMetaCombo.create({', table,
+                      "知识点候选复用现有的模糊搜索实现")
+        self.assertIn('hostCall("bank.engine_knowledge"', table, "知识点候选来自引擎字典")
+        self.assertIn("function commit(cell, field, index, item, raw)", table, "改动只有一个出口")
+        self.assertIn("writeMeta(item, patch)", table, "改动写回宿主代持的元数据草稿")
+        self.assertIn('if (key === "Enter") { event.preventDefault(); input.blur(); }', table)
+        save = read("core_save.js")
+        self.assertIn("function applyMetaPatch(item, patch)", save,
+                      "写回必须先读最新草稿再合并，不许拿半份快照覆盖")
+        self.assertIn("return loadMetaDraft().then(function () {", fn_body(save, "applyMetaPatch"))
+        self.assertIn("saveMetaDraft();", fn_body(save, "applyMetaPatch"))
+
+    def test_01c_editing_marks_the_question_dirty(self) -> None:
+        """改一格元数据 = 这一题有未保存改动：沿用「当前第 N 题…未改动/已改动」那条话术。"""
+        js = read("ui_columns.js")
+        dirty = fn_body(js, "markMetaDirty")
+        self.assertIn("item.dirty = true;", dirty)
+        self.assertIn("markDirty();", dirty)
+        self.assertIn("queueWorklistSave();", dirty)
+        self.assertIn("publishSelectionSoon();", dirty,
+                      "脏标记必须推给辅助栏，那句「已改动」才不会骗人")
+        self.assertIn("onEdited: function (index) { return markMetaDirty(index); }", js)
+        panel = read("ui_panel.js")
+        self.assertIn('(sel.dirty ? "有未保存改动" : "未改动")', panel,
+                      "辅助栏仍要报这一题改没改")
 
     def test_01b_difficulty_names_come_from_the_engine_dictionary(self) -> None:
         """难度只剩一个真源：dict_difficulties；本地不许留任何名称、兜底或 L1–L5 写死表。"""
@@ -693,22 +786,46 @@ class EditorMetaStripContractTest(unittest.TestCase):
         self.assertNotIn('el("span", "ed-num"', js, "渲染区不许自增序号")
         self.assertNotIn(".ed-q-stem .ed-num", read("plugin.css"), "自增序号的样式一并下架")
 
-    def test_02_strip_stays_visually_subordinate(self) -> None:
+    def test_02_the_table_sticks_to_the_top_of_the_render_pane(self) -> None:
+        """吸顶三件套：position: sticky + top: 0 + 不透明背景（公式不许从表格底下透上来）。"""
         css = read("plugin.css")
-        strip = css_rule(css, ".ed-q-meta")
-        self.assertLessEqual(_px(strip, "font-size"), 12, "元数据条字号必须小于正文")
-        self.assertIn("var(--ink-soft)", strip, "元数据条要用弱化字色")
-        self.assertIn("background: #f1f0ec", strip, "元数据条要浅灰底")
-        self.assertLess(_px(strip, "font-size"), _px(css_rule(css, ".ed-q-stem"), "font-size"))
-        self.assertIn(".ed-q-meta-item + .ed-q-meta-item::before", css,
-                      "多项之间要有轻分隔")
+        table = css_rule(css, ".ed-q-meta")
+        self.assertIn("position: sticky", table, "表格必须吸在题块顶部")
+        self.assertIn("top: 0", table, "吸附线就是渲染栏上沿")
+        self.assertLessEqual(_px(table, "font-size"), 12, "元数据表字号必须小于正文")
+        self.assertLess(_px(table, "font-size"), _px(css_rule(css, ".ed-q-stem"), "font-size"))
+        self.assertIn("background: #f4f3ef", table, "底色必须不透明：滚动时下面的公式不能透上来")
+        self.assertIn("z-index: 8", table, "吸附时要盖住题块正文")
+        self.assertIn("margin: -14px -18px 10px", table, "负外边距吃掉题块内边距，吸附时铺满整宽")
+        self.assertIn("border-bottom: 1px solid var(--line-strong)", table)
+        html = read("index.html")
+        self.assertIn('<link rel="stylesheet" href="layout_q_meta.css">', html,
+                      "元数据表的样式按域单独成一份，必须被加载")
+        self.assertIn(".ed-q-meta-cell[data-editing=\"true\"]", css,
+                      "编辑态要有明显的底色/描边反馈")
+        self.assertIn("box-shadow: inset 0 0 0 1px #c9a227", css)
 
-    def test_03_meta_edits_repaint_the_strip(self) -> None:
-        js = read("plugin.js")
-        self.assertIn("paintMetaStrip: uiColumns.refreshMetaStrip", js)
+    def test_03_picking_a_value_only_builds_candidates_on_demand(self) -> None:
+        """一屏二十题：候选控件点击时才造，渲染时不挂任何下拉/候选。"""
+        table = read("ui_q_meta.js")
+        start = table.index("function render(item, index, parsed, meta, total)")
+        render = table[start:table.index("\n    return {", start)]
+        for forbidden in ('createElement("select")', "JzoEditorMetaCombo", "engine_knowledge"):
+            self.assertNotIn(forbidden, render, "渲染阶段不许挂候选：" + forbidden)
+        self.assertIn("function beginEdit(cell, field, index, item)", table)
+        self.assertIn("function buildSelect(cell, field, meta)", table)
+        self.assertIn("function openKnowledge(chips, cell, index, item)", table,
+                      "知识点输入框与候选点空胶囊时才造")
+
+    def test_04_meta_edits_keep_the_render_row_in_step(self) -> None:
+        """改完一格只换这一格，不重排整行、不抢正在编辑的焦点。"""
+        js = read("ui_columns.js")
+        refresh = fn_body(js, "refreshQMeta")
+        self.assertIn('holder.querySelector(".ed-q-meta")', refresh)
+        self.assertIn("holder.replaceChild(next, old)", refresh)
         panel = read("ui_panel.js")
-        self.assertIn("paintMetaStrip(Number(panel.selection.index) || 0)", panel,
-                      "辅助栏改分值/难度后只读条要跟着换字")
+        self.assertNotIn("paintMetaStrip", panel,
+                         "题目级字段已搬进画布：辅助栏不再回灌题卡顶部的条")
 
 
 class EditorHostCallTest(unittest.TestCase):
@@ -735,7 +852,7 @@ class EditorHostCallTest(unittest.TestCase):
     def test_02b_save_payload_never_carries_id_or_meta_override(self) -> None:
         """id / meta 由底座签发：插件只交正文与元数据，撞到 409 也要如实报给老师。"""
         js = read("plugin.js")
-        save = js[js.index("function saveItem("):js.index("  /** 入库后的回显")]
+        save = js[js.index("function saveItem("):js.index("  /** 保存后的回显")]
         self.assertIn("payload = { question: doc }", save)
         self.assertIn("if (updating) payload.id = item.savedId;", save)
         self.assertNotIn("payload.sources", save, "带 sources 会把一题多卷的原卷清单整组覆盖掉")
@@ -802,70 +919,136 @@ class EditorHostCallTest(unittest.TestCase):
 
 
 class EditorPanelTest(unittest.TestCase):
-    """军令 #23 阶段 2–3 的验收面：辅助栏只有元数据表单 + AI 帮改 + 审核动作。"""
+    """军令 #23 阶段 2–3 的验收面：辅助栏只有元数据表单 + 审核动作。
 
-    def test_01_panel_carries_view_controls_status_metadata_and_actions(self) -> None:
+    「AI 帮改」面板已由用户拍板整块下架（2026-12-04）：指令框、发送/清洗/采用/放弃
+    与改写预览都不得回来；其余面板照旧。"""
+
+    def test_01_panel_carries_view_controls_status_and_batch_metadata(self) -> None:
+        """2026-12-04 用户拍板：题目级元数据整块搬进画布题块，辅助栏只剩视图控制 +
+        状态话术 + 批次公共元数据 + 整批动作。"""
         panel = panel_only(read("index.html"))
         for node_id in ("epFmtLatex", "epFmtBoxed", "epSwap", "epViewNote",
                         "epProgress", "epStatus", "epConfidence",
-                        "epType", "epDifficulty",
-                        "epQuestionNo", "epTags", "epMounted",
-                        "epAiField", "epAiAsk", "epAiSend", "epAiClean",
-                        "epAiState", "epAiNote", "epAiPreview", "epAiApply", "epAiDiscard",
-                        "epApprove", "epStash", "epDelete",
+                        "epMessage", "epMetrics",
                         "epDupWarn", "epDupInspect", "epDupOverwrite",
                         "epDupMerge", "epDupAbandon",
-                        "epDelModal", "epDelCancel", "epDelOk",
-                        "epMessage", "epMetrics"):
+                        "epDelModal", "epDelCancel", "epDelOk"):
             self.assertIn(f'id="{node_id}"', panel, f"辅助栏缺少 {node_id}")
+        for gone in ("epQuestionNo", "epType", "epDifficulty", "epModule",
+                     "epVolumeCode", "epSubCount", "epOrdinal", "epPrompt",
+                     "epMountedKnowledge", "epGhostKnowledgeMenu", "epTypeNote",
+                     "epApprove", "epDelete", "epHeadActs", "epHeadGrid"):
+            self.assertNotIn(f'id="{gone}"', panel,
+                             f"题目级元数据已搬进画布题块，辅助栏不许再留 {gone}")
+        for gone in ("epAiSec", "epAiFold", "epAiFoldBody", "epAiField", "epAiAsk",
+                     "epAiSend", "epAiClean", "epAiState", "epAiNote", "epAiPreview",
+                     "epAiApply", "epAiDiscard", "epCleanBox", "epCleanSummary",
+                     "epCleanApplyStem", "epCleanDropStem",
+                     "epCleanApplySolution", "epCleanDropSolution"):
+            self.assertNotIn(f'id="{gone}"', panel, f"AI 帮改面板已整块下架：{gone}")
         canvas = canvas_only(read("index.html"))
         self.assertNotIn("epFmtLatex", canvas, "视图切换只活在辅助栏，画布内不许重开一套")
 
     def test_02_panel_never_carries_source_or_preview(self) -> None:
         """铁律：整段源码只在中栏、渲染只在中栏右邻。
 
-        辅助栏只许一只 textarea：AI 指令；答案与解析面板已整块下架。
+        辅助栏连 AI 指令框也没有了——「AI 帮改」下架后，这帧只许留卷名这一个
+        textarea（2026-12-05：卷名改成自动折行的一段文字，不用 textarea 就会截断）。
         """
         panel = panel_only(read("index.html"))
-        self.assertEqual(panel.count("<textarea"), 1, "辅助栏只许 AI 指令这一只 textarea")
-        tags = []
-        cursor = 0
-        while True:
-            at = panel.find("<textarea", cursor)
-            if at < 0:
-                break
-            tags.append(panel[at:panel.index(">", at)])
-            cursor = at + 1
-        for node_id in ("epAiAsk",):
-            self.assertTrue(any(f'id="{node_id}"' in tag for tag in tags),
-                            f"缺少 {node_id} 这只字段框")
-        for gone in ("epAnswerInput", "epAnalysisInput", "epAnswerSec"):
+        textareas = re.findall(r"<textarea[^>]*>", panel)
+        self.assertEqual(len(textareas), 1, "辅助栏只许卷名这一个 textarea")
+        self.assertIn('id="epSrcName"', textareas[0], "唯一的 textarea 是卷名")
+        for gone in ("epAiAsk", "epAnswerInput", "epAnalysisInput", "epAnswerSec"):
             self.assertNotIn(gone, panel, f"答案与解析面板已下架：{gone}")
         for forbidden in ("edSourceBody", "edRenderBody", "edQBlock", "mathjax",
                           "ed-src-area", "ed-box-area"):
             self.assertNotIn(forbidden, panel, f"辅助栏越界放了 {forbidden}")
 
-    def test_03_review_actions_are_the_three_real_buttons(self) -> None:
-        """军令 #24：审核动作真接上中转站了——就三颗钮，且都必须真的绑上点击。"""
+    def test_03_single_question_actions_live_in_the_block_now(self) -> None:
+        """2026-12-04 用户拍板：单题入库 / 单题删除搬进画布题块元数据表的右端。
+
+        按钮在画布、动作仍在辅助栏：画布只发 editor.batch_review 的 approve_one / delete_one，
+        写库、查重红字与删除二次确认全在辅助栏那一帧执行。
+        """
         panel = panel_only(read("index.html"))
-        for node_id in ("epApprove", "epStash", "epDelete"):
-            self.assertIn(f'id="{node_id}"', panel, f"缺少审核动作 {node_id}")
+        self.assertNotIn('id="epStash"', panel,
+                         "存为待审已撤除：待审本来就是新题的默认状态")
         for legacy in ("epSave", "epVariant", "epPass", "epReject", "epSkip"):
             self.assertNotIn(f'id="{legacy}"', panel,
                              f"{legacy} 已随审核台接管退场")
+        self.assertIn('id="epDelModal"', panel, "删除的二次确认仍住辅助栏")
+        table = read("ui_q_meta.js")
+        self.assertIn('el("button", "ed-q-meta-act", "保存")', table, "行内按钮口径统一为【保存】")
+        self.assertIn('el("button", "ed-q-meta-act is-danger", "删除")', table, "行内按钮口径统一为【删除】")
+        for gone in ("单题入库", "单题删除", "彻底删除"):
+            self.assertNotIn(gone, table, f"旧台账口径已废：{gone}")
+        self.assertIn('request("approve_one", index, { meta: metaFor ? metaFor(item, {}) : {} });',
+                      table)
+        self.assertIn('request("delete_one", index, null);', table)
+        self.assertIn('publish("editor.batch_review", payload);', table,
+                      "走既有的 editor.batch_review 主题，不另开新主题")
+        protocol = read("core_protocol.js")
+        self.assertIn('reviewPayload.action === "approve_one"', protocol)
+        self.assertIn('reviewPayload.action === "delete_one"', protocol)
         js = read("plugin.js")
-        activation = fn_body(js, "activatePanel")
-        for bound in ('panelApproveEl.addEventListener("click"',
-                      'panelStashEl.addEventListener("click", onStash)',
-                      'panelDeleteEl.addEventListener("click", onDelete)'):
-            self.assertIn(bound, activation, f"辅助栏没绑上 {bound}")
+        self.assertIn("onCanvasApproveOne: uiApprove.onApproveFromCanvas,", js)
+        self.assertIn("onCanvasDeleteOne: uiApprove.onDeleteFromCanvas,", js)
+        approve = read("ui_approve.js")
+        self.assertIn("function onApproveFromCanvas(payload)", approve)
+        self.assertIn("function onDeleteFromCanvas(payload)", approve)
+        self.assertIn("画布与辅助栏不同步", approve,
+                      "两帧对不上题号时必须拒绝，不许把这一题写成另一题")
 
-    def test_03b_single_approve_button_is_named_single(self) -> None:
-        """底栏四颗钮分工不变：【单题入库】与【全部入库】成对，旧名【存入主库】只许留在回执话术里。"""
+    def test_03c_the_foot_bar_keeps_only_the_two_batch_buttons(self) -> None:
+        """2026-12-04 用户拍板：底栏只留【全部入库】与【批量解析】。
+
+        单题入库 / 单题删除搬进题目面板最底下；【批量 AI 识别全卷】与【批量解析】
+        职责重复，一并撤除——识别功能本身没删，画布上那两个引擎下拉与上传解析
+        路径照旧是识别入口。
+        """
         panel = panel_only(read("index.html"))
-        self.assertIn('id="epApprove">单题入库</button>', panel)
-        self.assertNotIn('id="epApprove">存入主库</button>', panel,
-                         "按钮文案已统一为【单题入库】，不许新旧两名并存")
+        foot = panel[panel.index('id="epDock"'):panel.index('id="epDelModal"')]
+        row = foot[foot.index('class="ep-foot-row ep-foot-actions"'):]
+        row = row[:row.index("</div>")]
+        self.assertEqual(re.findall(r"<button[^>]*>([^<]*)</button>", row),
+                         ["全部保存", "批量解析"],
+                         "底栏只许这两颗整批动作：全部保存 / 批量解析")
+        for gone in ("epStash", "epAiBatch"):
+            self.assertNotIn(f'id="{gone}"', panel, f"{gone} 已随本次重排撤除")
+        canvas = canvas_only(read("index.html"))
+        for still in ("edRecognizeEngine", "edLayoutEngine", "edBasketGo"):
+            self.assertIn(f'id="{still}"', canvas,
+                          f"识别入口不许连功能一起删掉：{still}")
+        # 单题两钮已搬进画布题块：辅助栏这一帧不许再摆一份，免得两处都能点。
+        self.assertNotIn('id="epHeadActs"', panel)
+        self.assertNotIn('id="epApprove"', panel)
+        self.assertNotIn('id="epDelete"', panel)
+        # 改名不动接口：【批量解析】仍发原来那条 ai_batch_solve 令
+        copilot = read("ui_ai_copilot.js")
+        self.assertIn('wireBatchButton(document.getElementById("epAiBatchSolve"), "ai_batch_solve"',
+                      copilot, "按钮改了文案，发令分支必须原样保留")
+        css = read("plugin.css")
+        danger = css_rule(css, ".ep-btn.ep-btn-outline-danger")
+        self.assertIn("color: var(--danger)", danger)
+        self.assertIn("background: transparent", danger)
+        self.assertIn("border-color: var(--danger)", danger)
+        self.assertNotIn("background: var(--danger)", danger,
+                         "旁边就是入库，实心红太容易误点")
+        acts_rule = css_rule(css, ".ed-q-meta-act.is-danger")
+        self.assertIn("border-color: var(--danger)", acts_rule,
+                      "题块里的【单题删除】同样只描边")
+        # 删除必须先问一句：点钮只开确认框，真删押在确认那一支
+        js = read("plugin.js")
+        ask = fn_body(js, "onDelete")
+        self.assertIn('document.getElementById("epDelTitle")', ask)
+        self.assertIn('"删除第 " + number + " 题？"', ask)
+        self.assertIn("openModal(delModalEl)", ask)
+        self.assertNotIn('hostCall("pending.delete"', ask,
+                         "点一下直接删就绕过了二次确认")
+        self.assertIn('hostCall("pending.delete"', fn_body(js, "onDeleteConfirm"))
+        self.assertIn('id="epDelOk">确认删除</button>', panel)
 
     def test_04_confidence_is_marked_as_placeholder(self) -> None:
         """置信度来自识别引擎，本期只有假数据：文案必须自己承认是占位。"""
@@ -933,30 +1116,40 @@ class EditorPanelTest(unittest.TestCase):
         js = read("plugin.js")
         check = js[js.index("function validateForSave("):js.index("  function saveItem(")]
         for required in ("parsed.errors", "doc.stem", "choice_keys", "STEM_MAX",
-                         "meta.year", "EXAM_POINT_LIMIT"):
+                         "meta.year", "moduleCodeOf"):
             self.assertIn(required, check, f"保存前校验缺少 {required}")
         self.assertIn("单选题答案只能有一个字母", check)
         self.assertIn("多选题答案至少两个字母", check)
         self.assertIn("return problems", check)
 
     def test_09_topics_are_loaded_lazily_and_mount_is_capped(self) -> None:
-        """考点大纲树已下线（UI 极致瘦身令 2026-11-02）：懒加载只剩幽灵胶囊这一条路。"""
+        """旧大纲树已下线（UI 极致瘦身令 2026-11-02）：懒加载只剩幽灵胶囊这一条路。"""
         js = read("plugin.js")
         html = read("index.html")
         for gone in ("function topicNode(", "function loadChildren(",
                      "function loadTopicRoots(", 'id="epTopicTree"', ".ep-tree",
                      ".ep-topic-expander"):
-            self.assertNotIn(gone, js + html, f"{gone} 已随考点大纲树退场")
-        self.assertIn("ctx.hostCall(\"bank.engine_exam_points\", payload)", js,
-                      "考点候选直查引擎的 dim_exam_points，不再按层爬旧大纲")
+            self.assertNotIn(gone, js + html, f"{gone} 已随旧大纲树退场")
         self.assertIn("ctx.hostCall(\"bank.engine_knowledge\", payload)", js,
-                      "知识点候选同样来自引擎的 dim_knowledge_points")
+                      "知识点候选来自引擎的 dim_knowledge_points")
         self.assertIn("payload.subject_id = subjectId", js,
                       "候选必须按当前学科收口，不许混出别科条目")
-        self.assertIn("var EXAM_POINT_LIMIT = 8", js)
-        toggle = fn_body(js, "toggleExamPoint")
-        self.assertIn("ids.length >= EXAM_POINT_LIMIT", toggle, "挂载数量必须有上限")
+        self.assertIn("var POINT_LIMIT = 8", js)
+        toggle = fn_body(js, "toggleKnowledge")
+        self.assertIn("ids.length >= POINT_LIMIT", toggle, "挂载数量必须有上限")
         self.assertIn("先摘掉一个。", toggle)
+
+    def test_09b_the_lamp_no_longer_blocks_on_the_retired_exam_point_field(self) -> None:
+        """考点维度已废除（2026-12-04）：琥珀灯不许再以「没挂考点」判未清。
+
+        这条判据曾让【全部入库】永久拦死（B-001 实测旧判据 22/22 全拦）；
+        删掉后只按「源码没认全 / 公式占位」两项报灯。
+        """
+        amber = read("ui_amber.js")
+        for gone in ("exam_point_ids", "还没挂考点"):
+            self.assertNotIn(gone, amber, f"考点判据已退场：{gone}")
+        self.assertIn("源码尚未认全", amber)
+        self.assertIn("公式占位未清", amber)
 
     def test_10_meta_and_receipts_are_host_held_drafts(self) -> None:
         """插件侧绝不出现浏览器存储：元数据草稿与入库回执都交宿主代持。"""
@@ -1003,95 +1196,55 @@ class EditorPanelTest(unittest.TestCase):
         self.assertIn("var RECEIPT_RETRY_MAX = 4;", js)
 
 
-class EditorAiAssistTest(unittest.TestCase):
-    """军令 #23 阶段 3（AI 帮改档 1）：预览归面板，替换归老师那一下点击。
+class EditorAiAssistRemovedTest(unittest.TestCase):
+    """「AI 帮改」面板整块下架（2026-12-04 用户拍板）：改写入口与绑定都不许回来。
 
-    钉五条：可改字段只有题干段/解析段、采用门只认 ready、目标题靠 id 里的键回认、
-    空值/失败一律不许动源码、上下文不外泄私有数据与令牌。
+    保留的是另一条功能线：渲染栏的【AI识题】【AI解析】仍走 ui_ai_copilot.js，
+    规则清洗仍由命令通道复用；这里只钉「改写 / 采用 / 放弃 / 单题清洗」这条线已退场。
     """
 
-    def test_01_apply_ships_disabled_and_gated_on_ready(self) -> None:
+    AI_PANEL_IDS = ("epAiSec", "epAiFold", "epAiFoldBody", "epAiField", "epAiAsk",
+                    "epAiSend", "epAiClean", "epAiState", "epAiNote", "epAiPreview",
+                    "epAiApply", "epAiDiscard", "epCleanBox", "epCleanSummary",
+                    "epCleanApplyStem", "epCleanDropStem",
+                    "epCleanApplySolution", "epCleanDropSolution")
+
+    def test_01_panel_markup_is_gone(self) -> None:
         panel = panel_only(read("index.html"))
-        at = panel.index('id="epAiApply"')
-        tag = panel[at - 200:at + 200]
-        self.assertIn("disabled", tag, "【采用】出厂必须按不动")
-        self.assertIn('aria-disabled="true"', tag)
-        js = read("plugin.js")
-        self.assertIn('setEpEnabled(panelAiApplyEl, panel.ai.state === "ready"',
-                      fn_body(js, "renderAi"),
-                      "只有「待老师裁决」才允许采用")
+        self.assertNotIn("AI 帮改", panel)
+        for node_id in self.AI_PANEL_IDS:
+            self.assertNotIn(f'id="{node_id}"', panel, f"{node_id} 随 AI 帮改下架")
+        for label in ("发送改写请求", "采用并回填画布", "清洗当前题 LaTeX"):
+            self.assertNotIn(label, panel, f"按钮文案 {label} 不许回来")
 
-    def test_02_only_stem_and_solution_are_editable(self) -> None:
-        """选项与「答案：」行由格式宪法锁死：光标落在这两处，AI 就不许有目标字段。"""
-        js = read("plugin.js")
-        ranges = fn_body(js, "fieldRanges")
-        self.assertIn('envSpan(text, "choices", stem.bodyAt)', ranges, "题干段止于 choices")
-        self.assertIn("/^[ \\t]*答案\\s*[:：][^\\n]*\\n?/", ranges, "解析段跳过「答案：」首行")
-        caret = fn_body(js, "fieldAtOffset")
-        self.assertIn('return "";', caret, "段外一律判不出字段，不许fallback 到整题")
-        send = fn_body(js, "onAiSend")
-        self.assertIn("!caret.field", send, "没定位到可改字段就不许发请求")
+    def test_02_module_is_not_loaded_or_created(self) -> None:
+        html = read("index.html")
+        self.assertNotIn('src="ui_ai.js"', html, "ui_ai.js 已物理删除")
+        self.assertFalse((DIST / "ui_ai.js").exists(), "ui_ai.js 不许以任何形式回到盘上")
+        bundle = read("plugin.js")
+        self.assertNotIn("JzoEditorAi.create", bundle, "组合根不再创建 AI 帮改模块")
+        for entry in ("onAiSend", "onAiApply", "onAiDiscard", "cleanViaHost"):
+            self.assertNotIn(f"function {entry}(", bundle, f"{entry} 是 AI 帮改入口，不许回来")
 
-    def test_03_the_target_question_travels_inside_the_patch_id(self) -> None:
-        """宿主只把 {id, field, value} 广播给各帧，目标题只能编进 id 里回认。"""
-        js = read("plugin.js")
-        self.assertIn('("ai1-" + String(key == null ? "" : key).replace(/[^A-Za-z0-9_-]/g, "-")).slice(0, 80)',
-                      fn_body(js, "patchIdFor"), "id 必须宿主安全（不含点号）且不超 80")
-        canvas = fn_body(js, "applyAiPatch")
-        self.assertIn("AI 回填的目标不是当前题，源码没动", canvas)
-        panel_send = fn_body(js, "onAiApply")
-        self.assertIn("item.key !== panel.ai.key", panel_send,
-                      "面板换题后不许把上一题的改写发出去")
+    def test_03_the_kept_ai_line_is_untouched(self) -> None:
+        """别把另一条 AI 功能线误删：单题【AI识题】【AI解析】与批量识别仍在。
 
-    def test_04_empty_or_failed_replies_never_touch_the_source(self) -> None:
-        js = read("plugin.js")
-        send = fn_body(js, "onAiSend")
-        self.assertIn("!value", send, "模型回空串要判失败")
-        self.assertIn("画布源码没动", send)
-        self.assertIn("多半是回显", send, "宿主摊平时丢了 mock 标记：逐字相同要照实说是回显")
-        canvas = fn_body(js, "applyAiPatch")
-        self.assertIn("AI 回填缺字段或内容为空，源码没动", canvas)
-        self.assertIn("return false", canvas)
-
-    def test_05_the_model_gets_the_visible_fields_only(self) -> None:
-        """上桥的只有 type/difficulty/stem/options/answer/solution——与底座 build_refine_user_message 同口径。"""
-        js = read("plugin.js")
-        ctx = fn_body(js, "refineContext")
-        for key in ('type:', 'difficulty:', 'stem:', 'answer:', 'solution:', 'options:'):
-            self.assertIn(key, ctx, f"上下文缺 {key}")
-        for forbidden in ("extensions", "saved_id", "question_id", "token", "paper_title"):
-            self.assertNotIn(forbidden, ctx, f"{forbidden} 不许进模型上下文")
-        self.assertNotIn("innerHTML", fn_body(js, "renderAi"), "预览只走 textContent")
-
-    def test_06_slow_models_get_the_hosts_budget_not_twenty_seconds(self) -> None:
-        """宿主给模型 60s（stage.js 的 AGENT_TIMEOUT_MS）；插件按 20s 等会把慢回答误报成失败。"""
-        js = read("plugin.js")
-        self.assertIn("var AI_REQUEST_TIMEOUT_MS = 65000;", js)
-        self.assertIn("}, AI_REQUEST_TIMEOUT_MS).then(function (result) {", fn_body(js, "onAiSend"))
-        relay = js[js.index("function cleanViaHost"):]
-        self.assertNotIn("AI_REQUEST_TIMEOUT_MS", relay.split("\n  }\n")[0],
-                         "规则清洗不经过模型，按普通额度等就够")
-        stage = stage_source()
-        self.assertIn("var AGENT_TIMEOUT_MS = 60000;", stage)
-
-    def test_07_the_panel_never_renders_the_patch_itself(self) -> None:
-        """回填只有画布执行：面板收到自己发出的广播必须静默，否则一次采用改两遍。"""
-        js = read("plugin.js")
-        at = js.index('if (message.event === "editor.apply_patch") {')
-        block = js[at:js.index("return;", at) + len("return;")]
-        self.assertIn('state.slot === "stage.center"', block)
-
-    def test_08_ai_buttons_are_bound_and_the_caret_publishes(self) -> None:
-        js = read("plugin.js")
-        activation = fn_body(js, "activatePanel")
-        for bound in ('panelAiSendEl.addEventListener("click", onAiSend)',
-                      'panelAiCleanEl.addEventListener("click", cleanViaHost)',
-                      'panelAiApplyEl.addEventListener("click", onAiApply)',
-                      'panelAiAskEl.addEventListener("input", renderAi)'):
-            self.assertIn(bound, activation, f"辅助栏没绑上 {bound}")
-        cells = js[js.index("  function renderSourceCell("):js.index("  function renderBoxedCell(")]
-        self.assertEqual(cells.count('publishSelectionSoon'), 2,
-                         "格式一的源码框与格式二的题干/解析框都要把光标上桥，面板才知道改哪段")
+        那块 UI 的实现文件已由 ui_meta_strip.js 换成 ui_q_meta.js（元数据表搬进题块，
+        2026-12-04 用户拍板）：旧文件必须彻底退场，新文件必须真的被加载。
+        """
+        html = read("index.html")
+        self.assertIn('src="ui_ai_copilot.js"', html)
+        self.assertFalse((DIST / "ui_meta_strip.js").exists(),
+                         "ui_meta_strip.js 已被 ui_q_meta.js 取代，不许以任何形式回到盘上")
+        self.assertIn('<script src="ui_q_meta.js"></script>', html,
+                      "元数据表脚本必须被加载：那块 UI 的实现文件换成了 ui_q_meta.js")
+        table = read("ui_q_meta.js")
+        self.assertIn('"AI识题"', table)
+        self.assertIn('"AI解析"', table)
+        panel = panel_only(html)
+        self.assertNotIn('id="epAiBatch"', panel,
+                         "批量 AI 识别全卷已撤除：识别入口在画布那两个引擎下拉与上传解析路径上")
+        self.assertIn('id="epAiBatchSolve"', panel)
 
 
 class EditorBoxedFormatTest(unittest.TestCase):
@@ -1154,10 +1307,14 @@ class EditorBatchTest(unittest.TestCase):
         # 画布抬头大横条与它那颗回列表的钮一起撤干净
         for gone in ("edBatchBar", "edBackList"):
             self.assertNotIn(f'id="{gone}"', canvas, f"{gone} 已随画布抬头撤除")
-        # 返回列表与源码/卡片/互换同住工具栏，挤在同一行；工具栏排在公共元数据之上
+        # 返回列表与源码/卡片/互换同住工具栏，挤在同一行；工具栏排在公共元数据之上。
+        # 纸面预览已整块移除：头部只剩这四颗，不许再冒出第五颗。
         tools = panel[panel.index('id="epHeadTools"'):panel.index('id="epMetaSec"')]
         for node_id in ("epHeadTools", "epBackList", "epFmtLatex", "epFmtBoxed", "epSwap"):
             self.assertIn(f'id="{node_id}"', tools, f"辅助栏死锁区缺少 {node_id}")
+        self.assertEqual(tools.count("<button"), 4,
+                         "辅助栏头部只剩 返回列表/源码/卡片/布局")
+        self.assertNotIn("edPaperToggle", tools, "纸面预览已移除，头部不许再有开关")
         self.assertLess(panel.index('id="epHeadTools"'), panel.index('id="epHead"'),
                         "工具栏已上移到公共元数据之上，不再住在题目层里")
         foot = panel[panel.index('id="epDock"'):]
@@ -1183,7 +1340,7 @@ class EditorBatchTest(unittest.TestCase):
                              f"{gone} 已随批量提交退场")
 
     def test_02_the_three_review_buttons_are_the_only_write_paths(self) -> None:
-        """审核台只有三条出路：存主库、存待审、彻底删除。批量提交的口径整体撤除。"""
+        """审核台只有两条单题出路：单题入库、单题删除；整批走底栏【全部入库】。批量提交的口径整体撤除。"""
         js = read("plugin.js")
         for gone in ("saveAllDirty", "panelSaveAllDirty", "panelWorklistItems",
                      "patchPanelPool", "dirtyList"):
@@ -1405,7 +1562,7 @@ class EditorReviewDeskTest(unittest.TestCase):
         clear = fn_body(js, "clearQuestionState")
         for cleared in ('panelHeadNoEl.textContent = "批次概览"',
                         'panelQuestionNoEl.value = "";',
-                        'panelTagsEl.value = "";',
+                        'panelModuleEl.value = "";',
                         "setActionsEnabled(false);"):
             self.assertIn(cleared, clear, f"回列表没清掉 {cleared}")
         self.assertIn("setActionsEnabled(true);", fn_body(js, "applySelection"),
@@ -2170,16 +2327,20 @@ class EditorFixtureContractTest(unittest.TestCase):
 
 
 class EditorThreeSegmentPanelTest(unittest.TestCase):
-    """2026-11 辅助栏结构重构：工具栏 + 公共层折叠 + 私有层吸顶。"""
+    """辅助栏结构：工具栏（吸顶）+ 批次公共元数据（平铺）+ 当前题状态（平铺）。
 
-    def test_01_the_panel_stacks_tools_public_and_private_layers(self) -> None:
-        """工具栏 → 公共 → 题目依次排在滚动区，底部动作带固定。"""
+    2026-12-04 用户拍板：题目级元数据搬进画布题块，批次公共元数据取消吸顶与折叠，
+    整栏就是普通平铺——只剩下这两块加底部整批动作。
+    """
+
+    def test_01_the_panel_is_tools_plus_flat_batch_metadata(self) -> None:
+        """工具栏 → 公共 → 状态依次排在滚动区，底部动作带固定；后两块都不吸顶。"""
         panel = panel_only(read("index.html"))
-        for node_id in ("epHead", "epHeadNo", "epMetaSec", "epMetaFold",
-                        "epMetaSummary", "epMetaConfirm", "epDock", "epViewNote",
-                        "epHeadTools"):
+        for node_id in ("epHead", "epMetaSec", "epMetaConfirm", "epDock", "epViewNote",
+                        "epHeadTools", "epMetaFoldBody"):
             self.assertIn(f'id="{node_id}"', panel, f"辅助栏缺少 {node_id}")
-        for gone in ("epScore", "epAnswerSec", "epAnswerInput", "epAnalysisInput"):
+        for gone in ("epScore", "epAnswerSec", "epAnswerInput", "epAnalysisInput",
+                     "epHeadNo", "epMetaFold", "epMetaSummary"):
             self.assertNotIn(f'id="{gone}"', panel, f"已下架的节点不许回潮：{gone}")
         self.assertLess(panel.index('id="epScroll"'), panel.index('id="epHeadTools"'))
         self.assertLess(panel.index('id="epHeadTools"'), panel.index('id="epMetaSec"'))
@@ -2192,13 +2353,11 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn("position: sticky", tools_rule, "工具栏要自己吸顶")
         self.assertIn("top: 0", tools_rule)
         meta_rule = css_rule(css, ".ep-scroll > .ep-meta")
-        self.assertIn("position: sticky", meta_rule)
-        self.assertIn("top: var(--ep-tools-sticky)", meta_rule,
-                      "公共层要吸在工具栏底部")
+        self.assertIn("position: static", meta_rule, "公共层已取消吸顶（用户明确取消）")
+        self.assertNotIn("top:", meta_rule, "公共层不许再挂吸顶线")
         head_rule = css_rule(css, ".ep-scroll > .ep-head")
-        self.assertIn("position: sticky", head_rule)
-        self.assertIn("top: calc(var(--ep-tools-sticky) + var(--ep-meta-sticky))", head_rule,
-                      "题目层要吸在工具栏与公共层收起后的真实高度上")
+        self.assertIn("position: static", head_rule, "状态条也随内容平铺")
+        self.assertNotIn("--ep-meta-sticky", css, "公共层高度不再参与吸顶计算")
         self.assertNotIn(".ep-answer", css, "答案与解析面板已整块下架")
 
     def test_01b_the_head_tools_share_one_row(self) -> None:
@@ -2208,6 +2367,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         tools = tools[:tools.index("</div>", tools.index('id="epSwap"'))]
         for node_id in ("epBackList", "epFmtLatex", "epFmtBoxed", "epSwap"):
             self.assertIn(f'id="{node_id}"', tools, f"死锁区同一行缺少 {node_id}")
+        self.assertNotIn("edPaperToggle", tools, "纸面预览已移除，同一行只留这四颗")
         self.assertIn(">源码<", panel, "格式一必须改名叫【源码】")
         self.assertIn(">卡片<", panel, "格式二必须改名叫【卡片】")
         self.assertNotIn("格式一", read("index.html"))
@@ -2219,16 +2379,15 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn("flex: 0 0 auto", rule_body(css, ".ep-head-tools .ep-btn"),
                       "三只控件按文字宽度排，不许被 flex 拉满整行")
 
-    def test_01c_the_clean_button_is_named_for_the_current_question(self) -> None:
-        """清洗按钮的改名护栏：只清当前题、只规范化 LaTeX，文案就得把这两件事说清。
+    def test_01c_the_clean_button_is_gone_but_the_command_survives(self) -> None:
+        """单题清洗按钮随 AI 帮改面板下架；规则清洗逻辑仍由命令通道复用。
 
-        旧名【AI 清洗公式】已经复发过一次——它既不是模型决定改什么，也不止管公式，
-        会让人以为点了就送去问 AI。所以护栏钉四层：辅助栏文案、整页无旧名、
-        清单命令标题、契约文档命令表标题列。
+        旧名【AI 清洗公式】曾经复发过一次，所以整页仍钉着「不许回来」；
+        清单命令与契约文档命令表保留，批量/命令入口照旧调底座同一张规则表。
         """
         panel = panel_only(read("index.html"))
-        self.assertIn('id="epAiClean"', panel, "按钮 id 是既有回填通道的锚点，不许跟着文案改")
-        self.assertIn(">清洗当前题 LaTeX<", panel, "清洗按钮必须叫【清洗当前题 LaTeX】")
+        self.assertNotIn('id="epAiClean"', panel, "清洗按钮已随 AI 帮改面板下架")
+        self.assertNotIn(">清洗当前题 LaTeX<", panel, "辅助栏不再有这颗按钮")
         html = read("index.html")
         self.assertNotIn("AI 清洗公式", html, "整页不许再留旧名【AI 清洗公式】")
         commands = {item["id"]: item for item in manifest()["contributes"]["commands"]}
@@ -2242,18 +2401,20 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertEqual(cells[1], "清洗当前题 LaTeX", "契约文档命令表的标题列要同步改名")
         self.assertNotIn("AI 清洗公式", spec, "契约文档全文不许再留旧名【AI 清洗公式】")
 
-    def test_02_the_private_metadata_lives_in_the_question_layer(self) -> None:
-        """公共层只放批次字段，题目层只放单题私有的六项。"""
+    def test_02_the_private_metadata_is_not_in_the_panel_anymore(self) -> None:
+        """公共层只放批次字段；题目级字段已整块搬进画布题块，辅助栏一个都不许留。"""
         panel = read("index.html")
         scroll = panel[panel.index('id="epScroll"'):panel.index('id="epDock"')]
         meta = scroll[scroll.index('id="epMetaSec"'):scroll.index('id="epHead"')]
-        for node_id in ("epStdName", "epMetaYear", "epMetaRegion", "epMetaGrade",
-                        "epMetaBody", "epMetaScene", "epMetaExamType", "epMetaSubject"):
+        for node_id in ("epSrcName", "epMetaYear", "epMetaRegion", "epMetaGrade",
+                        "epMetaBody", "epMetaExamType", "epMetaSubject"):
             self.assertIn(f'id="{node_id}"', meta, f"公共层缺少 {node_id}")
         head = scroll[scroll.index('id="epHead"'):]
-        for node_id in ("epQuestionNo", "epType", "epDifficulty",
-                        "epTagList", "epMounted"):
-            self.assertIn(f'id="{node_id}"', head, f"题目层缺少 {node_id}")
+        for gone in ("epQuestionNo", "epType", "epDifficulty", "epModule",
+                     "epVolumeCode", "epSubCount", "epOrdinal", "epPrompt",
+                     "epMountedKnowledge", "epTypeNote", "epHeadActs"):
+            self.assertNotIn(f'id="{gone}"', head,
+                             f"题目级字段已搬进画布题块，辅助栏不许再留 {gone}")
         self.assertNotIn('id="epScore"', panel, "题库已去掉分值，辅助栏不许再留输入框")
         self.assertNotIn('id="epQuestionNo"', meta, "题号属于单题私有，不许落进公共层")
 
@@ -2262,7 +2423,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         html = read("index.html")
         self.assertNotIn("<datalist", html, "旧家具已扬：整页不许再出现原生 datalist")
         self.assertNotIn('list="ep', html, "输入框不许再挂 list= 去接原生下拉")
-        meta = panel_only(html)[:panel_only(html).index('id="epMetaScene"')]
+        meta = panel_only(html)[:panel_only(html).index('id="epMetaNote"')]
         self.assertNotIn("<select", meta, "公共元数据的原生 select 已换成自绘候选框")
         combo = read("ui_meta_combo.js")
         self.assertIn("global.JzoEditorMetaCombo = { create: create };", combo)
@@ -2290,7 +2451,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
                          "联考/统考不再静默归成模拟考，老师写什么就挂什么")
 
     def test_02c_the_five_rows_reveal_by_exam_type(self) -> None:
-        """五行布局与条件显隐：月考看月份、模拟考看轮次、期中期末看学期。"""
+        """类型 × 字段矩阵：月份/轮次/学期按类型出现，学期不适用时保存强制清空。"""
         meta = panel_only(read("index.html"))
         meta = meta[meta.index('id="epSrcName"'):meta.index('id="epMetaNote"')]
         rows = ["epMetaSubject", "epMetaGrade", "epSemesterField", "epMetaYear",
@@ -2298,19 +2459,44 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
                 "epMetaBody", "epMetaSchools"]
         positions = [meta.index(f'id="{node_id}"') for node_id in rows]
         self.assertEqual(positions, sorted(positions), "五行字段顺序：学科/年级/学期 → 年份/月份 → 类型/轮次 → 地区/主体 → 学校")
-        for hidden_id in ("epSemesterField", "epMonthField", "epMockRoundField"):
+        semester = meta[meta.rindex("<label", 0, meta.index('id="epSemesterField"')):]
+        semester = semester[:semester.index(">") + 1]
+        self.assertNotIn("hidden", semester, "学期默认出现，由考试类型决定是否收起")
+        self.assertIn('id="epSemesterHint"', meta, "推导出来的学期要标出来源（可改）")
+        for hidden_id in ("epMonthField", "epMockRoundField"):
             tag = meta[meta.rindex("<label", 0, meta.index(f'id="{hidden_id}"')):]
             tag = tag[:tag.index(">") + 1]
             self.assertIn("hidden", tag, f"{hidden_id} 初始收起，由考试类型决定是否出现")
         js = read("ui_std_name.js")
-        self.assertIn('var showMonth = examType === "月考";', js)
-        self.assertIn("var showRound = isMock(examType);", js)
-        self.assertIn('var showSemester = examType === "期中" || examType === "期末";', js)
-        self.assertIn('examType === "模拟考" || examType === "模考"', js,
-                      "『模拟考』是新字典名，旧名『模考』也照样认成轮次")
-        self.assertIn('panelMonthFieldEl.hidden = !showMonth;', js)
-        self.assertIn('panelMockRoundFieldEl.hidden = !showRound;', js)
-        self.assertIn('panelSemesterFieldEl.hidden = !showSemester;', js)
+        self.assertIn("function toggleExamFields() { fieldRules().toggle(); }", js,
+                      "显隐矩阵收在 ui_meta_hist，ui_std_name 只调用")
+        self.assertIn("fieldRules().syncFromMonth();", js, "字段一变就按月份推学期")
+        self.assertIn("fieldRules().reset();", js, "打开批次按月份预填一次")
+        self.assertNotIn("function isMock(examType)", js,
+                         "模拟考一族的判定只许在 ui_meta_hist 一处")
+        self.assertIn(
+            'month: window.JzoEditorMetaHist.monthApplies(examType) ? valueOf("month") : "",',
+            js, "月份按类型送，隐藏的类型不带残值")
+        self.assertIn(
+            'semester: window.JzoEditorMetaHist.semesterApplies(examType) ? valueOf("semester") : "",',
+            js, "学期不适用（竞赛/自招/强基/模拟考/高考）时强制清空")
+        rules = read("ui_meta_hist.js")
+        for exam_type in ("竞赛", "自主招生", "强基计划", "模拟考", "模考", "高考"):
+            self.assertIn(f'"{exam_type}"', rules, f"学期不适用名单要含『{exam_type}』")
+        for exam_type in ("月考", "学业水平", "竞赛", "自主招生", "强基计划"):
+            self.assertIn(f'"{exam_type}"', rules, f"月份显示名单要含『{exam_type}』")
+        self.assertIn("month === 1 || month >= 9", rules,
+                      "1 月与 9–12 月是上学期（1 月跨年），2–8 月是下学期")
+        self.assertIn("monthFieldEl.hidden = !monthApplies(type);", rules)
+        self.assertIn("roundFieldEl.hidden = !isMockType(type);", rules)
+        self.assertIn("semesterFieldEl.hidden = !semesterApplies(type);", rules)
+        self.assertNotIn("standardNameOf", rules,
+                         "卷名不再按元数据拼：前端拼装函数必须整块删除")
+        self.assertNotIn('parts.push("月考")', rules,
+                         "按元数据拼名字的代码不许回来")
+        save = read("core_save.js")
+        self.assertIn('if (semester === "上学期" || semester === "下学期") {', save,
+                      "逐题保存照旧只看学期有没有值：不适用类型已在面板清空")
         school = read("ui_school_dict.js")
         self.assertIn("panel.bodyAutoSchoolId", school, "主体命中学校要记下 auto 学校 ID")
         self.assertIn("panelMetaSchoolsEl.hidden = !body || isSchool;", school,
@@ -2318,54 +2504,85 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn("panel.schools.some(function (item) {", school,
                       "历史里已加进胶囊的同名学校也要认得出")
 
-    def test_02d_the_source_name_parses_and_meta_persists(self) -> None:
-        """原文件名可手改、失焦正则回填；标准名只读；【确定】把整面板字段封存到后台。"""
+    def test_02d_the_display_name_is_editable_and_persists(self) -> None:
+        """卷名是普通文本框（默认原文件名，可改）；改完落 display_name，不重跑解析。"""
         html = read("index.html")
         self.assertIn('id="epSrcName"', html)
-        self.assertNotIn('<input id="epStdName"', html, "标准名不许再是输入框")
-        self.assertIn('<p id="epStdName"', html, "标准名是纯文字标签")
+        self.assertNotIn('id="epStdName"', html, "只读的标准名整行已下线")
+        self.assertNotIn('id="epStdFlash"', html, "「已更新」闪烁随标准名一起下线")
+        self.assertNotIn('id="epStdHint"', html, "标准名提示语已下线")
+        self.assertIn('class="ep-src-input"', html, "卷名保留可编辑文字的外观（无边框）")
         js = read("ui_std_name.js")
-        self.assertIn("panelStdNameEl.textContent = value;", js)
-        self.assertNotIn("panelStdNameEl.value =", js, "标准名只读：一个字节也不许往输入框里写")
-        self.assertIn("标准名只读", js)
+        self.assertIn("function applyNameSync()", js, "改卷名要有自己的落库入口")
+        self.assertIn("display_name: name,", js, "正式卷名走 display_name")
+        self.assertNotIn("standard_name", js, "标准名一个字节都不许回来")
+        self.assertNotIn("name_mode", js)
         fields = read("ui_meta_fields.js")
         self.assertIn('dom.panelSrcNameEl.addEventListener("blur", deps.onSourceBlur);',
-                      fields, "原文件名失焦触发正则解析")
-        self.assertIn("fields.parseSourceName(raw)", js)
+                      fields, "卷名失焦要触发落库")
+        blur = fn_body(js, "onSourceNameBlur")
+        self.assertNotIn("fields.applyParsed", blur,
+                         "改卷名不许重跑文件名解析（结构化字段不能被改名带偏）")
         parse = read("core_meta_parse.js")
         for token in ("模拟考", "高考", "期中", "期末", "月考", "学业水平",
                       "高级中学", "中学", "教育局", "联盟"):
             self.assertIn(token, parse, f"文件名解析要认『{token}』")
-        self.assertIn('source_name: text(panelSrcNameEl && panelSrcNameEl.value),', js,
-                      "原文件名要跟着公共面板一起封存")
-        self.assertIn('name_mode: "auto",', js)
-        self.assertIn("standard_name: text(panelStdNameEl && panelStdNameEl.textContent)", js)
         self.assertIn('hostCall("pending.set_meta", payload)', js)
         glue = read("ui_panel_glue.js")
         self.assertIn("applyMetaSync", glue, "点【确定】必须立刻同步，不靠 400ms 防抖")
 
-    def test_03_the_batch_section_folds_on_canvas_scroll(self) -> None:
-        """画布一滚动就收成一行矮标题；标题只认点击，确定后切题保持折叠。"""
+    def test_02e_the_name_row_has_no_extra_indent(self) -> None:
+        """2026-12-05 用户反馈：卷名要顶格——标签与输入框对齐面板内容区最左边。
+
+        缩进只能来自面板自身的 .ep-sec 内边距；.ep-top 再留一层横向内边距，
+        卷名就会比下面「学科 / 年级 / …」各字段多缩进一截，窄栏里更吃不消。
+        """
+        css = read("panel_meta.css")
+        start = css.index(".ep-top {")
+        block = css[start:css.index("}", start)]
+        self.assertIn("padding: 0;", block, "卷名这行不许再带字段级缩进")
+        start = css.index(".ep-src-input {")
+        block = css[start:css.index("}", start)]
+        self.assertIn("width: 100%;", block, "卷名要吃满可用宽度")
+        for rule in ("background: transparent;", "border: 0;", "border-radius: 0;",
+                     "box-shadow: none;", "padding: 2px 0 3px;", "resize: none;",
+                     "white-space: pre-wrap;", "overflow-wrap: anywhere;"):
+            self.assertIn(rule, block, "卷名是一段文字、不是框：" + rule)
+        focus = css[css.index(".ep-src-input:focus {"):]
+        focus = focus[:focus.index("}")]
+        self.assertIn("border-bottom-color: var(--accent);", focus,
+                      "编辑态只给一条细下划线")
+        self.assertIn("box-shadow: none;", focus, "编辑态不许变回大边框 / 外发光")
+        html = read("index.html")
+        start = html.index('class="ep-top"')
+        row = html[start:html.index("</div>", start)]
+        self.assertIn('for="epSrcName"', row, "卷名的标签必须绑在卷名上")
+        self.assertIn('<textarea id="epSrcName" class="ep-src-input" rows="1"', row,
+                      "卷名用 textarea 才能自动折行")
+        js = read("ui_std_name.js")
+        self.assertIn("function fitNameHeight()", js)
+        self.assertIn('window.addEventListener("resize", fitNameHeight);', js)
+        self.assertIn("fitNameHeight();", fn_body(js, "renderTopLines"),
+                      "每次重画卷名都要按内容重算高度")
+
+    def test_03_the_batch_section_never_folds_anymore(self) -> None:
+        """2026-12-04 用户拍板：批次公共元数据取消折叠与吸顶，画布滚动不再收走它。"""
+        html = read("index.html")
+        self.assertNotIn('id="epMetaFold"', html, "折叠头已撤除")
+        self.assertNotIn('data-fold="open"', html, "公共层不再带折叠态")
         js = read("plugin.js")
-        self.assertIn('panelMetaSecEl.setAttribute("data-fold", "closed")', js)
-        self.assertIn('panelMetaSecEl.setAttribute("data-fold", "open")', js)
-        self.assertIn('panelMetaFoldEl.addEventListener("click"', js)
-        self.assertNotIn('panelMetaFoldEl.addEventListener("mouseenter"', js,
-                         "悬停不许自动展开：老师正在填的字段不能被鼠标路过抢走")
-        self.assertNotIn('panelMetaFoldEl.addEventListener("mouseleave"', js,
-                         "移开鼠标不许把老师正在填的批次字段收走")
-        self.assertIn('if (raw.scroll) collapseMetaSection();', js)
+        self.assertNotIn('setAttribute("data-fold", "closed")', js)
+        self.assertNotIn('setAttribute("data-fold", "open")', js)
+        self.assertNotIn('panelMetaFoldEl.addEventListener("click"', js)
+        breath = read("ui_breath.js")
+        self.assertIn("function collapseMetaSection() {}", breath,
+                      "折叠动作已成空动作：入口留着，行为取消")
+        self.assertNotIn("ui.foldOpen = false", breath, "画布一滚就收走公共层的旧行为必须消失")
         self.assertIn('panelMetaConfirmEl.addEventListener("click", confirmMetaSection)', js,
                       "公共层右下角那颗【确定】必须真的绑上")
         confirm = fn_body(js, "confirmMetaSection")
         self.assertIn("panel.metaConfirmed = true", confirm, "确定后要在内存里封存状态")
         self.assertIn("panel.confirmedMeta = {", confirm, "确定后要封存当前公共字段")
-        self.assertIn("collapseMetaSection()", confirm, "确定后立刻折叠")
-        select = fn_body(js, "applySelection")
-        self.assertIn("panel.metaConfirmed && switched", select,
-                      "点过确定后，切题/切批次必须保持折叠")
-        css = read("plugin.css")
-        self.assertIn('[data-fold="closed"] .ep-fold-body', css, "折叠由通用规则管")
 
     def test_03b_answer_analysis_preview_is_canvas_only(self) -> None:
         """答案与解析面板已下架；答案解析仍由画布按源码渲染。"""
@@ -2411,14 +2628,13 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         # 回车取第一条（候选与高亮都在响应式状态里）
         self.assertIn("if (ui[kind].items.length) {", js)
         self.assertIn("pickGhostItem(kind, ui[kind].active >= 0 ? ui[kind].active : 0);", js)
-        # 候选来自引擎单表：考点查 dim_exam_points，知识点查 dim_knowledge_points。
-        self.assertIn("hostCall(\"bank.engine_exam_points\", payload)", js)
+        # 候选来自引擎单表：知识点查 dim_knowledge_points。
         self.assertIn("hostCall(\"bank.engine_knowledge\", payload)", js)
         self.assertIn("payload.subject_id = subjectId", js,
                       "当前学科名要换成 subject_id 再查字典")
         # 宿主每 10 秒最多放 80 个请求：候选条数有上限。
-        self.assertIn("var GHOST_EXAM_POINT_LIMIT = 8;", js)
-        self.assertIn("rows.slice(0, GHOST_EXAM_POINT_LIMIT)", js)
+        self.assertIn("var GHOST_POINT_LIMIT = 8;", js)
+        self.assertIn("rows.slice(0, GHOST_POINT_LIMIT)", js)
         # 打字别一口一个请求：等手停下来再查。
         self.assertIn("var GHOST_SEARCH_DELAY_MS = 180;", js)
         # UI 极致瘦身令（2026-11-02）：空胶囊是唯一的「这里能点」提示，移出鼠标只许睡回去
@@ -2439,8 +2655,8 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         """底段最下一行灰字：待入库：N · 已入库：M。"""
         js = read("plugin.js")
         pool = fn_body(js, "renderPool")
-        self.assertIn('"待入库：" + counts.fresh', pool)
-        self.assertIn('"已入库：" + counts.stored', pool)
+        self.assertIn('"待保存：" + counts.fresh', pool)
+        self.assertIn('"已保存：" + counts.stored', pool)
         self.assertIn('poolEl.textContent = parts.join(" · ");', pool)
 
     def test_08_the_ghost_channel_is_declared_and_delivered(self) -> None:
@@ -2481,7 +2697,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn('id="edBasket"', html, "画布右侧的文件收集筐是唯一收件处")
         self.assertIn("function collectToCanvas(", js, "面板帧的粘贴仍要经宿主转交进筐")
         self.assertIn('[data-fold="closed"] .ep-fold-body { display: none; }', css,
-                      "折叠规则已通用化：带 data-fold 的段（批次元数据 / AI 帮改）共用一条")
+                      "折叠规则已通用化：带 data-fold 的段（批次元数据等）共用一条")
 
     def test_11_a_late_receipt_never_erases_what_the_teacher_just_added(self) -> None:
         """回执晚到不许抹掉老师刚建档的学校：本地新增与本地摘掉分开记账。"""
@@ -2499,11 +2715,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
     def test_12_a_stale_menu_reply_never_overwrites_a_fresh_one(self) -> None:
         """晚到的旧回执不许盖掉刚画出来的候选菜单：每份回执带序号。"""
         js = read("plugin.js")
-        self.assertIn("var tagMenuSeq = 0;", js)
-        tags = fn_body(js, "loadTags")
-        self.assertIn("if (seq !== tagMenuSeq) return [];", tags)
-        self.assertIn("ghostState.tag.seq !== seq", js)
-        self.assertIn("ghostState.examPoint.seq !== seq", js)
+        self.assertIn("ghostState.knowledge.seq !== seq", js)
 
     def test_13_the_machine_only_text_does_not_take_up_the_dock(self) -> None:
         """置信度占位与指标挂载点只给机器看：不许占段三的高度。"""
@@ -2746,14 +2958,14 @@ class EditorExportIntegrityTest(unittest.TestCase):
 
 
 class EditorBusinessSettingsTest(unittest.TestCase):
-    """业务参数下沉：AI 提示词 / 预设难度 / 自动暂存住辅助栏，偏好交宿主草稿代持。"""
+    """业务参数下沉：预设难度 / 自动暂存住辅助栏，偏好交宿主草稿代持。"""
 
-    def test_01_the_three_controls_live_in_the_aux_bar(self) -> None:
+    def test_01_the_two_controls_live_in_the_aux_bar(self) -> None:
         panel = panel_only(read("index.html"))
-        for node_id in ("epBizSec", "epBizAi", "epBizDifficulty", "epBizAutosave"):
+        for node_id in ("epBizSec", "epBizDifficulty", "epBizAutosave"):
             self.assertIn(f'id="{node_id}"', panel, f"辅助栏缺少录题偏好控件 {node_id}")
+        self.assertNotIn('id="epBizAi"', panel, "AI 提示词开关随 AI 帮改面板一起下架")
         self.assertLess(panel.index('id="epMetaSec"'), panel.index('id="epBizSec"'))
-        self.assertLess(panel.index('id="epBizSec"'), panel.index('id="epAiSec"'))
 
     def test_02_preferences_go_through_the_host_draft(self) -> None:
         js = read("ui_settings.js")
@@ -2763,10 +2975,13 @@ class EditorBusinessSettingsTest(unittest.TestCase):
         for forbidden in ("localStorage", "sessionStorage", "fetch(", "parent.document"):
             self.assertNotIn(forbidden, js, f"偏好模块越界用了 {forbidden}")
 
-    def test_03_ai_toggle_hides_the_ai_section(self) -> None:
+    def test_03_ai_toggle_is_gone_with_the_panel(self) -> None:
+        panel = panel_only(read("index.html"))
+        self.assertNotIn('id="epBizAi"', panel)
+        self.assertNotIn("AI 提示词", panel)
+        self.assertNotIn('id="epAiSec"', panel)
         js = read("ui_settings.js")
-        self.assertIn('getElementById("epAiSec")', js)
-        self.assertIn("aiSecEl.hidden = values.ai_prompt === false", js)
+        self.assertIn("if (aiSecEl)", js, "偏好模块对已下架的 AI 段必须判空，不能开机就炸")
 
     def test_04_preset_difficulty_is_the_default_for_new_questions(self) -> None:
         js = read("ui_panel.js")
@@ -2792,6 +3007,168 @@ class EditorBusinessSettingsTest(unittest.TestCase):
         stage = stage_source()
         self.assertIn('notify(tab, "editor.settings", pair.payload)', stage)
         self.assertIn('notify(panel, "editor.settings", pair.payload)', stage)
+
+
+class EditorPaperPreviewRemovedTest(unittest.TestCase):
+    """纸面预览整块移除（2026-12-04 用户拍板）：回到底座默认字体，开关与版式基准全撤。
+
+    钉反向判据：--paper-* 版式基准、.paper-mode 规则、#edPaperToggle、PAPER_EVENT、
+    editor:v2:paper 草稿键任一回来都要红。同前缀的 `--paper` / `--paper-deep` 是页面底色，
+    与纸面预览无关，继续给面板与公式底色用。
+    """
+
+    def test_01_layout_variables_are_gone(self) -> None:
+        root = css_rule(read("layout.css"), ":root")
+        for name in ("--paper-font-serif", "--paper-size", "--paper-leading",
+                     "--paper-indent", "--paper-block-gap", "--paper-tracking",
+                     "--paper-gap-math", "--paper-size-loose"):
+            self.assertNotIn(name, root, f"{name} 随纸面预览一起撤除")
+
+    def test_02_paper_mode_rules_and_button_styles_are_gone(self) -> None:
+        css = read("plugin.css")
+        self.assertNotIn("paper-mode", css, "纸面模式规则已整块删除")
+        self.assertNotIn(".ed-paper-btn", css, "纸面按钮与按下态样式已删除")
+        self.assertIn(".ed-batches-actions", css,
+                      "批次列表的模型配置/API 配置入口仍用这条布局，不许一起删")
+
+    def test_03_toggle_logic_and_draft_key_are_gone(self) -> None:
+        js = read("ui_columns.js")
+        for gone in ("applyPaperMode", "mountPaperToggle", "publishPaperMode",
+                     "PAPER_EVENT", "PAPER_DRAFT_KEY", "editor:v2:paper",
+                     "paperToggle", 'classList.toggle("paper-mode"'):
+            self.assertNotIn(gone, js, f"{gone} 随纸面预览一起撤除")
+        self.assertNotIn("draft.load", js, "开关的草稿读写已随开关一起撤除")
+
+    def test_04_panel_head_keeps_only_four_buttons(self) -> None:
+        html = read("index.html")
+        self.assertNotIn("edPaperToggle", html, "开关不许在任何帧里留 DOM")
+        tools = html[html.index('id="epHeadTools"'):html.index('id="epMetaSec"')]
+        order = [m for m in ("epBackList", "epFmtLatex", "epFmtBoxed", "epSwap")
+                 if 'id="%s"' % m in tools]
+        self.assertEqual(order, ["epBackList", "epFmtLatex", "epFmtBoxed", "epSwap"],
+                         "按钮列固定为 返回列表/源码/卡片/布局")
+        self.assertNotIn("纸面", html, "页面里不许再出现「纸面」字样")
+
+    def test_05_prose_letter_spacing_is_one_variable_and_math_is_zeroed(self) -> None:
+        css = read("plugin.css")
+        root = css_rule(read("layout.css"), ":root")
+        self.assertIn("--ed-letter-spacing: 0.03em;", root,
+                      "字距只留一个变量：15px 正文下 = 0.45px")
+        at = css.index(".ed-q-stem,")
+        selector = css[at:css.index("{", at)]
+        self.assertIn("letter-spacing: var(--ed-letter-spacing)",
+                      css[css.index("{", at):css.index("}", at)],
+                      "题干、答案、解析三族同用一套字距")
+        for family in (".ed-q-stem", ".ed-q-answer", ".ed-q-analysis"):
+            self.assertIn(family, selector, f"{family} 必须同挂这条字距规则")
+        math = rule_body(css, ".ed-math,")
+        self.assertIn("letter-spacing: 0", math, "公式容器必须归零：\\text{中文} 不跟着加宽")
+        stem = css_rule(css, ".ed-q-stem")
+        self.assertIn("font-size: 15px", stem, "回到底座默认 15px 正文")
+        self.assertNotIn("font-family", stem, "屏幕模式仍是继承正文黑体，不另指定字体")
+        self.assertNotIn("letter-spacing", css_rule(css, ".ed-q-meta"),
+                         "只读信息条不是正文，不跟正文改字距")
+
+
+class EditorChoicesAdaptiveTest(unittest.TestCase):
+    """选项区按可用宽度分档：4 列 → 2×2 → 1 列，拖着分隔条当场重排。
+
+    判据是「放不放得下」：先量每个选项的自然宽度（max-content），再拿渲染栏当前宽度试档；
+    行高不再参与判定——cfrac 三层高只让那一行变高，列数仍由宽度决定。
+    真机取证：.system_generated/choices_adaptive/probe_choices.py（Chromium + 免启动沙盒页）。
+    """
+
+    def test_01_css_has_three_tiers_and_two_rulers(self) -> None:
+        css = read("plugin.css")
+        base = css_rule(css, ".ed-choices")
+        self.assertIn("--ed-choice-gap: 2em;", base, "选项盒间距写成变量（2 个字符 = 2em）")
+        self.assertIn("--ed-choice-indent: 4em;", base, "选项区悬挂缩进写成变量（4 个字符 = 4em）")
+        self.assertIn("padding: 0 0 0 var(--ed-choice-indent);", base,
+                      "缩进必须吃变量：W_avail = W − indent 靠它算")
+        self.assertIn("gap: 2px var(--ed-choice-gap);", base, "列间距只认变量，不写死像素")
+        self.assertIn("display: grid", base, "列数用网格排，2×2 才有 A B / C D 的行序")
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", base,
+                      "没有 data-cols 时按 1 列保底：JS 没跑也只是一列到底，不会横向溢出")
+        for count in (2, 4):
+            rule = css_rule(css, '.ed-choices[data-cols="%d"]' % count)
+            self.assertIn("repeat(%d, minmax(0, max-content))" % count, rule,
+                          "列宽按内容撑开、放不下就收，绝不顶破容器")
+        choice_li = css_rule(css, ".ed-choices li")
+        self.assertIn("min-width: 0", choice_li,
+                      "网格项默认 min-width:auto 会被长公式顶破格子")
+        self.assertIn("align-items: baseline", css_rule(css, ".ed-choices"),
+                      "同一行的选项按首基线对齐：与正文行内公式同口径，"
+                      "带 \\dfrac 的项向上下各伸一点，短项不浮在行首")
+        self.assertIn("align-items: baseline", choice_li,
+                      "标签 A. 与公式里的「tan α =」落在同一条基线上")
+        self.assertNotIn("align-items: center", choice_li,
+                         "居中会把「tan α =」的那条线拉开（实测基线差 2.68px）")
+        text = css_rule(css, ".ed-choice-text")
+        self.assertIn("overflow-wrap: anywhere", text, "1×4 超宽时在选项内部折行")
+        self.assertIn("overflow-x: auto", text, "折不开的整块公式在自己格内滚动，不顶破整行")
+        self.assertRegex(
+            css, r'@media \(max-width: 768px\) \{\s*\.ed-choices\[data-cols="4"\] \{\s*'
+                 r'grid-template-columns: repeat\(2, minmax\(0, max-content\)\);',
+            "窄屏四列必须降到两列，与 JS 的 768px 断点同一口径")
+        self.assertNotIn("ed-choices-stacked", css, "按高度竖排的老方案已整块撤除")
+
+    def test_02_columns_come_from_w_avail_and_natural_widths(self) -> None:
+        js = read("ui_columns.js")
+        self.assertIn("function measureNaturalWidths", js)
+        self.assertIn("width:max-content", js, "自然宽度必须在离屏克隆上按 max-content 量")
+        self.assertIn("function choicesFitRows", js, "四列与两列都要逐行问「放得下吗」")
+        natural = fn_body(js, "measureNaturalWidths")
+        self.assertIn("probe.children", natural,
+                      "自然宽度必须量整个 li 盒子（含 A./B. 标签），不能只量文字")
+        self.assertNotIn("ed-choice-text", natural, "量文字节点会把标签漏掉，判据偏乐观")
+        self.assertIn("function choicesIndent", js, "缩进只从 CSS 变量读，不另写像素")
+        self.assertIn("paddingLeft", fn_body(js, "choicesIndent"))
+        self.assertIn("columnGap", fn_body(js, "choicesGap"))
+        self.assertIn("function choiceColumns", js)
+        self.assertIn("CHOICES_COLS_WIDE = 4;", js)
+        self.assertIn("CHOICES_COLS_MID = 2;", js)
+        self.assertIn("CHOICES_COLS_NARROW = 1;", js)
+        self.assertIn("CHOICES_GAP_FALLBACK = 28;", js)
+        self.assertIn("CHOICES_INDENT_FALLBACK = 56;", js)
+        decide = fn_body(js, "choiceColumns")
+        self.assertIn("Math.max(width - choicesIndent(list), 0)", decide,
+                      "可用宽度必须是 W_avail = W − indent")
+        self.assertIn("getBoundingClientRect().width", decide, "栏宽只认当场量到的")
+        self.assertNotIn("offsetHeight", decide, "行高不再是判据：三层连分数只让那一行变高")
+        self.assertNotIn("choicesFitTracks", js, "判据只有 4 列一排与 2×2 两条")
+        self.assertIn('setAttribute("data-cols", String(columns))', js)
+        self.assertIn("if (!widths) return CHOICES_COLS_WIDE;", decide,
+                      "量不出自然宽度（jsdom / 未布局）按四列保底，不许抛错、不许白屏")
+
+    def test_03_recalculates_on_render_content_and_width_changes(self) -> None:
+        js = read("ui_columns.js")
+        render_all = fn_body(js, "renderAll")
+        self.assertIn("calibrateChoices();", render_all)
+        self.assertLess(render_all.index("calibrateChoices();"), render_all.index("alignRows();"),
+                        "先定列数再量行高：列数会改渲染栏高度，顺序反了虚线当场错位")
+        refresh = fn_body(js, "refreshRow")
+        self.assertIn("calibrateChoices();", refresh, "改源码重建单行后也要重判")
+        self.assertLess(refresh.index("calibrateChoices();"), refresh.index("alignRows();"))
+        self.assertIn("new window.ResizeObserver", js)
+        self.assertIn("choicesResize.observe(renderBodyEl)", js,
+                      "拖分隔条改的是渲染栏宽度：盯它才会当场重排")
+        self.assertIn("Math.abs(width - choicesWidth) < 0.5", js,
+                      "只看宽度变化：列数一变行高就变，跟着高度重算会自己勾自己")
+        self.assertIn('window.addEventListener("resize", scheduleChoices)', js)
+        self.assertIn("scheduleChoices();", fn_body(js, "jumpTo"), "切题也重判一次")
+        self.assertIn("choiceColumns: choiceColumns", js, "探针要能读到判定函数")
+        self.assertNotIn("ed-choices-stacked", js, "按高度竖排的老方案已整块撤除")
+
+    def test_04_gap_indent_and_breakpoint_have_one_source_of_truth(self) -> None:
+        css = read("plugin.css")
+        js = read("ui_columns.js")
+        self.assertIn("gap: 2px var(--ed-choice-gap)", css_rule(css, ".ed-choices"))
+        self.assertIn("padding: 0 0 0 var(--ed-choice-indent)", css_rule(css, ".ed-choices"))
+        self.assertIn("CHOICES_GAP_FALLBACK = 28;", js, "2em @14px 的兜底值")
+        self.assertIn("CHOICES_INDENT_FALLBACK = 56;", js, "4em @14px 的兜底值")
+        self.assertIn('CHOICES_NARROW = "(max-width: 768px)";', js)
+        self.assertIn("@media (max-width: 768px)", css)
+        self.assertIn("CHOICES_FIT_TOLERANCE = 0.5;", js, "亚像素容差：差半像素不该掉一整档")
 
 
 if __name__ == "__main__":

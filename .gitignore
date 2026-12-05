@@ -63,3 +63,7 @@ plugins/org.jiuzhang.core-bank/bank/v063_migrated.db
 # 会话过程产物（探针证据、发布门禁临时目录、临时脚本与日志）：只留本机，绝不入库。
 .tmp-evidence/
 .tmp-release-gate/
+
+jzo-backup-*/
+meta-fill2-*/
+tmp*/

@@ -258,6 +258,29 @@ class TypeGuardTest(unittest.TestCase):
         self.assertIsNone(ai_recognize.type_guard.resolve_type(
             "multiple_choice", options=options, answer="A")[0])
 
+    def test_05_choice_type_prefers_title_then_answer_letters(self) -> None:
+        options = [{"key": "A", "content": "1"}, {"key": "B", "content": "2"}]
+        self.assertEqual(
+            ai_recognize.type_guard.decide_choice_type(
+                "single_choice", "（多选）下列正确的是", "A", options),
+            ("multiple_choice", "title", True))
+        self.assertEqual(
+            ai_recognize.type_guard.decide_choice_type(
+                "single_choice", "下列正确的是", "AB", options),
+            ("multiple_choice", "answer_letters", True))
+        self.assertEqual(
+            ai_recognize.type_guard.decide_choice_type(
+                "multiple_choice", "下列正确的是", "A", options),
+            ("single_choice", "answer_letters", True))
+        self.assertEqual(
+            ai_recognize.type_guard.decide_choice_type(
+                "multiple_choice", "（多选）下列正确的是", "A", options),
+            ("multiple_choice", "title", False))
+        self.assertEqual(
+            ai_recognize.type_guard.decide_choice_type(
+                "fill_blank", "答案里有 $A$ 与 $B$", "AB", ()),
+            ("fill_blank", "context", False))
+
     def test_04_document_from_ai_keeps_proof(self) -> None:
         document = recognize_shared.document_from_ai({
             "type": "proof", "stem": "求证：$a=b$。", "answer": "略",
@@ -282,6 +305,20 @@ class SolveTest(unittest.TestCase):
                 mock.patch.object(ai_recognize.OpenAICompatibleProvider, "chat_completion",
                                   _chat(content)):
             return asyncio.run(ai_recognize.recognize([], context or {}, "solve"))
+
+    def _run_sequence(self, outputs, context=None, binding=SOLVE_BINDING):
+        """按次序回多条模型响应，顺便把每次调用的 kwargs 记下来。"""
+        sequence = list(outputs)
+        calls: list[dict] = []
+
+        async def fake(_self, **kwargs):
+            calls.append(kwargs)
+            return dict(sequence[min(len(calls) - 1, len(sequence) - 1)])
+
+        with mock.patch.object(ai_center, "resolve_task", return_value=binding), \
+                mock.patch.object(ai_recognize.OpenAICompatibleProvider, "chat_completion", fake):
+            result = asyncio.run(ai_recognize.recognize([], context or {}, "solve"))
+        return result, calls
 
     def test_01_answer_and_solution_are_merged_into_source(self) -> None:
         context = {
@@ -320,7 +357,8 @@ class SolveTest(unittest.TestCase):
     def test_05_bad_json_is_reported_not_raised(self) -> None:
         result = self._run("我算不出来", {"stem": "题干"})
         self.assertFalse(result["ok"])
-        self.assertIn("JSON", result["detail"])
+        self.assertEqual(result["code"], "no_answer")
+        self.assertIn("答案", result["detail"])
 
     def test_06_model_answer_and_solution_are_normalized_stem_kept(self) -> None:
         context = {"type": "solution", "stem": r"若 \(m_1 m_2\) 是两根", "answer": "", "options": []}
@@ -331,6 +369,131 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["question"]["answer"], "$m_{1}=1$")
         self.assertEqual(result["question"]["solution"], r"由 $$m_{1}\,m_{2}=2$$ 得证。")
         self.assertEqual(result["question"]["stem"], context["stem"], "题干必须原样保留")
+
+    def test_07_answer_is_lifted_from_the_solution_tail(self) -> None:
+        """新提示词只吐解析 + 末尾答案行：answer 与 solution 必须同源。"""
+        context = {
+            "type": "single_choice",
+            "stem": "函数 $f(x)=x^2$ 的导数是（  ）",
+            "options": [{"key": "A", "content": "$x$"}, {"key": "B", "content": "$2x$"}],
+        }
+        result = self._run("由幂函数求导公式得 $f'(x)=2x$，故选 B。\n\n答案：B", context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["answer"], "B")
+        self.assertEqual(result["answer_source"], "solution")
+        self.assertNotIn("答案：", result["question"]["solution"], "答案行必须从解析正文里剥掉")
+        self.assertIn("答案：B\n", result["source"])
+
+    def test_08_json_answer_field_is_only_a_fallback(self) -> None:
+        context = {"type": "solution", "stem": "求证 $a=b$。", "options": []}
+        result = self._run(wire.dumps({
+            "answer": "$a=b$", "solution": "由条件推出。", "note": "旧契约",
+        }, ensure_ascii=False), context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["answer_source"], "fallback")
+        self.assertEqual(result["question"]["answer"], "$a=b$")
+        self.assertEqual(result["question"]["solution"], "由条件推出。")
+        self.assertEqual(result["note"], "旧契约")
+
+    def test_09_truncated_output_retries_with_a_shorter_ask(self) -> None:
+        context = {"type": "solution", "stem": "求证 $a=b$。", "options": []}
+        result, calls = self._run_sequence([
+            {"content": "很长的解析", "finish_reason": "length",
+             "usage": {"prompt_tokens": 100, "completion_tokens": 800}},
+            {"content": "缩短后的解析。\n答案：$a=b$", "finish_reason": "stop",
+             "usage": {"prompt_tokens": 120, "completion_tokens": 90}},
+        ], context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["finish_reason"], "stop")
+        self.assertEqual(result["usage"], {"prompt_tokens": 220, "completion_tokens": 890})
+        self.assertEqual(calls[0]["max_tokens"], 8000)
+        self.assertEqual(calls[1]["max_tokens"], 8000)
+        self.assertIn("只输出答案，解析省略到 300 字以内", calls[1]["user_message"])
+        self.assertNotIn("只输出答案", calls[0]["user_message"])
+
+    def test_10_truncated_twice_fails_loudly_instead_of_saving_half(self) -> None:
+        context = {"type": "solution", "stem": "求证 $a=b$。", "options": []}
+        result, calls = self._run_sequence([
+            {"content": "半截", "finish_reason": "length"},
+            {"content": "还是半截", "finish_reason": "length"},
+        ], context)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "truncated")
+        self.assertEqual(result["finish_reason"], "length")
+        self.assertNotIn("question", result, "截断不许静默返回空题")
+
+    def test_11_two_letters_promote_single_choice_to_multiple(self) -> None:
+        context = {
+            "type": "single_choice",
+            "stem": "下列结论正确的是\\paren",
+            "options": [{"key": key, "content": key} for key in "ABCD"],
+        }
+        result = self._run("A、C 都成立。\n答案：AC", context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["type"], "multiple_choice")
+        self.assertEqual(result["type_source"], "answer_letters")
+        self.assertTrue(result["type_conflict"])
+        self.assertEqual(result["question"]["answer"], "AC")
+        self.assertIn("（多选）", result["source"])
+
+    def test_12_title_beats_answer_letter_count(self) -> None:
+        """判据一优先：标题写「多选」，答案只有 1 个字母也按多选，并记冲突。"""
+        context = {
+            "type": "single_choice",
+            "stem": "（多选）下列结论正确的是\\paren",
+            "options": [{"key": key, "content": key} for key in "ABCD"],
+        }
+        result = self._run("只有 A 成立。\n答案：A", context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["type"], "multiple_choice")
+        self.assertEqual(result["type_source"], "title")
+        self.assertTrue(result["type_conflict"])
+
+    def test_13_fill_blank_answer_letters_do_not_change_type(self) -> None:
+        context = {"type": "fill_blank", "stem": "集合 $A\\cup B$ 是 \\fillin.", "options": []}
+        result = self._run("并集为 $\\{a,b\\}$。\n答案：$\\{a,b\\}$", context)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["question"]["type"], "fill_blank")
+        self.assertEqual(result["type_source"], "context")
+
+
+class ProviderFinishReasonTest(unittest.TestCase):
+    """Provider 必须把服务端的 finish_reason 原样带回：截断只能靠它认。"""
+
+    def test_finish_reason_usage_and_max_tokens_are_passed_through(self) -> None:
+        from app.core.ai.platform import client as ai_client
+
+        captured = {}
+
+        class FakeResponse:
+            status = 200
+
+            def read(self) -> bytes:
+                return wire.dumps({
+                    "model": "m",
+                    "choices": [{"message": {"content": "x"}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 9},
+                }).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc) -> bool:
+                return False
+
+        def fake_urlopen(request, timeout=0):
+            captured["body"] = wire.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        provider = ai_client.OpenAICompatibleProvider(
+            api_key="fixture-key", base_url="https://gateway.test/v1", default_model="m")
+        with mock.patch.object(ai_client.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = asyncio.run(provider.chat_completion("s", "u", max_tokens=8000))
+        self.assertEqual(result["finish_reason"], "length")
+        self.assertEqual(result["usage"], {"prompt_tokens": 3, "completion_tokens": 9})
+        self.assertEqual(captured["body"]["max_tokens"], 8000)
 
 
 class PromptTranscriptOnlyTest(unittest.TestCase):
@@ -345,6 +508,11 @@ class PromptTranscriptOnlyTest(unittest.TestCase):
 
     def test_solve_prompt_still_answers_for_manual_button(self) -> None:
         self.assertIn("只负责补答案与解析", ai_recognize.SOLVE_SYSTEM_PROMPT)
+
+    def test_solve_prompt_asks_for_a_final_answer_line(self) -> None:
+        prompt = ai_recognize.SOLVE_SYSTEM_PROMPT
+        for token in ("只输出解析正文", "单独一行", "答案：<答案>", "多选写连续字母如 AD"):
+            self.assertIn(token, prompt)
 
     def test_local_vlm_prompt_forbids_solving(self) -> None:
         self.assertIn("图里没有", vlm_local.QUESTION_PROMPT)

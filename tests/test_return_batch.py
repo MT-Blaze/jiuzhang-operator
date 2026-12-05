@@ -207,9 +207,18 @@ class ReturnMetaReentryTest(_PendingIsolated):
         expected = normalize_batch_meta({}, meta)
         con = connect()
         try:
-            self.assertEqual(read_meta(batch_row(con, new_id)), expected)
+            stored = read_meta(batch_row(con, new_id))
         finally:
             con.close()
+        # 卷名与预填留痕按原文件名补上；底档带后缀，默认卷名去掉扩展名。
+        self.assertEqual(stored.get("source_name"), "原卷.md")
+        self.assertEqual(stored.get("display_name"), "原卷")
+        stored.pop("source_name", None)
+        stored.pop("display_name", None)
+        stored.pop("autofill", None)
+        expected.pop("source_name", None)
+        expected.pop("display_name", None)
+        self.assertEqual(stored, expected)
         items = pending_service.list_batch_questions(new_id)["items"]
         self.assertEqual(len(items), 1)
         source = items[0]["question"]["source"]
@@ -225,9 +234,13 @@ class ReturnMetaReentryTest(_PendingIsolated):
                                        + base64.b64encode(b"# 1. solve x").decode("ascii")}])
         con = connect()
         try:
-            self.assertEqual(read_meta(batch_row(con, staged["batch_id"])), {})
+            stored = read_meta(batch_row(con, staged["batch_id"]))
         finally:
             con.close()
+        # 没有公共字段时只留卷名底档：默认卷名是去掉扩展名的原文件名。
+        self.assertEqual(stored.get("source_name"), "白卷.md")
+        self.assertEqual(stored.get("display_name"), "白卷")
+        self.assertEqual(sorted(set(stored) - {"source_name", "display_name"}), [])
 
 
 class ImageShellReentryTest(_PendingIsolated):

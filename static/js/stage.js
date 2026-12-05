@@ -411,6 +411,8 @@
       }
       if (detail && typeof detail === "object") {
         lines.push("detail: " + JSON.stringify(detail));
+        // AI 用量行挂在错误的 detail 里：随失败交给底栏，replyHost 统一落【运行日志】。
+        if (Array.isArray(detail.ai_log)) payload.ai_log = detail.ai_log;
       }
       payload.detail = lines.join("\n").slice(0, 20000);
       // 409 查重：detail 里带着主库那道题的 id 与 duplicate 标记，原样带给插件，

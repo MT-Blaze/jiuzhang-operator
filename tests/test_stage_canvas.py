@@ -269,11 +269,10 @@ class HostRelayV071Test(unittest.TestCase):
         self.assertNotIn('id="wsCopilot"', HTML, "宿主自带副驾已随对话一起下架")
         self.assertNotIn('id="cpBackfill"', HTML)
         self.assertNotIn("/api/agent/refine", WORKSPACE, "宿主壳不得替 AI 直接调后端")
-        editor_js = (PLUGIN_SOURCE_DIR / "org.jiuzhang.editor" / "dist" / "ui_ai.js").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('hostCall("agent.refine"', editor_js, "改写只能请求底座代调")
-        self.assertIn('hostCall("editor.apply_patch"', editor_js, "回填只能请求底座代广播")
+        # 「AI 帮改」改写面板已随 ui_ai.js 物理删除（2026-12-04 用户拍板）：
+        # 再有人把这个文件加回来，说明改写入口在偷偷复活。
+        self.assertFalse((PLUGIN_SOURCE_DIR / "org.jiuzhang.editor" / "dist" / "ui_ai.js").exists(),
+                         "ui_ai.js 已物理删除，改写入口不许回来")
         self.assertIn('bus.on("stage.selection"', STAGE, "选区要转发给右栏面板")
         self.assertIn('broadcast("editor.apply_patch"', STAGE)
 

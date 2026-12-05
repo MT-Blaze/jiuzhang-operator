@@ -24,6 +24,11 @@
   var POOL_ACTIONS = ["merge_metadata", "add_solution", "keep_separate", "delete"];
   var POOL_TIERS = ["strict", "standard", "loose"];
 
+  // 批次公共元数据的字典主键（与录题端 ui_meta_fields.js 的 metaIds() 同集合）：漏一枚，
+  // 面板选中的字典行就在宿主这一层丢掉。学校主键是 sch_ 串，不合规的号当「没选」。
+  var META_ID_KEYS = ["region_id", "exam_level_id", "exam_type_id", "subject_id", "grade_id", "exam_org_id"];
+  var SCHOOL_ID_RE = /^sch_[A-Za-z0-9_-]{4,40}$/;
+
   /** 档位只作读侧过滤：认不得的值一律当「没传」，绝不猜一个档。 */
   function poolTierValue(raw) {
     var tier = String(raw == null ? "" : raw);
@@ -515,18 +520,25 @@
       if (Array.isArray(payload.school_ids)) {
         payload.school_ids.slice(0, 24).forEach(function (item) {
           var schoolId = textValue({ v: item }, "v", 40);
-          if (/^sch_[A-Za-z0-9_-]{4,40}$/.test(schoolId)
+          if (SCHOOL_ID_RE.test(schoolId)
               && metaSchoolIds.indexOf(schoolId) < 0) {
             metaSchoolIds.push(schoolId);
           }
         });
       }
+      // 面板实际会发的公共字段一律放行：层级与字典主键曾经漏在这张白名单里。
+      // 漏 exam_level 的后果：层级在宿主这一层被丢掉 → 底座回执里没有它 →
+      // 面板值被回写成空 → 保存被「考试层级必填」拦下，真机等于用不了。
       var metaBody = {
         year: metaYear,
         region: textValue(payload, "region", 60),
         grade: textValue(payload, "grade", 20),
         body: textValue(payload, "body", 60),
+        // 考试层级：7 条字典行之一，落题目 extensions，这里是它唯一的入口。
+        exam_level: textValue(payload, "exam_level", 32),
         exam_type: textValue(payload, "exam_type", 60),
+        // 考试主体的规范名：选学校时是全称，选机构时是机构名。
+        exam_org_name: textValue(payload, "exam_org_name", 120),
         month: metaMonth,
         mock_round: metaRound,
         semester: textValue(payload, "semester", 8),
@@ -534,12 +546,26 @@
         scene_type: textValue(payload, "scene_type", 60),
         schools: metaSchools,
         school_ids: metaSchoolIds,
-        // 顶部原文件名可手改：跟着这一批一起封存，空串表示不改。
-        source_name: textValue(payload, "source_name", 120),
-        // 双向联动：手改标准名时 name_mode=manual；元数据一动，底座自动回 auto。
-        name_mode: payload.name_mode === "manual" ? "manual" : "auto",
-        standard_name: textValue(payload, "standard_name", 120)
+        // 顶部卷名可手改：display_name 是正式名，source_name 兼容批次卡片那一列。
+        display_name: textValue(payload, "display_name", 120),
+        source_name: textValue(payload, "source_name", 120)
       };
+      // 字典整数主键：带哪枚转哪枚；没带就不送，后端按 PATCH 语义保留上一版。
+      META_ID_KEYS.forEach(function (key) {
+        if (!Object.prototype.hasOwnProperty.call(payload, key)) return;
+        var idText = String(payload[key] == null ? "" : payload[key]).trim();
+        var idNumber = Number(idText);
+        // 空串＝老师清空这一格；脏值不送（后端 meta_id() 见脏值会 400，还顺手清掉旧值）。
+        if (!idText) metaBody[key] = "";
+        else if (Number.isFinite(idNumber) && idNumber > 0 && Math.floor(idNumber) === idNumber) {
+          metaBody[key] = idNumber;
+        }
+      });
+      // 学校主键是 sch_ 串（不在整数表里）：空串＝老师把学校摘掉了。
+      if (Object.prototype.hasOwnProperty.call(payload, "school_id")) {
+        var metaSchoolKey = textValue(payload, "school_id", 40);
+        metaBody.school_id = SCHOOL_ID_RE.test(metaSchoolKey) ? metaSchoolKey : "";
+      }
       withWriteToken("/api/pending/batches/" + encodeURIComponent(metaBatchId) + "/meta", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },

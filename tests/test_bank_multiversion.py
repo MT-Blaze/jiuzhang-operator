@@ -97,7 +97,7 @@ class MultiversionSchemaTest(unittest.TestCase):
         """原 #02：结构守卫和版本号认 v18 新表（含两层题目模型与四类新对象）。"""
         paths = self.modules["paths"]
         builder = self.modules["builder"]
-        self.assertEqual(paths.SCHEMA_VERSION, 18)
+        self.assertEqual(paths.SCHEMA_VERSION, 19)
         for table in ("dim_textbook_versions", "dim_textbooks", "dim_textbook_chapters",
                       "dim_exam_points", "legacy_textbook_map",
                       "stems", "stem_options", "stem_exams", "dim_modules",
@@ -207,7 +207,7 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertFalse(report.created, "合法 v14 库应原地升级，不该重建")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(19, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             for table in ("question_extensions", "legacy_textbook_map", "bank_meta",
@@ -326,7 +326,7 @@ class UpgradeStructureTest(unittest.TestCase):
         self.assertEqual(1, len(backups), "重建前必须留下 .invalid-*.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(18, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(19, int(con.execute("PRAGMA user_version").fetchone()[0]))
             names = {row[0] for row in con.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertIn("question_extensions", names)

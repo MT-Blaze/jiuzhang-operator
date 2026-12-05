@@ -81,7 +81,6 @@ LEGACY_OVER_CEILING = {
     "static/js/stage_command.js": 521,
     "static/js/st_backup.js": 537,
     "app/core/backup/restore.py": 532,
-    "plugins/org.jiuzhang.editor/dist/ui_ai.js": 529,
     "plugins/org.jiuzhang.editor/dist/ui_school_dict.js": 520,
     "static/js/stage_frame.js": 519,
     "plugins/org.jiuzhang.paper-gen/dist/plugin.js": 520,

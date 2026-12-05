@@ -1,11 +1,10 @@
 """全域数据字典 Host API：``/api/meta/*`` 的契约。
 
-钉住五件事：
-- 11 个主场景按主公裁定的次序返回，场景名就是题目的 ``source.scene_type``；
+钉住四件事：
 - 学校简称唯一：冲突时按裁定原话回 409，前端才敢把输入框标红；
 - 新建学校幂等（同全称不重复签发 ID），AI 补全只给建议、不落库；
-- 交叉标签先按当前场景权重排序：外国题 AMC/A-Level/IB、校考题 9月月考/一模；
-- 打一个「模」字，零到七模一次带出来；手打的新标签回车即入本地标签库。
+- 场景与标签两个维度已下架：候选与记忆接口一律 404；
+- 学校查询只回字典里的行，不编造。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_meta_api``
 """
@@ -34,12 +33,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "meta-dict-contract-token"
-
-# 主公裁定的场景顺序，一个字都不许挪。
-SCENES = (
-    "高考题", "联考题", "区域统考题", "校考题", "机构题", "汇编题",
-    "自编题", "强基题", "竞赛题", "自主招生题", "外国题",
-)
 
 CONFLICT_ID = "哈尔滨师范大学附属中学"
 CONFLICT_TEXT = "❌ 简称冲突，已被【哈尔滨师范大学附属中学】占用"
@@ -129,14 +122,12 @@ class MetaDictApiTest(unittest.TestCase):
         return self._request("/api/meta/schools", "POST",
                              {"full_name": full_name, "short_name": short_name})
 
-    # ---------- 场景 ----------
+    # ---------- 已下架的两个维度 ----------
 
-    def test_01_scenes_are_the_eleven_in_the_reviewed_order(self) -> None:
-        status, body = self._request("/api/meta/scenes")
-        self.assertEqual(status, 200, body)
-        names = [item["name"] for item in body["scenes"]]
-        self.assertEqual(tuple(names), SCENES)
-        self.assertEqual(len(names), len(set(names)), "场景不许重复播种")
+    def test_01_retired_scene_and_tag_endpoints_return_404(self) -> None:
+        for path in ("/api/meta/scenes", "/api/meta/tags"):
+            status, _ = self._request(path)
+            self.assertEqual(status, 404, f"{path} 应随维度下架")
 
     # ---------- 学校 ----------
 
@@ -187,47 +178,7 @@ class MetaDictApiTest(unittest.TestCase):
         self.assertEqual(status, 400, body)
         self.assertIn("简称", wire.dumps(body, ensure_ascii=False))
 
-    # ---------- 交叉标签 ----------
 
-    def test_07_foreign_questions_float_amc_a_level_and_ib(self) -> None:
-        status, body = self._request("/api/meta/tags?scene=外国题&limit=3")
-        self.assertEqual(status, 200, body)
-        self.assertEqual([item["name"] for item in body["tags"]], ["AMC", "A-Level", "IB"])
-
-    def test_08_school_questions_float_monthly_and_mock_exams(self) -> None:
-        status, body = self._request("/api/meta/tags?scene=校考题&limit=2")
-        self.assertEqual(status, 200, body)
-        self.assertEqual([item["name"] for item in body["tags"]], ["9月月考", "一模"])
-
-    def test_09_typing_mo_brings_out_all_eight_mock_exams(self) -> None:
-        status, body = self._request("/api/meta/tags?scene=校考题&q=模&limit=8")
-        self.assertEqual(status, 200, body)
-        names = [item["name"] for item in body["tags"]]
-        for expected in ("零模", "一模", "二模", "三模", "四模", "五模", "六模", "七模"):
-            self.assertIn(expected, names)
-        self.assertEqual(names[0], "一模", "当前场景权重最高的先冒头")
-
-    def test_10_a_hand_typed_tag_is_remembered_and_rises(self) -> None:
-        status, body = self._request("/api/meta/tags", "POST",
-                                     {"name": "百日誓师考", "scene": "校考题"})
-        self.assertEqual(status, 200, body)
-        self.assertEqual(body["tag"]["weight"], 1)
-        status, body = self._request("/api/meta/tags", "POST",
-                                     {"name": "百日誓师考", "scene": "校考题"})
-        self.assertEqual(status, 200, body)
-        self.assertEqual(body["tag"]["weight"], 2, "同一标签同场景再记一笔，权重加一")
-        status, body = self._request("/api/meta/tags?scene=校考题&q=百日")
-        self.assertEqual(status, 200, body)
-        self.assertEqual(body["tags"][0]["name"], "百日誓师考")
-        self.assertGreaterEqual(body["tags"][0]["scene_weight"], 2)
-
-    def test_11_unknown_scene_and_empty_tag_are_rejected(self) -> None:
-        status, body = self._request("/api/meta/tags", "POST",
-                                     {"name": "联考", "scene": "星座题"})
-        self.assertEqual(status, 400, body)
-        self.assertIn("不认识的场景", wire.dumps(body, ensure_ascii=False))
-        status, body = self._request("/api/meta/tags", "POST", {"name": "   "})
-        self.assertEqual(status, 400, body)
 
 
 if __name__ == "__main__":
