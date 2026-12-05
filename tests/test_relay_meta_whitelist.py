@@ -12,7 +12,9 @@
    里的每一个键，必须在 ``metaBody`` 白名单里出现；
 2. 白名单里的每个文本字段，取值表达式必须引到它自己那个键名——防的是
    ``exam_level: textValue(payload, "exam_lvl")`` 这种复制粘贴改一半；
-3. 字典主键集合必须与插件后端 ``META_ID_FIELDS`` 逐枚相同，多一枚少一枚都判红。
+3. 字典主键集合必须与插件后端 ``META_ID_FIELDS`` 逐枚相同，多一枚少一枚都判红；
+4. 机构 / 多校 / 场景下线（2026-12-05）：``exam_org_name`` / ``schools`` / ``scene_type``
+   三个键恒空，从白名单移除后不许回来；``exam_org_id`` 暂时保留，与 ``META_ID_FIELDS`` 对齐。
 
 插件源码在兄弟仓库 ``jiuzhang-plugins``；那份源码不在场时，第 1/3 条的交叉核对
 跳过（测试名、原因都会打出来），只用内置的载荷清单先顶着——不许假绿。
@@ -37,11 +39,12 @@ META_FIELDS_JS = "org.jiuzhang.editor/dist/ui_meta_fields.js"
 META_IDS_PY = "org.jiuzhang.editor/backend/pending/meta/ids.py"
 
 # 面板【确定】时真正会发的公共字段（快照）。exam_level 与 7 枚字典主键是本轮 P0 修的对象。
+# 机构 / 多校 / 场景下线（2026-12-05）：exam_org_name、schools 已从面板载荷里退场。
 PANEL_META_FIELDS = (
-    "year", "region", "grade", "body", "exam_org_name",
+    "year", "region", "grade", "body",
     "exam_level",
     "exam_type", "month", "mock_round", "semester", "subject",
-    "schools", "school_ids",
+    "school_ids",
     "source_name", "display_name",
     "region_id", "exam_level_id", "exam_type_id",
     "subject_id", "grade_id", "exam_org_id",
@@ -49,8 +52,8 @@ PANEL_META_FIELDS = (
 
 # 白名单里「文本直取」的字段：每一枚都得在自己的取值表达式里点自己的键名。
 TEXT_FIELDS = (
-    "region", "grade", "body", "exam_org_name", "exam_level", "exam_type",
-    "semester", "subject", "scene_type", "source_name", "display_name",
+    "region", "grade", "body", "exam_level", "exam_type",
+    "semester", "subject", "source_name", "display_name",
 )
 
 # 面板发的 batch_id 走 URL 路径，不进 PATCH 请求体，核对时排除。
@@ -158,6 +161,19 @@ class RelayMetaWhitelistTest(unittest.TestCase):
         text = RELAY_JS.read_text(encoding="utf-8")
         self.assertIn("body: JSON.stringify(metaBody)", text)
         self.assertIn('method: "PATCH"', text.split("var metaBody = {")[1])
+
+    def test_06_retired_fields_have_left_the_whitelist(self) -> None:
+        """机构 / 多校 / 场景下线：这三枚键恒空，白名单里不许再挂着纯噪声。
+
+        exam_org_id 暂时保留（与 META_ID_KEYS / 后端 META_ID_FIELDS 对齐），这里只钉三枚
+        文本/数组键——少删一枚就等于每批 PATCH 多送一个空字段。
+        """
+        text = RELAY_JS.read_text(encoding="utf-8")
+        body = _object_entries(_block(text, "var metaBody = {"))
+        for gone in ("exam_org_name", "schools", "scene_type"):
+            self.assertNotIn(gone, body, f"{gone} 已下线，不许留在白名单里")
+        self.assertIn("exam_org_id", relay_meta_whitelist(),
+                      "exam_org_id 暂时保留：与 META_ID_KEYS 对齐")
 
 
 if __name__ == "__main__":

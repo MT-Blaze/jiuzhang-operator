@@ -508,14 +508,8 @@
         var parsedRound = Number(rawRound);
         if (Number.isFinite(parsedRound)) metaRound = Math.floor(parsedRound);
       }
-      var metaSchools = [];
-      if (Array.isArray(payload.schools)) {
-        payload.schools.slice(0, 24).forEach(function (item) {
-          var school = textValue({ v: item }, "v", 60);
-          if (school && metaSchools.indexOf(school) < 0) metaSchools.push(school);
-        });
-      }
-      // 明细学校优先走字典 ID；老插件仍送校名时保留 schools 字段，底座负责建档换 ID。
+      // 机构与明细学校已下线（2026-12-05）：考试主体只认字典 ID（school_id / school_ids），
+      // 校名一个字节都不转手；老插件仍送 schools 校名时这里直接丢弃，不再帮忙建档换 ID。
       var metaSchoolIds = [];
       if (Array.isArray(payload.school_ids)) {
         payload.school_ids.slice(0, 24).forEach(function (item) {
@@ -537,14 +531,10 @@
         // 考试层级：7 条字典行之一，落题目 extensions，这里是它唯一的入口。
         exam_level: textValue(payload, "exam_level", 32),
         exam_type: textValue(payload, "exam_type", 60),
-        // 考试主体的规范名：选学校时是全称，选机构时是机构名。
-        exam_org_name: textValue(payload, "exam_org_name", 120),
         month: metaMonth,
         mock_round: metaRound,
         semester: textValue(payload, "semester", 8),
         subject: textValue(payload, "subject", 40),
-        scene_type: textValue(payload, "scene_type", 60),
-        schools: metaSchools,
         school_ids: metaSchoolIds,
         // 顶部卷名可手改：display_name 是正式名，source_name 兼容批次卡片那一列。
         display_name: textValue(payload, "display_name", 120),

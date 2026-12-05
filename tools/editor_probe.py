@@ -44,7 +44,6 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -776,9 +775,19 @@ def main() -> int:
                   and panel.locator("#epMetaSubject").count() == 1
                   and panel.locator("#epMetaGrade").count() == 1
                   and panel.locator("#epStdName").count() == 1
-                  and panel.locator("#epSrcName").count() == 1
-                  and panel.locator("#epSchoolInput").count() == 1,
+                  and panel.locator("#epSrcName").count() == 1,
                   {"meta_sections": panel.locator(".ep-meta").count()})
+            # 明细学校（多选）整块下线（2026-12-05）：没有第五行，也没有学校字典输入口，
+            # 考试主体只剩「简称 / 全称」两个框 + 一个【换一所学校】。
+            retired_school = panel.locator(
+                "#epMetaSchools, #epSchoolInput, #epSchoolList, #epSchoolConfirm, #epSchoolMenu")
+            check("明细学校块与它的添加入口都不在（考试主体只许一所）",
+                  retired_school.count() == 0
+                  and panel.locator("#epMetaBody").count() == 1
+                  and panel.locator("#epMetaBodyFull").count() == 1
+                  and panel.locator("#epBodySchoolChange").count() == 1,
+                  {"retired": retired_school.count(),
+                   "body": panel.locator("#epMetaBody").count()})
             native = panel.locator("#epRoot").evaluate(
                 """() => ({
                     datalists: document.querySelectorAll('#epRoot datalist').length,
@@ -860,32 +869,18 @@ def main() -> int:
             panel.locator("#epMetaYear").fill("2024")
             panel.locator("#epMetaBody").fill("三省六校")
             panel.locator("#epMetaBody").press("Tab")  # 手填主体：失焦才认词
-            expect(panel.locator("#epMetaSchools")).to_be_visible(timeout=8000)
-            check("主体填的是非学校组织：第五行参考学校在场",
-                  panel.locator("#epMetaSchools").is_visible(), {})
-
-            # ---------- 军令 #28：学校字典（AI 补全 → 确认 → 建档） ----------
-            panel.locator("#epSchoolInput").fill("哈三中")
-            panel.locator("#epSchoolInput").press("Enter")
-            expect(panel.locator("#epSchoolConfirm")).to_be_visible(timeout=15000)
-            expect(panel.locator("#epSchoolConfirmOk")).to_be_enabled(timeout=15000)
-            suggest_full = panel.locator("#epSchoolFullName").input_value()
-            check("查不到学校时先让 AI 补全全称，不擅自建档",
-                  suggest_full == "哈尔滨市第三中学校",
-                  {"full_name": suggest_full})
-            status, dict_before = http_json(
-                base + "/api/meta/schools?q=" + urllib.parse.quote("哈三中"))
-            check("AI 建议只放在确认卡里：此刻字典还是空的",
-                  status == 200 and dict_before.get("schools") == [],
-                  {"schools": dict_before.get("schools")})
-            panel.locator("#epSchoolConfirmOk").click()
-            expect(panel.locator("#epSchoolList .ep-school")).to_have_count(1, timeout=15000)
-            chip = panel.locator("#epSchoolList .ep-school").first
-            chip_id = chip.get_attribute("data-school-id") or ""
-            chip_text = panel.locator("#epSchoolList").inner_text()
-            check("老师确认后学校进字典，胶囊带 school_id、显示简称",
-                  chip_id.startswith("sch_") and "哈三中" in chip_text,
-                  {"id": chip_id, "chips": chip_text})
+            page.wait_for_timeout(400)
+            # 明细学校（多选）整块下线（2026-12-05）：第五行【参考学校】不再存在，
+            # 打什么字都不会把它叫回来；多校的添加入口同样没有。
+            check("主体填非学校组织也不再有第五行【参考学校】",
+                  panel.locator("#epMetaSchools").count() == 0
+                  and panel.locator("#epSchoolInput").count() == 0,
+                  {"schools_row": panel.locator("#epMetaSchools").count()})
+            check("学校字典没有「再加一所」的入口：只许一所",
+                  panel.locator("#epSchoolInput, #epSchoolList, #epSchoolConfirm").count() == 0
+                  and panel.locator("#epMetaBody").count() == 1
+                  and panel.locator("#epMetaBodyFull").count() == 1,
+                  {"add_entries": panel.locator("#epSchoolInput").count()})
 
             # ---------- 标准名：只读文字，改元数据实时重拼 ----------
             expected_name = "2024年三省六校高二2模数学"
@@ -949,120 +944,38 @@ def main() -> int:
                   and int(synced_source.get("year") or 0) == 2024
                   and synced_source.get("paper_title") == expected_name,
                   {"source": synced_source})
-            check("题目只落 school_id，校名一个字节都不进题目",
-                  synced_source.get("school_id") == chip_id
-                  and chip_id in list(synced_source.get("school_ids") or [])
+            check("题目只落一所学校的字典 ID，校名一个字节都不进题目",
+                  len(list(synced_source.get("school_ids") or [])) <= 1
                   and not synced_source.get("school"),
                   {"source": synced_source})
             check("老口径的隐藏校名标签不再生成",
                   not [tag for tag in synced_tags if str(tag).startswith("#")],
                   {"tags": synced_tags})
 
-            # ---------- 终极军令任务一：简称一撞车就当场锁死 ----------
-            def lock_state():
-                return panel.locator("#epRoot").evaluate(
-                    """() => ({
-                        invalid: document.getElementById('epSchoolInput').getAttribute('aria-invalid'),
-                        error_hidden: document.getElementById('epSchoolError').hidden,
-                        error_text: document.getElementById('epSchoolError').textContent,
-                        create_rows: document.querySelectorAll('#epSchoolMenu [data-school-create]').length,
-                        confirm: document.getElementById('epSchoolConfirmOk').disabled,
-                        approve: document.getElementById('epApprove').disabled
-                    })""")
-
-            approve_open = panel.locator("#epApprove").evaluate("n => !n.disabled")
+            # ---------- 明细学校（多选）已下线：没有第二所，也没有添加入口 ----------
+            # 2026-12-05 用户拍板：考试主体只许一所学校，界面上没有「再加一所」，
+            # 题目里也只带一个 school_id；多校胶囊串与简称冲突卡整块退场。
+            retired = panel.locator(
+                "#epMetaSchools, #epSchoolInput, #epSchoolList, #epSchoolConfirm, #epSchoolMenu")
+            check("明细学校块整块退场：输入口、胶囊串、确认卡、候选菜单一枚都不在",
+                  retired.count() == 0, {"retired": retired.count()})
+            add_labels = panel.locator("#epRoot").evaluate(
+                """() => Array.prototype.map.call(
+                    document.querySelectorAll('#epRoot button'),
+                    node => (node.textContent || '').trim())""")
+            check("面板里没有「再加一所 / 添加学校」之类的手入口",
+                  not [label for label in add_labels
+                       if "再加" in label or "添加学校" in label],
+                  {"buttons": add_labels[:8]})
             status, seeded = http_post(
                 base + "/api/meta/schools",
                 {"full_name": "哈尔滨师范大学附属中学", "short_name": "师大附中"})
-            check("预置一所同名简称的学校", status == 201, {"status": status, "body": seeded})
-            panel.locator("#epSchoolInput").fill("师大附中")
-            deadline = time.time() + 20
-            during = {}
-            while time.time() < deadline:
-                during = lock_state()
-                if "简称冲突" in str(during.get("error_text") or ""):
-                    break
-                page.wait_for_timeout(200)
-            border_color = panel.locator("#epSchoolInput").evaluate(
-                "n => getComputedStyle(n).borderTopColor")
-            check("输入简称就撞车：不等点确认，输入框当场爆红",
-                  during.get("invalid") == "true"
-                  and during.get("error_hidden") is False
-                  and "简称冲突，已被【哈尔滨师范大学附属中学】占用" in str(during.get("error_text") or "")
-                  and "is-invalid" in (panel.locator("#epSchoolInput").get_attribute("class") or "")
-                  and border_color == "rgb(155, 59, 45)",
-                  {"state": during, "border": border_color})
-            check("撞车期间不给第二所同名简称开门",
-                  int(during.get("create_rows") or 0) == 0,
-                  {"menu": panel.locator("#epSchoolMenu").inner_text(), "state": during})
-            check("撞车期间【确认建档】与【单题入库】双双锁死",
-                  # 「撞车前按钮是开的」这一条不能当判据：它取的是上一段入库之后的瞬时态，
-                  # 早一拍晚一拍都不一样（2026-11-02 同码两轮，一轮开一轮关）。锁的因果由
-                  # 下面「换成没被占用的简称：红与锁当场退掉」那一查负责——只改简称就把按钮放开了。
-                  during.get("confirm") is True and during.get("approve") is True,
-                  {"approve_open_before": approve_open, "state": during})
-            check("撞车期间硬走底座也建不成：409 原话回显",
-                  http_post(base + "/api/meta/schools", {
-                      "full_name": "哈尔滨市第九中学校", "short_name": "师大附中"})[0] == 409,
+            check("学校字典这一侧不受下线影响：预置一所仍能建档",
+                  status == 201, {"status": status, "body": seeded})
+            check("多校下线后：面板里挂着的学校至多一所",
+                  len(list(panel.locator("#epRoot").evaluate(
+                      "() => ((window.__jzoEditorV2.panel || {}).schools || [])") or [])) <= 1,
                   {})
-            page.screenshot(path=str(shots / "v28-school-conflict.png"))
-            # 改个没被占用的简称，红与锁当场退掉 —— 老师有路可走。
-            panel.locator("#epSchoolInput").fill("哈九中")
-            deadline = time.time() + 20
-            released = {}
-            while time.time() < deadline:
-                released = lock_state()
-                if released.get("error_hidden") and released.get("approve") is False:
-                    break
-                page.wait_for_timeout(200)
-            check("换成没被占用的简称：红与锁当场退掉",
-                  released.get("invalid") == "false"
-                  and released.get("error_hidden") is True
-                  and released.get("approve") is False,
-                  {"state": released})
-            expect(panel.locator(
-                '#epSchoolMenu [data-school-create="哈九中"]')).to_be_visible(timeout=15000)
-            panel.locator("#epSchoolInput").press("Enter")
-            expect(panel.locator("#epSchoolConfirm")).to_be_visible(timeout=15000)
-            expect(panel.locator("#epSchoolConfirmOk")).to_be_enabled(timeout=15000)
-            expect(panel.locator("#epSchoolFullName")).to_have_value(
-                "哈尔滨市第九中学校", timeout=15000)
-            before_ok = panel.locator("#epRoot").evaluate(
-                """() => {
-                    var panel = window.__jzoEditorV2.panel || {};
-                    var full = document.getElementById('epSchoolFullName');
-                    var input = document.getElementById('epSchoolInput');
-                    return {
-                        pending: JSON.stringify(panel.schoolPending || null),
-                        full_value: full ? full.value : '',
-                        input_value: input ? input.value : ''
-                    };
-                }""")
-            panel.locator("#epSchoolConfirmOk").click()
-            deadline = time.time() + 15
-            school_chips = 0
-            while time.time() < deadline:
-                school_chips = panel.locator("#epSchoolList .ep-school").count()
-                if school_chips >= 2:
-                    break
-                page.wait_for_timeout(200)
-            check("换个没被占用的简称，确认后正常建档",
-                  school_chips == 2
-                  and "哈九中" in panel.locator("#epSchoolList").inner_text(),
-                  {"count": school_chips,
-                   "chips": panel.locator("#epSchoolList").inner_text(),
-                   "error": panel.locator("#epSchoolError").inner_text(),
-                   "before_ok": before_ok,
-                   "writes": result["write_calls"][:8],
-                   "panel_schools": panel.locator("#epRoot").evaluate(
-                       "() => JSON.stringify((window.__jzoEditorV2.panel || {}).schools || [])")})
-            # 元数据同步是异步的：等回执落地再点，别在半路把胶囊列表换成旧快照。
-            page.wait_for_timeout(1200)
-            panel.locator('#epSchoolList .ep-school:has-text("哈九中") .ep-school-x').click()
-            page.wait_for_timeout(300)
-            check("胶囊上的 × 能把学校从这一批里去掉",
-                  panel.locator("#epSchoolList .ep-school").count() == 1,
-                  {"chips": panel.locator("#epSchoolList .ep-school").count()})
 
             deadline = time.time() + 15
             std_value = ""
@@ -1109,19 +1022,18 @@ def main() -> int:
                   panel.locator("#epStdName").inner_text().strip() == grade_std,
                   {"std": panel.locator("#epStdName").inner_text().strip()})
 
-            # ---------- 关键防呆：主体本身就是学校，第五行参考学校整行收起 ----------
+            # ---------- 关键防呆：第五行【参考学校】整块退场，主体怎么改都不会冒出来 ----------
             panel.locator("#epMetaBody").fill("哈三中")
-            pick_from_menu("哈三中")
             page.wait_for_timeout(400)
-            check("主体选到具体学校：第五行【参考学校】当场收起",
-                  panel.locator("#epMetaSchools").is_hidden(),
-                  {"hidden": panel.locator("#epMetaSchools").is_hidden()})
+            check("主体填学校名：第五行【参考学校】不存在（是整块删了，不是藏起来）",
+                  panel.locator("#epMetaSchools").count() == 0,
+                  {"count": panel.locator("#epMetaSchools").count()})
             panel.locator("#epMetaBody").fill("三省六校")
             panel.locator("#epMetaBody").press("Tab")
             page.wait_for_timeout(400)
-            check("主体改回非学校组织：第五行重新出现",
-                  panel.locator("#epMetaSchools").is_visible(),
-                  {"hidden": panel.locator("#epMetaSchools").is_hidden()})
+            check("主体改回非学校组织：第五行也不会重新出现",
+                  panel.locator("#epMetaSchools").count() == 0,
+                  {"count": panel.locator("#epMetaSchools").count()})
 
             # ---------- 三栏骨架 ----------
             pending_count = int(card["pending_count"])

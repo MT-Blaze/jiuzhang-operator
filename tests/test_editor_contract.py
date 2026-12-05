@@ -78,6 +78,15 @@ def _bundle(tag: str, attr: str) -> str:
     return "\n".join(parts)
 
 
+def read_q_meta() -> str:
+    """元数据表是两兄弟：ui_q_meta.js（排版与单值字段）+ ui_q_meta_chips.js（知识点胶囊串）。
+
+    2026-12-05 把胶囊串拆到同目录兄弟文件，守住 550 行硬上限；契约判据仍按「整块源码」看，
+    不因拆分漏判。
+    """
+    return read("ui_q_meta.js") + "\n" + read("ui_q_meta_chips.js")
+
+
 def manifest() -> dict:
     return manifests.load_manifest(PLUGIN_DIR)
 
@@ -638,6 +647,8 @@ class EditorQMetaTableTest(unittest.TestCase):
     def test_01_the_table_is_rendered_at_the_top_of_every_block(self) -> None:
         html = read("index.html")
         self.assertIn('<script src="ui_q_meta.js"></script>', html, "元数据表脚本必须被加载")
+        self.assertIn('<script src="ui_q_meta_chips.js"></script>', html,
+                      "知识点胶囊串拆到兄弟文件后，宿主入口必须真的加载它")
         self.assertNotIn('<script src="ui_meta_strip.js"></script>', html,
                          "旧只读条已停用：加载它只会多一份死代码")
         js = read("ui_columns.js")
@@ -661,12 +672,13 @@ class EditorQMetaTableTest(unittest.TestCase):
     def test_01d_knowledge_is_a_capsule_row_with_a_trailing_ghost(self) -> None:
         """知识点（定稿）：每个知识点一颗胶囊，末尾永远跟一颗空胶囊「+ 知识点」；
         删掉某个胶囊后空胶囊仍在；候选点开才拉。"""
-        table = read("ui_q_meta.js")
+        table = read("ui_q_meta_chips.js")
         self.assertIn('var GHOST_TEXT = "+ 知识点";', table)
         self.assertIn("function appendGhost(chips, cell, index, item)", table)
         self.assertIn("chips.appendChild(ghost);", table)
         paint = table[table.index("function paintKnowledge(chips, cell, index, item)"):]
-        paint = paint[:paint.index("// ---------- 单值字段")]
+        # 胶囊串是兄弟文件的最后一段：画完知识点就该收在模块的 return 上。
+        paint = paint[:paint.index("\n    return {")]
         self.assertIn("ids.forEach(function (id) { buildChip(", paint)
         self.assertIn("appendGhost(chips, cell, index, item);", paint,
                       "空胶囊必须最后再补一颗：有值没值都在")
@@ -698,7 +710,7 @@ class EditorQMetaTableTest(unittest.TestCase):
 
     def test_01b_every_cell_is_keyboard_editable_in_place(self) -> None:
         """点值 → 就地变控件（文本框 / 下拉 / 知识点搜索），失焦或回车写回草稿。"""
-        table = read("ui_q_meta.js")
+        table = read_q_meta()
         self.assertIn('el("button", "ed-q-meta-v")', table, "值必须是一颗可聚焦的按钮")
         self.assertIn("button.addEventListener(\"click\", function () { beginEdit(", table,
                       "点值才进编辑态：候选控件不许常驻")
@@ -807,7 +819,7 @@ class EditorQMetaTableTest(unittest.TestCase):
 
     def test_03_picking_a_value_only_builds_candidates_on_demand(self) -> None:
         """一屏二十题：候选控件点击时才造，渲染时不挂任何下拉/候选。"""
-        table = read("ui_q_meta.js")
+        table = read_q_meta()
         start = table.index("function render(item, index, parsed, meta, total)")
         render = table[start:table.index("\n    return {", start)]
         for forbidden in ('createElement("select")', "JzoEditorMetaCombo", "engine_knowledge"):
