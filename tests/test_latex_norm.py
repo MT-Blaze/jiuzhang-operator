@@ -544,7 +544,7 @@ class NormCleanDriverTest(unittest.TestCase):
     def test_08_empty_db_falls_back_to_baseline(self):
         self.assertIsNone(latex_norm.rewrite_aliases())
         self.assertEqual(latex_norm.clean(r"$\dfrac{1}{2}\leq x$")["text"],
-                         r"$\dfrac{1}{2}\le x$")
+                         r"$\dfrac{1}{2}\leqslant x$")
 
 
 if __name__ == "__main__":

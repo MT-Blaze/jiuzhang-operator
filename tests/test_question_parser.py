@@ -32,8 +32,8 @@ class NormalizeLatexTest(unittest.TestCase):
         self.assertEqual(normalize_latex(source), source)
 
     def test_03_equivalent_symbols_unify_inside_math_only(self) -> None:
-        self.assertEqual(normalize_latex(r"$\dfrac{1}{2}\leq x$"), r"$\dfrac{1}{2}\le x$")
-        self.assertEqual(normalize_latex(r"$\tfrac{3}{4}\geqslant y$"), r"$\dfrac{3}{4}\ge y$")
+        self.assertEqual(normalize_latex(r"$\dfrac{1}{2}\leq x$"), r"$\dfrac{1}{2}\leqslant x$")
+        self.assertEqual(normalize_latex(r"$\tfrac{3}{4}\geqslant y$"), r"$\dfrac{3}{4}\geqslant y$")
         self.assertEqual(normalize_latex(r"$a\neq b$"), r"$a\ne b$")
         # 正文里的同名字符串不是公式，不许改写
         self.assertEqual(normalize_latex(r"写作 \leq 的读法"), r"写作 \leq 的读法")

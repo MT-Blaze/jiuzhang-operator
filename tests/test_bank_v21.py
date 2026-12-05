@@ -2,7 +2,7 @@
 
 钉五条：
 1. 模块种子与迁移里冻结的 10 行逐字一致，名称与用户拍板的板块表逐字一致；
-2. 新建库 user_version=21、dim_modules 10 行、知识点与两张桥表 0 行，教材章节 3519 行；
+2. 新建库走到当前结构版本（v23 起是 23）、dim_modules 10 行、知识点与两张桥表 0 行，教材章节 3519 行；
 3. v20 副本 → v21：模块 18→10 行（id 连续 1..10）、知识点与其映射表清零、
    stems.module_id 先摘干净、教材结构一行不动、迁前落 .pre-v21.bak；
 4. 迁移账目（删前逐表行数）与夹具一致，integrity / foreign_key 双绿；
@@ -123,10 +123,11 @@ class ModuleDictionaryTest(unittest.TestCase):
                          [row[3] for row in MODULE_ROWS], "sort_order 必须 1..10")
         self.assertEqual({2}, {row[4] for row in MODULE_ROWS}, "模块只属数学（学科 2）")
 
-    def test_03_schema_declares_version_21(self) -> None:
+    def test_03_schema_declares_current_version(self) -> None:
+        # v22 起这里跟着 SCHEMA_VERSION 走：schema.sql 的版本号就是单源常量。
         body = self.paths.schema_path().read_text(encoding="utf-8")
-        self.assertIn("PRAGMA user_version = 21;", body)
-        self.assertEqual(21, self.paths.SCHEMA_VERSION)
+        self.assertIn(f"PRAGMA user_version = {self.paths.SCHEMA_VERSION};", body)
+        self.assertEqual(23, self.paths.SCHEMA_VERSION)
 
     def test_04_fresh_build_has_ten_modules_and_empty_knowledge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,7 +136,7 @@ class ModuleDictionaryTest(unittest.TestCase):
             self.assertTrue(report.created)
             con = sqlite3.connect(path)
             try:
-                self.assertEqual(21, _version(con))
+                self.assertEqual(23, _version(con))
                 self.assertEqual(10, _count(con, "dim_modules"))
                 self.assertEqual(
                     tuple(EXPECTED_MODULES),
@@ -295,7 +296,8 @@ class MigrateV21Test(unittest.TestCase):
         self.assertIsNotNone(self.migrate.last_report())
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(21, _version(con))
+            # builder 会一路升到当前结构版本（v23 起是 23）。
+            self.assertEqual(23, _version(con))
             self.assertEqual(10, _count(con, "dim_modules"))
             self.assertEqual(
                 tuple(EXPECTED_MODULES),
@@ -370,12 +372,14 @@ class MigrateV21Test(unittest.TestCase):
         self.assertIs(report, self.migrate.last_report(), "空跑不覆盖上一轮账目")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(21, _version(con))
+            self.assertEqual(23, _version(con))
             self.assertEqual(10, _count(con, "dim_modules"))
             self.assertEqual(0, _count(con, "dim_knowledge_points"))
             self.assertEqual(0, con.execute(
                 "SELECT COUNT(*) FROM stems WHERE module_id IS NOT NULL").fetchone()[0])
-            self.assertFalse(self.migrate.upgrade(con), "已是 v21 时 upgrade 直接返回 False")
+            # 库已在 v22：再拿 v21 迁移器硬跑就是降级，必须被拒绝。
+            with self.assertRaises(RuntimeError):
+                self.migrate.upgrade(con)
         finally:
             con.close()
 

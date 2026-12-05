@@ -6,7 +6,9 @@
    整题 $$ 包裹＋裂题号 / 填空转义下划线；
 2. 7 题夹具（3/6/10/11/13/14/15）→ 7 文档，stem 非空、题号头号正确、选项/blanks 按形状；
 3. 20 夹具 → 20/20 出文档；
-4. 对照 13 题与修前快照（快照再套一遍统一单位归一）逐字段一致；
+4. 对照 13 题与修前快照逐字段一致——快照再套一遍「统一单位归一」，且因回填链路
+   已按记号线标准（只读、不登记 unknown）落笔，快照同样套一遍同一段记号清洗，
+   保证本测试锁的仍是「形状与单位归一」这条线，不误锁记号写法；
 5. 幂等：归一文本两遍稳定＋解析文档稳定；
 6. 图片行剥掉不静默丢（warnings 如实登记）；
 7. $$ unwrap 把裂题号「1 3.」修成「13.」，且只在 $$ 语境修——正常文本数字不碰；
@@ -35,7 +37,7 @@ from pathlib import Path
 
 from app.core import toml_io
 from app.core.content import question_parser, unit_norm
-from app.core.ingest.intake import shapes
+from app.core.ingest.intake import notation, shapes
 from app.core.ingest.service import build_documents
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +57,29 @@ def md(no: int) -> str:
 def before_by_no() -> dict[int, dict]:
     data = toml_io.load(FIX / "before.toml")
     return {int(f["no"]): f for f in data["fixture"]}
+
+
+def _notation_projected(doc: dict) -> dict:
+    """历史快照 → 现口径：只补「记号标准」这一段，其余字段逐字不动。"""
+    projected = dict(doc)
+    if isinstance(projected.get("stem"), str):
+        projected["stem"] = notation.clean(projected["stem"])
+    options = [dict(one) for one in projected.get("options") or []]
+    for option in options:
+        if isinstance(option.get("content"), str):
+            option["content"] = notation.clean(option["content"])
+    if options:
+        projected["options"] = options
+    if isinstance(projected.get("solution"), str):
+        projected["solution"] = notation.clean(projected["solution"])
+    answer = projected.get("answer")
+    if isinstance(answer, dict) and answer.get("kind") == "text":
+        answer = dict(answer)
+        for key in ("content", "final"):
+            if isinstance(answer.get(key), str):
+                answer[key] = notation.clean(answer[key])
+        projected["answer"] = answer
+    return projected
 
 
 class ShapeOneOptionLinesTest(unittest.TestCase):
@@ -232,7 +257,9 @@ class ControlNoRegressionTest(unittest.TestCase):
                 snap = baseline[no]
                 self.assertEqual(len(docs), snap["doc_count"])
                 # 快照是加单位归一路径之前的历史口径：套一遍同一归一再比，形状仍须零变。
-                expected = [unit_norm.normalize_question(dict(doc))
+                # 记号标准（\emptyset→\varnothing、\le→\leqslant 之类）是回填链路后加的
+                # 独立一段，快照也套同一段再比，本测试才继续只锁形状与单位归一。
+                expected = [_notation_projected(unit_norm.normalize_question(dict(doc)))
                             for doc in snap["documents"]]
                 self.assertEqual(docs, expected)
                 self.assertEqual(warnings, snap["warnings"])

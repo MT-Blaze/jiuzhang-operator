@@ -46,11 +46,14 @@ __all__ = [
 SYMBOL_ALIASES: dict[str, str] = {
     "frac": "dfrac",
     "tfrac": "dfrac",
-    "leq": "le",
-    "leqslant": "le",
-    "geq": "ge",
-    "geqslant": "ge",
+    # 方向对齐 latex_norm 种子闭集的出厂默认（ISO/GB-T）：\le/\leq→\leqslant、
+    # \ge/\geq→\geqslant；空集 \emptyset→\varnothing（教材旧版式）。默认写法本身不进表。
+    "le": "leqslant",
+    "leq": "leqslant",
+    "ge": "geqslant",
+    "geq": "geqslant",
     "neq": "ne",
+    "emptyset": "varnothing",
 }
 
 # 三种长相互异的减号：U+2212 数学减号／U+FF0D 全角连字符-减号／U+2010 连字符 → 半角 -。

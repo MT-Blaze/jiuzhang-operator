@@ -2435,7 +2435,8 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         html = read("index.html")
         self.assertNotIn("<datalist", html, "旧家具已扬：整页不许再出现原生 datalist")
         self.assertNotIn('list="ep', html, "输入框不许再挂 list= 去接原生下拉")
-        meta = panel_only(html)[:panel_only(html).index('id="epMetaNote"')]
+        # 底部说明 `#epMetaNote` 已删（2026-12-05），公共层的收口改以【确定】那颗钮为界。
+        meta = panel_only(html)[:panel_only(html).index('id="epMetaConfirm"')]
         self.assertNotIn("<select", meta, "公共元数据的原生 select 已换成自绘候选框")
         combo = read("ui_meta_combo.js")
         self.assertIn("global.JzoEditorMetaCombo = { create: create };", combo)
@@ -2465,7 +2466,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
     def test_02c_the_five_rows_reveal_by_exam_type(self) -> None:
         """类型 × 字段矩阵：月份/轮次/学期按类型出现，学期不适用时保存强制清空。"""
         meta = panel_only(read("index.html"))
-        meta = meta[meta.index('id="epSrcName"'):meta.index('id="epMetaNote"')]
+        meta = meta[meta.index('id="epSrcName"'):meta.index('id="epMetaConfirm"')]
         # 2026-12-05 用户拍板：行 1 学科|年级|学期，行 2 学年|年份|月份，行 3 层级|类型|轮次，
         # 行 4 地区，行 5 考试主体（只有一所学校，明细学校那一块已整块删除）。
         rows = ["epMetaSubject", "epMetaGrade", "epSemesterField",
@@ -2490,7 +2491,8 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         semester = meta[meta.rindex("<label", 0, meta.index('id="epSemesterField"')):]
         semester = semester[:semester.index(">") + 1]
         self.assertNotIn("hidden", semester, "学期默认出现，由考试类型决定是否收起")
-        self.assertIn('id="epSemesterHint"', meta, "推导出来的学期要标出来源（可改）")
+        self.assertNotIn('id="epSemesterHint"', meta,
+                         "「按月份推算，可改」那行小字已删（2026-12-05 用户拍板）")
         for hidden_id in ("epMonthField", "epMockRoundField"):
             tag = meta[meta.rindex("<label", 0, meta.index(f'id="{hidden_id}"')):]
             tag = tag[:tag.index(">") + 1]
@@ -2595,6 +2597,46 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn('window.addEventListener("resize", fitNameHeight);', js)
         self.assertIn("fitNameHeight();", fn_body(js, "renderTopLines"),
                       "每次重画卷名都要按内容重算高度")
+
+    def test_02f_the_six_fields_are_placeholder_labelled_and_month_reads_as_month(self) -> None:
+        """2026-12-05 用户拍板：六格外置标签撤掉、字段名当占位；月份显示成「9月」但值只存 9。
+
+        纯呈现改动：字段 id、载荷口径、预填/推导逻辑一个都没动。
+        标签撤了以后无障碍名必须还在（aria-label），否则屏幕阅读器只剩一堆无名输入框。
+        """
+        html = read("index.html")
+        panel = panel_only(html)
+        fields = (("epMetaSubject", "学科"), ("epMetaGrade", "年级"),
+                  ("epMetaSemester", "学期"), ("epMetaAcademicYear", "学年"),
+                  ("epMetaYear", "年份"), ("epMetaMonth", "月份"))
+        for node_id, name in fields:
+            block = panel[panel.index(f'id="{node_id}"'):]
+            block = block[:block.index("</label>")]
+            self.assertNotIn("ep-label", block, f"{name} 不许再挂外置标签")
+            self.assertIn(f'placeholder="{name}"', block, f"{name} 空着时占位就是字段名本身")
+            self.assertIn(f'aria-label="{name}', block, f"{name} 的标签撤了，无障碍名要补上")
+        month = panel[panel.index('id="epMonthField"'):]
+        month = month[:month.index("</label>")]
+        self.assertIn('class="ep-month-unit" aria-hidden="true">月</span>', month,
+                      "「月」是纯显示后缀，不是 value 的一部分（落库仍是整数 9）")
+        self.assertIn('placeholder="月份"', month, "月份空着时只留「月份」一个占位")
+        css = read("panel_meta.css")
+        self.assertIn("#epMonthField > input:placeholder-shown + .ep-month-unit", css,
+                      "空着时后缀要收走，别串成「月份月」")
+        self.assertIn("padding-right: 20px;", css_rule(css, "#epMonthField > input"),
+                      "三等分格子窄，右边要给「月」留出位置")
+        # 页面上真会上屏的字（注释与属性都不算）：四句旧家具必须一句不剩。
+        visible = re.sub(r"<!--.*?-->", "", panel, flags=re.S)
+        visible = re.sub(r"<[^>]+>", "", visible)
+        for gone in ("按月份推算", "考试主体", "所在地区",
+                     "改这几个字段", "核对完点确定"):
+            self.assertNotIn(gone, visible, f"页面上不许再出现「{gone}」")
+        # 学校那两格与两颗钮一个都不能少（只删了外置小标题与只读回显那一行）。
+        for keep in ('id="epMetaBody"', 'id="epMetaBodyFull"',
+                     'id="epBodySchoolNew"', 'id="epBodySchoolChange"'):
+            self.assertIn(keep, panel, f"学校那一块少了 {keep}")
+        for keep in (">学校简称<", ">学校全称<", ">新建学校</button>", ">换一所学校</button>"):
+            self.assertIn(keep, panel, f"学校那一块少了 {keep}")
 
     def test_03_the_batch_section_never_folds_anymore(self) -> None:
         """2026-12-04 用户拍板：批次公共元数据取消折叠与吸顶，画布滚动不再收走它。"""

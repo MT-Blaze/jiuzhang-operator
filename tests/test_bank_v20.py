@@ -95,18 +95,18 @@ class SchemaV20Test(unittest.TestCase):
         self.assertIn("ix_knowledge_module_map_knowledge_point", body)
 
     def test_02_engine_guard_knows_the_new_table(self) -> None:
-        self.assertEqual(21, self.paths.SCHEMA_VERSION)
+        self.assertEqual(23, self.paths.SCHEMA_VERSION)
         self.assertEqual(46, len(self.builder.BASE_TABLES))
         self.assertIn("knowledge_module_map", self.builder.BASE_TABLES)
 
-    def test_03_fresh_build_is_v21_and_has_the_table(self) -> None:
+    def test_03_fresh_build_is_current_version_and_has_the_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fresh.db"
             report = self.builder.build_engine(db_path=path)
             self.assertTrue(report.created)
             con = sqlite3.connect(path)
             try:
-                self.assertEqual(21, _version(con))
+                self.assertEqual(23, _version(con))
                 self.assertIn("knowledge_module_map", _tables(con))
                 self.assertEqual(0, _count(con, "knowledge_module_map"))
                 sql = con.execute(
@@ -158,9 +158,13 @@ class MigrateV20Test(unittest.TestCase):
                         "迁移前必须先落 .pre-v20.bak 备份")
         self.assertTrue(path.with_name(path.name + ".pre-v21.bak").is_file(),
                         "v21 迁移前必须先落 .pre-v21.bak 备份")
+        self.assertTrue(path.with_name(path.name + ".pre-v22.bak").is_file(),
+                        "v22 迁移前必须先落 .pre-v22.bak 备份")
+        self.assertTrue(path.with_name(path.name + ".pre-v23.bak").is_file(),
+                        "v23 迁移前必须先落 .pre-v23.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(21, _version(con))
+            self.assertEqual(23, _version(con))
             self.assertIn("knowledge_module_map", _tables(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
@@ -178,7 +182,7 @@ class MigrateV20Test(unittest.TestCase):
         self.assertEqual(first, second, "二次迁移不许叠第二份备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(21, _version(con))
+            self.assertEqual(23, _version(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
         finally:

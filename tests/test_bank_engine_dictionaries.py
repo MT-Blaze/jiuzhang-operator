@@ -84,7 +84,8 @@ class DictionariesTest(_EngineDictCase):
             self.assertTrue(str(row["name"]).strip())
             self.assertIn("level", row, "地区级联要等级")
             self.assertIn("parent_id", row, "地区级联要父级")
-            self.assertIn(int(row["level"]), (0, 1, 2))
+            # v22：地区字典是 0 宏观 / 1 省 / 2 地级市 / 3 县级四档。
+            self.assertIn(int(row["level"]), (0, 1, 2, 3))
 
         for row in found["schools"]:
             self.assertGreater(int(row["id"]), 0, "学校主键是正整数")

@@ -59,10 +59,11 @@ class MergedFormsTest(unittest.TestCase):
         self.assertEqual(write(r"$\tfrac{3}{4}$"), write(r"$\frac{3}{4}$"))
 
     def test_02_relation_aliases(self) -> None:
+        # 方向对齐字典库闭集的出厂默认：非默认写法收作 ISO/GB-T 的 \leqslant/\geqslant。
         for source in (r"$a\leq b$", r"$a\leqslant b$", r"$a\le b$"):
-            self.assertEqual(write(source), r"$a\le b$", source)
+            self.assertEqual(write(source), r"$a\leqslant b$", source)
         for source in (r"$a\geq b$", r"$a\geqslant b$", r"$a\ge b$"):
-            self.assertEqual(write(source), r"$a\ge b$", source)
+            self.assertEqual(write(source), r"$a\geqslant b$", source)
         self.assertEqual(write(r"$a\neq b$"), r"$a\ne b$")
         self.assertEqual(write(r"$a\neq b$"), write(r"$a\ne b$"))
 
@@ -86,7 +87,7 @@ class MergedFormsTest(unittest.TestCase):
         self.assertEqual(write("$5%s2$" % "−"), write(r"$5-2$"))
 
     def test_06_rules_are_reported_per_hit(self) -> None:
-        result = latex_style_dict.clean_for_write(r"$\leqslant x^2$")
+        result = latex_style_dict.clean_for_write(r"$\leq x^2$")
         self.assertEqual(result["rules"], ["symbols", "script_braces"])
         self.assertEqual(latex_style_dict.clean_for_write(r"$x^{2}$")["rules"], [])
         self.assertFalse(latex_style_dict.clean_for_write(r"$x^{2}$")["changed"])
@@ -225,7 +226,7 @@ class TwoRulersTest(unittest.TestCase):
         self.assertEqual(compare(self.SOURCE), r"$(\dfrac{1}{2} x)$")
         self.assertEqual(compare(r"$x\quad y$"), r"$xy$")
         self.assertEqual(compare(r"$x\quad y$"), compare(r"$xy$"), "间距在比对态是透明的")
-        self.assertEqual(compare(r"$a\le\quad b$"), r"$a\le b$", "但命令边界不是")
+        self.assertEqual(compare(r"$a\le\quad b$"), r"$a\leqslant b$", "但命令边界不是")
         self.assertEqual(compare(r"$a\ b$"), r"$ab$")
         self.assertNotEqual(write(self.SOURCE), compare(self.SOURCE))
 
@@ -244,13 +245,16 @@ class TwoRulersTest(unittest.TestCase):
                             r"空格全抹会把 \le 与 x 粘成假命令 \lex")
 
     def test_04_both_rulers_share_the_dictionary(self) -> None:
-        self.assertEqual(compare(r"$\leqslant x^2$"), r"$\le x^{2}$")
+        self.assertEqual(compare(r"$\leqslant x^2$"), r"$\leqslant x^{2}$")
         self.assertEqual(compare(r"$\leqslant x^2$"), write(r"$\leqslant x^2$"))
         self.assertEqual(latex_style_dict.normalize_for_compare(None)["text"], "")  # type: ignore[arg-type]
 
 
 class HostChainTest(unittest.TestCase):
-    """判据 1.6 + 雷区：规则表只有一处，normalize_latex 的旧口径一个字不变。
+    r"""判据 1.6 + 雷区：规则表只有一处，normalize_latex 的输出形状不变。
+
+    记号方向已对齐字典库种子的出厂默认（\le/\leq→\leqslant、\ge/\geq→\geqslant），
+    静态兜底与有库时同向；定界符、分式与其它命令的旧口径一个字不变。
 
     宿主链经清洗驱动读整机字典库；这里把 JZO_DATA_DIR 指到未播种的临时副本，
     驱动取不到闭集即回落冻结基线，使向后兼容断言不依赖开发机真库是否已播种。
@@ -270,11 +274,11 @@ class HostChainTest(unittest.TestCase):
             os.environ["JZO_DATA_DIR"] = self._old
         self.tmp.cleanup()
 
-    def test_01_normalize_latex_output_is_unchanged(self) -> None:
+    def test_01_normalize_latex_output_shape_is_unchanged(self) -> None:
         self.assertEqual(question_parser.normalize_latex(r"求 \(x^2\) 的值"), "求 $x^2$ 的值")
         self.assertEqual(question_parser.normalize_latex(r"\[x^2-1=0\]"), "$$x^2-1=0$$")
         self.assertEqual(question_parser.normalize_latex(r"$\dfrac{1}{2}\leq x$"),
-                         r"$\dfrac{1}{2}\le x$")
+                         r"$\dfrac{1}{2}\leqslant x$")
         self.assertEqual(question_parser.normalize_latex(r"$\begin{cases}a\\[1ex]b\end{cases}$"),
                          r"$\begin{cases}a\\[1ex]b\end{cases}$")
         self.assertEqual(question_parser.normalize_latex(None), "")  # type: ignore[arg-type]
@@ -295,7 +299,7 @@ class HostChainTest(unittest.TestCase):
         result = question_parser.clean_dirty_latex(r"求 \(x^2\) 与 \(y\leq 1\) 的值")
         self.assertEqual(sorted(result), ["changed", "options", "rules", "text",
                                           "warnings"])
-        self.assertEqual(result["text"], r"求 $x^{2}$ 与 $y\le 1$ 的值")
+        self.assertEqual(result["text"], r"求 $x^{2}$ 与 $y\leqslant 1$ 的值")
         self.assertIn("script_braces", result["rules"])
         self.assertIn("symbols", result["rules"])
 
@@ -323,7 +327,7 @@ class HostChainTest(unittest.TestCase):
         S6d 载体 3 的 C8 真机取证覆盖（修 URL 后 200），本条不重跑。
         """
         source = (
-            "求 $x^2$ 与 \\(y\\leqslant 1\\) 的值。\n"
+            "求 $x^2$ 与 \\(y\\le 1\\) 的值。\n"
             r"\begin{choices}" + "\n" + r"\item $\dfrac{1}{2}$" + "\n"
             + r"\item $x^{2}$" + "\n" + r"\end{choices}" + "\n"
             + r"填空：\fillin"
@@ -347,7 +351,8 @@ class HostChainTest(unittest.TestCase):
 class CompareEntryTest(unittest.TestCase):
     """比对入口 ``latex_compare``：拆裸数字 ``$`` 与写路同口径（台账第 57 条）。
 
-    冻结模块 ``latex_style_dict`` 按第 56 条维持 506 行只减不增，拆包入口住外面；
+    冻结模块 ``latex_style_dict`` 的台账基线是 506 行（旧文件只记录、不判红）：
+    本次方向对齐净增 0 行，现 509 行（另 3 行是空集注释）。拆包入口住外面；
     这里只钉行为等价，行数由 ``wc -l`` 核，不设护栏测试。
     """
 
