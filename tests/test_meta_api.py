@@ -34,8 +34,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "meta-dict-contract-token"
 
-CONFLICT_ID = "哈尔滨师范大学附属中学"
-CONFLICT_TEXT = "❌ 简称冲突，已被【哈尔滨师范大学附属中学】占用"
+# 简称撞车这条要挑出厂种子里没有的全称：seed 里同名的学校会被当成登记而不是建档。
+CONFLICT_ID = "九章测试师范大学附属中学"
+CONFLICT_TEXT = "❌ 简称冲突，已被【九章测试师范大学附属中学】占用"
+# AI 补全的 Mock 固定回这一所（见 test_05），与上一条夹具相互独立。
+SUGGEST_ID = "哈尔滨师范大学附属中学"
 
 
 def _free_port() -> int:
@@ -154,7 +157,7 @@ class MetaDictApiTest(unittest.TestCase):
     def test_04_short_name_conflict_blocks_with_the_exact_sentence(self) -> None:
         status, body = self._create_school(CONFLICT_ID, "师大附中")
         self.assertEqual(status, 201, body)
-        status, body = self._create_school("哈尔滨市第九中学校", "师大附中")
+        status, body = self._create_school("九章测试第九中学校", "师大附中")
         self.assertEqual(status, 409, body)
         detail = body["detail"]
         self.assertEqual(detail["code"], "short_name_conflict")
@@ -166,7 +169,7 @@ class MetaDictApiTest(unittest.TestCase):
         status, body = self._request("/api/meta/schools/suggest", "POST",
                                      {"short_name": "师大附中", "region": "黑龙江"})
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["full_name"], CONFLICT_ID)
+        self.assertEqual(body["full_name"], SUGGEST_ID)
         self.assertTrue(body["mock"], "测试环境必须走 Mock，不许真联网")
         # 只是一个建议：字典里不应该多出一所「北师大附中」之类
         status, found = self._request("/api/meta/schools?q=北师大")

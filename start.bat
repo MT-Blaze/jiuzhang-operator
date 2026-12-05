@@ -101,6 +101,17 @@ goto no_python
 
 rem ---------- stage 2: dependencies ----------
 :deps
+rem  Dependencies only need reinstalling when requirements.txt actually changes.
+set "REQHASH="
+for /f "skip=1 tokens=* delims=" %%a in ('certutil -hashfile "%~dp0requirements.txt" SHA256 2^>nul') do if not defined REQHASH set "REQHASH=%%a"
+set "OLDHASH="
+if exist "data\.deps_stamp" set /p OLDHASH=<"data\.deps_stamp"
+if not defined REQHASH goto deps_install
+if /i "%REQHASH%"=="%OLDHASH%" if exist "%VENV_PY%" (
+  call :log "dependencies unchanged - skipping pip"
+  goto deps_ok
+)
+:deps_install
 call :log "checking dependencies"
 "%VENV_PY%" -m pip install --disable-pip-version-check -r requirements.txt >>"%LOG%" 2>&1
 if not errorlevel 1 goto deps_ok
@@ -120,6 +131,7 @@ rem  catches a server left behind by another install folder, which the
 rem  old path-matching logic could never see, while leaving unrelated
 rem  programs alone.
 :deps_ok
+if defined REQHASH >"data\.deps_stamp" echo %REQHASH%
 call :log "checking the process that owns port 65496"
 call :kill_port_owner
 if errorlevel 2 goto port_busy

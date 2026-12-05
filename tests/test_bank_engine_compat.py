@@ -88,7 +88,7 @@ class _EngineCase(unittest.TestCase):
 
 
 class SchemaVersionTest(_EngineCase):
-    def test_v19_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
+    def test_v20_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
         first = bank.ensure_bank(PLUGIN_ID)
         con = sqlite3.connect(self.db_path)
         try:
@@ -100,7 +100,7 @@ class SchemaVersionTest(_EngineCase):
             }
         finally:
             con.close()
-        self.assertEqual(19, version)
+        self.assertEqual(20, version)
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -108,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(19, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(20, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)
