@@ -338,8 +338,12 @@ class PendingMetaContractTest(unittest.TestCase):
             self.assertEqual(source["paper_title"], "2024年三省六校高三联考数学",
                              "卷名落 source.paper_title，题库写库时就是 exams.name")
 
-    def test_04_detail_schools_are_stored_as_ids_not_names(self) -> None:
-        """明细学校只落字典 ID：题目文档里一个校名字节都不许出现。"""
+    def test_04_exam_body_keeps_only_one_school(self) -> None:
+        """考试主体只许一所学校：多送的名单只认第一所，题目文档只落字典 ID。
+
+        2026-12-05 用户拍板：多校明细下线（界面上没有「再加一所」的入口），
+        school_ids 长度恒 ≤ 1；第二所及以后的学校一个字节都不许落进文档。
+        """
         status, body = self._save([{"question": _question(231, tags=["联考"])}])
         self.assertEqual(status, 201, body)
         batch_id = body["batch_id"]
@@ -348,20 +352,20 @@ class PendingMetaContractTest(unittest.TestCase):
             "schools": ["哈三中", "哈师大附中"],
         })
         self.assertEqual(status, 200, result)
+        self.assertEqual(len(result["meta"]["school_ids"]), 1, "回执里也只许剩一所学校")
         item = self._batch_items(batch_id)[0]
         source = item["question"]["source"]
-        self.assertEqual(len(source["school_ids"]), 2)
+        self.assertEqual(len(source["school_ids"]), 1, "单校约束：school_ids 长度不超过 1")
         self.assertEqual(source["school_id"], source["school_ids"][0])
-        for school_id in source["school_ids"]:
-            self.assertRegex(school_id, r"^sch_[A-Za-z0-9_-]{4,40}$")
+        self.assertRegex(source["school_ids"][0], r"^sch_[A-Za-z0-9_-]{4,40}$")
         self.assertIn("联考", item["question"]["tags"], "可见标签一个都不许被挤掉")
         self.assertFalse([tag for tag in item["question"]["tags"] if tag.startswith("#")],
                          "校名不再拆成隐藏标签")
         document = wire.dumps(item["question"], ensure_ascii=False)
-        self.assertNotIn("哈三中", document)
-        self.assertNotIn("哈师大附中", document)
+        self.assertNotIn("哈师大附中", document, "第二所学校一个字节都不许进文档")
+        self.assertFalse(bool(source.get("schools")), "明细名单整块下线，source 里不再有这一格")
         self.assertEqual([s["short_name"] for s in result["meta"]["school_details"]],
-                         ["哈三中", "哈师大附中"])
+                         ["哈三中"])
 
     def test_05_history_remembers_body_and_school_group(self) -> None:
         status, body = self._save([{"question": _question(241)}])
@@ -379,8 +383,8 @@ class PendingMetaContractTest(unittest.TestCase):
         self.assertIn("三省六校", history["history"]["body"])
         self.assertIn("黑吉辽", history["history"]["region"])
         self.assertIn("数学", history["history"]["subject"])
-        self.assertEqual(history["groups"].get("三省六校"), ["哈三中", "哈师大附中"],
-                         "主体 → 明细名单要能自动带出来")
+        self.assertEqual(history["groups"].get("三省六校"), ["哈三中"],
+                         "单校之后，主体 → 学校这份对应只剩一所")
 
     def test_06_search_by_school_finds_the_group_question(self) -> None:
         """搜「哈三中」要能搜出「三省六校」那道题——明细学校是隐藏标签。"""
@@ -625,30 +629,39 @@ class PendingMetaContractTest(unittest.TestCase):
         self.assertEqual(detail["existing_full_name"], "哈尔滨师范大学附属中学")
 
     def test_16_school_dictionary_ids_flow_into_meta_and_questions(self) -> None:
-        status, found = self._request(
-            "/api/meta/schools?q=" + urllib.parse.quote("哈三中"))
-        self.assertEqual(status, 200, found)
-        self.assertTrue(found["schools"], "字典里已经该有哈三中")
-        school_id = found["schools"][0]["id"]
+        """考试主体只有一所学校：批次只存 ID，规范名由后端按 ID 现查。
+
+        2026-12-05 机构下线后，exam_org_name 不再由面板送：后端按 school_id 反查
+        学校全称写进 source.exam_org_name（题库落 dict_exam_orgs 认这一格），
+        简称依旧一个字节都不进文档。
+        """
+        status, created = self._request("/api/meta/schools", "POST", {
+            "full_name": "齐齐哈尔市实验中学", "short_name": "齐实验",
+        })
+        self.assertIn(status, (200, 201), created)
+        school_id = str(created["school"]["id"])
 
         status, body = self._save([{"question": _question(301)}])
         self.assertEqual(status, 201, body)
         batch_id = body["batch_id"]
         status, result = self._set_meta(batch_id, {
-            "year": 2024, "region": "黑吉辽", "body": "三省六校",
+            "year": 2024, "region": "黑吉辽", "body": "齐实验",
             "exam_type": "高三联考", "subject": "数学",
             "school_ids": [school_id],
         })
         self.assertEqual(status, 200, result)
         self.assertEqual(result["meta"]["school_ids"], [school_id])
-        self.assertEqual(result["meta"]["school_details"][0]["short_name"], "哈三中",
+        self.assertEqual(result["meta"]["school_details"][0]["short_name"], "齐实验",
                          "写只写 ID，读的时候把名字查回来给老师看")
 
         source = self._batch_items(batch_id)[0]["question"]["source"]
         self.assertEqual(source["school_ids"], [school_id])
         self.assertEqual(source["school_id"], school_id)
-        self.assertNotIn("哈三中", wire.dumps(source, ensure_ascii=False),
-                         "题目文档只存 school_id，校名一个字节都不许进去")
+        self.assertEqual(source["exam_org_name"], "齐齐哈尔市实验中学",
+                         "主体规范名只认字典里的全称，不认面板送来的字")
+        self.assertNotIn("school_details", source, "展示用的学校明细不进题目文档")
+        self.assertFalse(bool(source.get("schools")), "明细名单整块下线，文档里不再有这一格")
+        self.assertTrue(source["school_ids"][0].startswith("sch_"), "文档里只落字典 ID")
 
     def test_17_the_retired_scene_field_is_ignored(self) -> None:
         """场景字段已移除：不再提供候选接口，旧载荷带来的 scene_type 也不再落库。"""

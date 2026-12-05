@@ -88,7 +88,7 @@ class _EngineCase(unittest.TestCase):
 
 
 class SchemaVersionTest(_EngineCase):
-    def test_v20_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
+    def test_v21_schema_is_idempotent_and_keeps_dictionary_rows(self) -> None:
         first = bank.ensure_bank(PLUGIN_ID)
         con = sqlite3.connect(self.db_path)
         try:
@@ -100,7 +100,7 @@ class SchemaVersionTest(_EngineCase):
             }
         finally:
             con.close()
-        self.assertEqual(20, version)
+        self.assertEqual(21, version)
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -108,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(20, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(21, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)
@@ -193,6 +193,13 @@ class TaxonomyRoundTripTest(_EngineCase):
                 "INSERT OR IGNORE INTO dim_exam_points "
                 "(id, name, code, sort_order, subject_id) "
                 "SELECT 90000001, '契约考点', 'tp_contract0001', 1, id "
+                "FROM dict_subjects WHERE code = 'mathematics'"
+            )
+            # v21 起知识点种子作废（空表）：同样自建一条数学知识点，保住回显路径。
+            con.execute(
+                "INSERT OR IGNORE INTO dim_knowledge_points "
+                "(id, code, name, sort_order, subject_id, parent_id) "
+                "SELECT 90000002, 'kp_contract0001', '契约知识点', 1, id, NULL "
                 "FROM dict_subjects WHERE code = 'mathematics'"
             )
             con.commit()

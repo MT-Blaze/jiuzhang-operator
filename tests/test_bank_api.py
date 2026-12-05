@@ -1352,7 +1352,7 @@ class LegacyWideTableSeedTest(unittest.TestCase):
         con = sqlite3.connect(engine_path)
         try:
             self.assertEqual(
-                int(con.execute("PRAGMA user_version").fetchone()[0]), 20
+                int(con.execute("PRAGMA user_version").fetchone()[0]), 21
             )
             self.assertNotIn(
                 "bank_questions",

@@ -18,6 +18,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,24 @@ class _AutofillCase(unittest.TestCase):
         self.addCleanup(bank_v2_support.uninstall)
         autofill_store._DICT_DATA = None
         autofill_store._DICT_AT = 0.0
+        self._warm_dict_snapshot()
+
+    def _warm_dict_snapshot(self) -> None:
+        """先把引擎字典快照捂热，再让用例去建批次。
+
+        引擎侧 bank.provider.dictionaries() 从 2026-12-05 起带全量拼音
+        （dict_pinyin.with_pinyin：370 个区划 + 347 所学校各算全称/简称），一次调用
+        要 200–300ms，超过 autofill 的 100ms 软预算就会被判**降级**：这一批只写
+        文件名规则命中的字段（meta 里没有 region_id / exam_type_id …），后台
+        _deferred_prefill 稍后再补——产品路径有这条补写兜底，单元测试没有等的余量。
+        这里直接取一次塞进缓存（dict_snapshot 的软预算等不到就只能返回 None，
+        那个 worker 的返回值超时即丢，反复 force 也进不了缓存）；预算是产品口径，
+        不因测试而调大（主公 2026-12-05 明确：走引擎侧缓存，不抬阈值）。
+        """
+        found = autofill_store._fetch_dicts()
+        if found is not None:
+            autofill_store._DICT_DATA = found
+            autofill_store._DICT_AT = time.monotonic()
 
     def _restore(self) -> None:
         workspace_id, data_dir, plugins = self._saved
@@ -214,9 +233,18 @@ class ParseTest(unittest.TestCase):
                          "名字中间的点不是文件后缀，一个字都不许少")
 
     def test_12_exam_level_keywords_hit_the_renamed_dictionary(self) -> None:
-        """层级按 2026-12-05 改名后的 7 个名字认：关键词 / 具体学校 / 市域三种口径。"""
+        """层级按 2026-12-05 改名后的 7 个名字认：具体学校 / 关键词 / 市域三种口径。
+
+        口径顺序（2026-12-05 主公定稿）：**校名最优先，再看层级关键词**。
+        文件名字面出现某所学校的全称或简称 → 学校统考，不看考试类型；
+        校名一个都没有，才轮到省内 / 省级 / 市级 / 区县 / 全国这些关键词。
+        """
         cases = [
             ("哈三中2024-2025学年高三上学期期中考试数学.pdf", "学校统考"),
+            # 见校名即学校统考：类型认成「模拟考」、字面一个层级词都没有，也照样判学校统考。
+            ("大庆实验中学2022-2023学年高一下学期阶段考试.pdf", "学校统考"),
+            # 校名压过层级关键词：同一份文件里既有「大庆市市级统考」又有校名 → 学校统考。
+            ("大庆实验中学2024年大庆市市级统考高二数学.pdf", "学校统考"),
             # 省高考要保住地区：判成全国统考会被 sync 层把参考地区与主体清空。
             ("2024年黑龙江省高考数学真题.pdf", "省内统考"),
             ("2024年高考数学新高考I卷.pdf", "全国统考"),
@@ -234,6 +262,47 @@ class ParseTest(unittest.TestCase):
             self.assertEqual(found["exam_level"], (expected, "filename"), name)
         self.assertNotIn("exam_level", self._parse("2022-2023学年高一阶段考试.docx"),
                          "什么层级线索都没有就不许瞎填")
+
+    def test_13_exam_type_follows_the_2026_12_05_priority(self) -> None:
+        """类型优先顺序：期中/期末 → 模拟考一族 → 高考 → 学业水平 → 其余 → 学校统考兜底月考。
+
+        关键一条：校名不会把「一模」「高考」抢走——学校统考只是**兜底**，
+        上面五档全落空时才判月考（「阶段考试」这种含糊说法才吃这一档）。
+        """
+        cases = [
+            # 期中 / 期末最高，连「期中模拟考」也是期中。
+            ("哈三中2024-2025学年高三上学期期中考试数学.pdf", "期中"),
+            ("哈三中2024-2025学年高三上学期期末考试数学.pdf", "期末"),
+            ("XX市2024届高三期中模拟考试.pdf", "期中"),
+            ("高二数学期末试卷.docx", "期末"),
+            # 模拟考一族排在月考之前：校名 + 一模是模拟考，不是月考。
+            ("哈三中2024届高三一模.pdf", "模拟考"),
+            ("XX市2024届高三第一次模拟考试.pdf", "模拟考"),
+            ("2025届东北三省三校省级联考数学.pdf", "模拟考"),
+            # 校名 + 高考仍是高考（高考排在兜底之前）。
+            ("哈三中2024年高考数学.pdf", "高考"),
+            ("2024年黑龙江省高考数学真题.pdf", "高考"),
+            ("【数学】2024年7月黑龙江省普通高中学业水平合格性考试试题(含答案).pdf",
+             "学业水平"),
+            # 字面写着「月考」照旧认（不靠兜底）。
+            ("2022-2023学年高一下学期3月月考数学.pdf", "月考"),
+            # 兜底：校名 + 没有任何类型字样 → 月考。
+            ("大庆实验中学2022-2023学年高一下学期阶段考试.pdf", "月考"),
+        ]
+        for name, expected in cases:
+            found = self._parse(name)
+            self.assertEqual(found["exam_type"], (expected, "filename"), name)
+
+    def test_14_the_month_falls_back_to_the_file_time(self) -> None:
+        """文件名没写月份 → 源文件时间的月份，来源标 file-time；拿不到就留空。"""
+        moment = datetime(2024, 3, 15, 10, 0)
+        found = self._parse("2022-2023学年高一下学期期中考试.pdf", moment)
+        self.assertEqual(found["month"], (3, "file-time"), "文件名没月份 → 文件时间的月份")
+        # 文件名写了月份，文件时间不许插嘴。
+        found = self._parse("2022-2023学年高一上学期12月月考.pdf", moment)
+        self.assertEqual(found["month"], (12, "filename"))
+        # 没有文件时间：留空，绝不用「当前时间」瞎填一个月份。
+        self.assertNotIn("month", self._parse("2022-2023学年高一下学期期中考试.pdf"))
 
 class PrefillTest(_AutofillCase):
     """落库：建批次即写 meta_json，带真字典 ID；幂等、不覆盖手填。"""
@@ -473,6 +542,132 @@ class SchoolRegionTest(_AutofillCase):
         finally:
             con.close()
         self.assertEqual(title, "我自己起的卷名")
+
+class SchoolWinsLevelTest(_AutofillCase):
+    """2026-12-05 定稿：文件名字面出现校名 → 学校统考，不看类型，也不让层级关键词抢先。
+
+    旧口径要求「认出学校 **且** 类型 ∈ 月考/期中/期末/开学考/周测」才判学校统考，
+    于是「大庆实验中学…阶段考试」（类型判成模拟考）层级空着，老师还得手选。
+    新口径的判据只有一条：文件名字面有没有一所学校的全称或简称。
+    """
+
+    def test_01_a_school_name_alone_is_enough_for_school_level(self) -> None:
+        """验收第 1 例：大庆实验中学…阶段考试（类型 = 模拟考）→ 层级学校统考 7 号。"""
+        name = "大庆实验中学2022-2023学年高一下学期阶段考试.pdf"
+        result = service.create_batch(source_name=name)
+        meta = self._meta(result["batch_id"])
+        self.assertEqual(meta["exam_level_id"], 7, "见校名即学校统考（dict_exam_levels 7 号）")
+        self.assertEqual(meta["exam_type_id"], 6,
+                         "学校统考 + 没写期中期末 → 月考（dict_exam_types 6 号）")
+        self.assertEqual(meta["autofill"]["fields"]["exam_type"]["source"], "filename")
+        self.assertEqual(meta["school_ids"], ["sch_a9098c8a17e"], "学校照旧带出来")
+        self.assertEqual(meta["region_id"], 71, "地区照旧按学校所在地（大庆 71 号）")
+        trace = meta["autofill"]["fields"]["exam_level"]
+        self.assertEqual(trace["source"], "filename")
+        self.assertEqual(trace["id"], 7)
+        self.assertEqual(trace["id_source"], "dictionary")
+        self.assertIn("exam_level", meta["autofill"]["applied"])
+        self.assertNotIn("exam_level", meta, "名称不进库，只存主键")
+
+    def test_02_the_school_name_beats_a_city_level_keyword(self) -> None:
+        """验收第 5 例：校名 + 「市级统考」同时出现 → 仍判学校统考（校名优先）。"""
+        name = "大庆实验中学2024年大庆市市级统考高二数学.pdf"
+        result = service.create_batch(source_name=name)
+        meta = self._meta(result["batch_id"])
+        self.assertEqual(meta["exam_level_id"], 7,
+                         "校名压过文件名字面的「市级统考」（那个是 5 号）")
+        self.assertNotEqual(meta["exam_level_id"], 5)
+        self.assertIn("市级统考", name, "这一卷的字面里确实写着别的层级，才证得清优先级")
+
+    def test_03_without_a_school_the_keywords_still_decide(self) -> None:
+        """验收第 3、4 例：没有校名就回原关键词口径（省内统考 3 / 市级统考 5）。"""
+        cases = [
+            ("2024年黑龙江省高考数学真题.pdf", 3, "省高考 → 省内统考"),
+            ("XX市2024届高三第一次模拟考试.pdf", 5, "XX市 + 2024届 → 市级统考"),
+        ]
+        for name, expected, why in cases:
+            result = service.create_batch(source_name=name)
+            meta = self._meta(result["batch_id"])
+            self.assertEqual(meta["exam_level_id"], expected, name + "：" + why)
+            self.assertEqual(meta.get("school_ids") or [], [], name + "：没有学校线索")
+
+    def test_04_a_dictionary_only_school_name_overrides_the_keyword_level(self) -> None:
+        """校名只有字典认得（写法里不带「中 / 学校」）时，层级关键词也要让位。
+
+        解析侧正则认不出「大庆油田实验」这样的写法，但字典一命中，层级就从
+        「市级统考」改判「学校统考」——优先级在校名，不在关键词。
+        """
+        fields = {"exam_level": {"value": "市级统考", "source": "filename", "id": 5,
+                                 "id_source": "dictionary"}}
+        dicts = {
+            "exam_levels": [{"id": 7, "name": "学校统考", "code": "school"}],
+            "schools": [{"id": 901, "name": "大庆油田实验", "short_name": "大庆油田实验",
+                         "code": "sch_test0001", "region_id": None}],
+        }
+        autofill.resolve_ids(fields, dicts,
+                             flat="大庆油田实验2024年大庆市市级统考高二数学")
+        record = fields["exam_level"]
+        self.assertEqual(record["value"], "学校统考", "字典命中校名 → 学校统考")
+        self.assertEqual(record["id"], 7)
+        self.assertEqual(record["id_source"], "dictionary")
+        self.assertIn("优先于层级关键词", record["note"], "留痕要写明压掉的是哪个关键词")
+        self.assertIn("市级统考", record["note"])
+
+    def test_05_a_teacher_edited_level_is_never_overwritten(self) -> None:
+        """手改过的层级（source=manual）不被自动值覆盖：旧保护对新规则同样生效。"""
+        from app.core.pending.meta import autofill_store
+
+        fields = {"exam_level": {"value": "学校统考", "source": "filename", "id": 7,
+                                 "id_source": "dictionary"}}
+        previous = {"exam_level_id": 5,
+                    "autofill": {"source_name": "x",
+                                 "fields": {"exam_level": {"source": "manual", "id": 5}}}}
+        merged = autofill_store.merge_into_meta(previous, fields, source_name="x")
+        self.assertEqual(merged["exam_level_id"], 5, "老师手动选的层级一个字都不许改")
+        self.assertIn("exam_level", merged["autofill"]["kept"])
+
+
+class UploadFileTimeTest(_AutofillCase):
+    """上传带来的源文件时间（file_mtime，毫秒）：只在文件名没写月份时兜底填月份。"""
+
+    def test_01_the_month_falls_back_to_the_file_time(self) -> None:
+        stamp = int(datetime(2024, 3, 15, 10, 0).timestamp() * 1000)
+        result = service.create_batch(source_name="高二数学阶段考试.pdf", file_time=stamp)
+        meta = self._meta(result["batch_id"])
+        self.assertEqual(meta["month"], 3, "文件名没写月份 → 用文件时间的月份")
+        trace = meta["autofill"]["fields"]["month"]
+        self.assertEqual(trace["source"], "file-time", "兜底值与字面认出的要分得开")
+        self.assertIn("month", meta["autofill"]["applied"])
+
+    def test_02_the_filename_month_wins_over_the_file_time(self) -> None:
+        stamp = int(datetime(2024, 3, 15, 10, 0).timestamp() * 1000)
+        result = service.create_batch(
+            source_name="2022-2023学年高一上学期12月月考数学.pdf", file_time=stamp)
+        meta = self._meta(result["batch_id"])
+        self.assertEqual(meta["month"], 12, "字面写了月份就不许被文件时间改掉")
+        self.assertEqual(meta["autofill"]["fields"]["month"]["source"], "filename")
+
+    def test_03_no_month_and_no_file_time_stays_empty(self) -> None:
+        result = service.create_batch(source_name="高二数学阶段考试.pdf")
+        meta = self._meta(result["batch_id"])
+        self.assertNotIn("month", meta, "拿不到文件时间就留空，绝不用当前时间瞎填")
+
+    def test_04_the_upload_channel_passes_the_mtime_through(self) -> None:
+        """上传通道：payload 里的 file_mtime（毫秒）→ 批次月份，立批这一步就走同一条口径。"""
+        from app.core.ingest import service as ingest
+
+        stamp = int(datetime(2024, 3, 15, 10, 0).timestamp() * 1000)
+        self.assertEqual(ingest._file_time_of({"file_mtime": stamp}), float(stamp))
+        self.assertIsNone(ingest._file_time_of({}), "没带就回 None")
+        self.assertIsNone(ingest._file_time_of({"file_mtime": 0}), "0 当没带")
+        self.assertIsNone(ingest._file_time_of({"file_mtime": "2024-03"}), "字符串不认")
+        staged = ingest._stage_one_batch(
+            "高二数学阶段考试.md", b"1. 1+1=2", None,
+            ingest._file_time_of({"file_mtime": stamp}))
+        meta = self._meta(staged["batch_id"])
+        self.assertEqual(meta["month"], 3, "上传通道的 file_mtime 要一路落到批次月份")
+        self.assertEqual(meta["autofill"]["fields"]["month"]["source"], "file-time")
+
 
 class LegacyDisplayNameTest(unittest.TestCase):
     """老批次 meta 里已经存着带 .pdf 的 display_name：读出来也要去扩展名。"""

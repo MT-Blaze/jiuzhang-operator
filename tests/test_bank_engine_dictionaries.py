@@ -125,6 +125,9 @@ class DictionariesTest(_EngineDictCase):
             self.assertEqual(len(via_capability[key]), len(direct[key]), key)
 
     def test_04_engine_failure_returns_empty_not_raise(self) -> None:
+        # 载荷有 60 秒缓存：先作废（启动时预热过），否则读到的是上一份好数据。
+        # 「引擎坏了不许把上传带崩」这条判据只在冷缓存这一路成立。
+        type(self.service).dictionaries.__globals__["dict_cache"].invalidate()
         engine_module = type(self.service).dictionaries.__globals__["engine_service"]
         original = engine_module.dictionaries
 

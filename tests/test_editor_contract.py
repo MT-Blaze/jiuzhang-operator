@@ -2454,11 +2454,27 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         """类型 × 字段矩阵：月份/轮次/学期按类型出现，学期不适用时保存强制清空。"""
         meta = panel_only(read("index.html"))
         meta = meta[meta.index('id="epSrcName"'):meta.index('id="epMetaNote"')]
-        rows = ["epMetaSubject", "epMetaGrade", "epSemesterField", "epMetaYear",
-                "epMonthField", "epMetaExamType", "epMockRoundField", "epMetaRegion",
-                "epMetaBody", "epMetaSchools"]
+        # 2026-12-05 用户拍板：行 1 学科|年级|学期，行 2 学年|年份|月份，行 3 层级|类型|轮次，
+        # 行 4 地区，行 5 考试主体（只有一所学校，明细学校那一块已整块删除）。
+        rows = ["epMetaSubject", "epMetaGrade", "epSemesterField",
+                "epMetaAcademicYear", "epMetaYear", "epMonthField",
+                "epMetaExamLevel", "epMetaExamType", "epMockRoundField",
+                "epMetaRegion", "epMetaBody"]
         positions = [meta.index(f'id="{node_id}"') for node_id in rows]
-        self.assertEqual(positions, sorted(positions), "五行字段顺序：学科/年级/学期 → 年份/月份 → 类型/轮次 → 地区/主体 → 学校")
+        self.assertEqual(positions, sorted(positions),
+                         "五行字段顺序：学科/年级/学期 → 学年/年份/月份 → 层级/类型/轮次 → 地区 → 主体")
+        self.assertNotIn("epMetaSchools", meta, "明细学校（多选）整块删除")
+        self.assertNotIn("epSchoolInput", meta, "界面上没有「再加一所学校」的入口")
+        self.assertNotIn("epBodySeg", meta, "「学校 / 机构」二段控件整块删除")
+        self.assertNotIn("epMetaBodyOrg", meta, "机构那一格整块删除")
+        for node_id in rows:
+            self.assertNotIn("机构", meta[meta.rindex("<", 0, meta.index(f'id="{node_id}"')):
+                             meta.index(f'id="{node_id}"')], "字段标签里不再出现机构")
+        third = meta[meta.rindex("<div", 0, meta.index('id="epMetaAcademicYear"')):]
+        third = third[:third.index(">") + 1]
+        self.assertIn("ep-row-thirds", third, "学年 / 年份 / 月份同住一行三等分")
+        self.assertIn("ep-row-thirds", read("panel_meta.css"), "三等分的样式在 panel_meta.css")
+        self.assertIn(".ep-row.ep-row-thirds > .ep-field {", read("panel_meta.css"))
         semester = meta[meta.rindex("<label", 0, meta.index('id="epSemesterField"')):]
         semester = semester[:semester.index(">") + 1]
         self.assertNotIn("hidden", semester, "学期默认出现，由考试类型决定是否收起")
@@ -2471,6 +2487,9 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn("function toggleExamFields() { fieldRules().toggle(); }", js,
                       "显隐矩阵收在 ui_meta_hist，ui_std_name 只调用")
         self.assertIn("fieldRules().syncFromMonth();", js, "字段一变就按月份推学期")
+        self.assertIn("function dropHiddenValues() {", js,
+                      "收起的月份 / 轮次当场清空，不等回执")
+        self.assertIn("panelMetaMonthEl.value = \"\";", js, "月份收起时值必须清掉")
         self.assertIn("fieldRules().reset();", js, "打开批次按月份预填一次")
         self.assertNotIn("function isMock(examType)", js,
                          "模拟考一族的判定只许在 ui_meta_hist 一处")
@@ -2497,12 +2516,12 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         save = read("core_save.js")
         self.assertIn('if (semester === "上学期" || semester === "下学期") {', save,
                       "逐题保存照旧只看学期有没有值：不适用类型已在面板清空")
-        school = read("ui_school_dict.js")
-        self.assertIn("panel.bodyAutoSchoolId", school, "主体命中学校要记下 auto 学校 ID")
-        self.assertIn("panelMetaSchoolsEl.hidden = !body || isSchool;", school,
-                      "主体本身就是学校时，第五行参考学校整行收起")
-        self.assertIn("panel.schools.some(function (item) {", school,
-                      "历史里已加进胶囊的同名学校也要认得出")
+        fields_js = read("ui_meta_fields.js")
+        self.assertNotIn("combos.body_org", fields_js, "机构那一格整块删除：来源只剩学校一档")
+        self.assertNotIn("exam_org_id:", fields_js, "载荷里不再出现机构主键")
+        self.assertNotIn("exam_org_name:", js, "载荷里不再出现机构规范名")
+        self.assertIn("school_ids: schoolIds()", js, "考试主体只送这一份学校名单")
+        self.assertIn(".slice(0, 1)", js, "单校约束：school_ids 最多 1 个")
 
     def test_02d_the_display_name_is_editable_and_persists(self) -> None:
         """卷名是普通文本框（默认原文件名，可改）；改完落 display_name，不重跑解析。"""

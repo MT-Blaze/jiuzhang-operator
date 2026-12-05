@@ -1,10 +1,13 @@
-"""v20 结构升级：知识点—模块桥表 + 保守回填 + 录题自动带出模块。
+"""v20 结构升级（现随 v21 收口）：知识点—模块桥表 + 保守回填 + 录题自动带出模块。
+
+v21 起模块字典换成 10 条高考题型板块、知识点种子整体作废（空表），
+桥表与回填的读写在老师自建知识点上照旧；本文件断言的是「当前库版本」而不是历史版本。
 
 钉五条：
-1. 新建库 user_version=20，knowledge_module_map 是 WITHOUT ROWID 复合主键桥表，
-   结构守卫（builder.BASE_TABLES）认它；
-2. v19 副本 → v20：版本 19→20、只多一张表、知识点与章节关联行数一字不差、
-   integrity_check ok、迁前落 .pre-v20.bak；
+1. 新建库 user_version 取 paths.SCHEMA_VERSION，knowledge_module_map 是 WITHOUT ROWID
+   复合主键桥表，结构守卫（builder.BASE_TABLES）认它；
+2. v19 副本 → 当前版本：只多一张桥表、行数一字不差、integrity_check ok、
+   迁前落 .pre-v20.bak 与 .pre-v21.bak；
 3. 二次迁移是空操作，不叠第二份备份；
 4. 回填只认能确定的章节→模块：数字与脚本报告一致，二次执行新增 0 条；
 5. 录题：全部知识点唯一指向同一个模块时 stems.module_id 自动带出，
@@ -74,7 +77,7 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 
 class SchemaV20Test(unittest.TestCase):
-    """v20 结构本身：一张新桥表 + 版本号 20。"""
+    """v20 桥表结构 + 当前库版本（v21 起版本不再是 20）。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -82,9 +85,9 @@ class SchemaV20Test(unittest.TestCase):
         cls.paths = cls.modules["paths"]
         cls.builder = cls.modules["builder"]
 
-    def test_01_schema_declares_the_bridge_table_and_version_20(self) -> None:
+    def test_01_schema_declares_the_bridge_table_and_current_version(self) -> None:
         body = self.paths.schema_path().read_text(encoding="utf-8")
-        self.assertIn("PRAGMA user_version = 20;", body)
+        self.assertIn(f"PRAGMA user_version = {self.paths.SCHEMA_VERSION};", body)
         block = body.split("CREATE TABLE knowledge_module_map", 1)[1].split(";", 1)[0]
         self.assertIn("PRIMARY KEY (module_id, knowledge_point_id)", block)
         self.assertIn("WITHOUT ROWID", block, "桥表与 chapter_knowledge_map 同构")
@@ -92,18 +95,18 @@ class SchemaV20Test(unittest.TestCase):
         self.assertIn("ix_knowledge_module_map_knowledge_point", body)
 
     def test_02_engine_guard_knows_the_new_table(self) -> None:
-        self.assertEqual(20, self.paths.SCHEMA_VERSION)
+        self.assertEqual(21, self.paths.SCHEMA_VERSION)
         self.assertEqual(46, len(self.builder.BASE_TABLES))
         self.assertIn("knowledge_module_map", self.builder.BASE_TABLES)
 
-    def test_03_fresh_build_is_v20_and_has_the_table(self) -> None:
+    def test_03_fresh_build_is_v21_and_has_the_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fresh.db"
             report = self.builder.build_engine(db_path=path)
             self.assertTrue(report.created)
             con = sqlite3.connect(path)
             try:
-                self.assertEqual(20, _version(con))
+                self.assertEqual(21, _version(con))
                 self.assertIn("knowledge_module_map", _tables(con))
                 self.assertEqual(0, _count(con, "knowledge_module_map"))
                 sql = con.execute(
@@ -120,7 +123,7 @@ class SchemaV20Test(unittest.TestCase):
 
 
 class MigrateV20Test(unittest.TestCase):
-    """v19 副本 → v20：原地迁移、行数不变、留备份、可重复执行。"""
+    """v19 副本 → 当前版本：原地迁移、行数不变、留备份、可重复执行。"""
 
     def setUp(self) -> None:
         self.modules = _engine_modules()
@@ -153,9 +156,11 @@ class MigrateV20Test(unittest.TestCase):
         self.assertFalse(report.created, "合法 v19 库应原地迁移，不该重建")
         self.assertTrue(path.with_name(path.name + ".pre-v20.bak").is_file(),
                         "迁移前必须先落 .pre-v20.bak 备份")
+        self.assertTrue(path.with_name(path.name + ".pre-v21.bak").is_file(),
+                        "v21 迁移前必须先落 .pre-v21.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(20, _version(con))
+            self.assertEqual(21, _version(con))
             self.assertIn("knowledge_module_map", _tables(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
@@ -167,13 +172,13 @@ class MigrateV20Test(unittest.TestCase):
     def test_02_second_migration_is_a_no_op(self) -> None:
         path, counts = self._make_v19("again.db")
         self.builder.build_engine(db_path=path)
-        first = len(list(self.dir.glob(path.name + ".pre-v20.bak*")))
+        first = len(list(self.dir.glob(path.name + ".pre-v2*.bak*")))
         self.builder.build_engine(db_path=path)
-        second = len(list(self.dir.glob(path.name + ".pre-v20.bak*")))
+        second = len(list(self.dir.glob(path.name + ".pre-v2*.bak*")))
         self.assertEqual(first, second, "二次迁移不许叠第二份备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(20, _version(con))
+            self.assertEqual(21, _version(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
         finally:
@@ -250,9 +255,10 @@ class BackfillV20Test(unittest.TestCase):
             con.execute("PRAGMA foreign_keys = ON")
             math_book = self._book(con, self.math, "m")
             physics_book = self._book(con, self.physics, "p")
-            self._chapter(con, math_book, 990001, "6.5 解三角形")
+            self._chapter(con, math_book, 990001, "6.5 三角函数与解三角形")
             self._chapter(con, math_book, 990002, "1.1 空间向量及其运算")
-            self._chapter(con, math_book, 990003, "圆锥曲线与圆锥曲线综合")
+            # 章节名里没有模块全名（解析几何 ≠ 圆锥曲线）：这一章必须弃权，留给老师手选。
+            self._chapter(con, math_book, 990003, "8.1 圆锥曲线")
             self._chapter(con, physics_book, 990004, "1. 质点 参考系")
             for pid, name in ((990101, "正弦定理"), (990102, "余弦定理")):
                 self._point(con, self.math, pid, name)
@@ -268,10 +274,10 @@ class BackfillV20Test(unittest.TestCase):
         finally:
             con.close()
         return {
-            "triangle": self.modules_by_code["triangle_solution"],
+            "triangle": self.modules_by_code["trigonometry"],
             "plane_vector": self.modules_by_code["plane_vector"],
-            "conic": self.modules_by_code["conic_section"],
-            "conic_all": self.modules_by_code["conic_comprehensive"],
+            "conic": self.modules_by_code["analytic_geometry"],
+            "conic_all": self.modules_by_code["analytic_geometry"],
         }
 
     def test_01_backfill_only_takes_certain_chapter_module_pairs(self) -> None:
@@ -404,14 +410,14 @@ class AutoModuleOnEntryTest(unittest.TestCase):
 
     def test_01_single_module_is_brought_out_automatically(self) -> None:
         point = self.service.linkage_add_point_to_module(
-            self.module_ids["triangle_solution"], "正弦定理", db_path=self.db_path)
+            self.module_ids["trigonometry"], "正弦定理", db_path=self.db_path)
         question_id = self._create(self._document([point.code]))
-        self.assertEqual(self.module_ids["triangle_solution"],
+        self.assertEqual(self.module_ids["trigonometry"],
                          self._stem_module(question_id))
 
     def test_02_cross_module_points_leave_it_empty(self) -> None:
         first = self.service.linkage_add_point_to_module(
-            self.module_ids["triangle_solution"], "正弦定理", db_path=self.db_path)
+            self.module_ids["trigonometry"], "正弦定理", db_path=self.db_path)
         second = self.service.linkage_add_point_to_module(
             self.module_ids["plane_vector"], "平面向量坐标", db_path=self.db_path)
         question_id = self._create(self._document([first.code, second.code]))
@@ -420,7 +426,7 @@ class AutoModuleOnEntryTest(unittest.TestCase):
 
     def test_03_teacher_choice_wins_over_the_derivation(self) -> None:
         point = self.service.linkage_add_point_to_module(
-            self.module_ids["triangle_solution"], "正弦定理", db_path=self.db_path)
+            self.module_ids["trigonometry"], "正弦定理", db_path=self.db_path)
         question_id = self._create(self._document(
             [point.code], module_code="plane_vector"))
         self.assertEqual(self.module_ids["plane_vector"],

@@ -19,3 +19,4 @@ rapidocr==3.10.0
 onnxruntime==1.32.0
 # 本地 YOLO 推理是可选项：不装 onnxruntime 时版面引擎自动降级到云端。
 # Windows 通用显卡加速装 `onnxruntime-directml`，NVIDIA 装 `onnxruntime-gpu`。
+pypinyin==0.55.0

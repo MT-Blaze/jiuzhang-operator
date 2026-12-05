@@ -168,8 +168,10 @@
   }
 
   /**
-   * 入库一批文件条目（``{name, data_url}``）。
+   * 入库一批文件条目（``{name, data_url, file_mtime?}``）。
    * 插件转发与宿主自己拖进来的文件走同一个函数，队列与令牌口径只有一处。
+   * ``file_mtime`` 是源文件的修改时间（毫秒时间戳，取自 File.lastModified）：后端只在
+   * 文件名没写月份时拿它兜底填月份；拿不到就留空，绝不拿「当前时间」瞎填。
    */
   function ingestEntries(entries, options) {
     var opts = options || {};
@@ -190,7 +192,9 @@
       var dataUrl = typeof entry.data_url === "string" ? entry.data_url : "";
       if (!name || !dataUrl) continue;
       if (dataUrl.length > 48 * 1024 * 1024) { oversized += 1; continue; }
-      prepared.push({ name: name, data_url: dataUrl, meta: entry.meta && typeof entry.meta === "object" && !Array.isArray(entry.meta) ? entry.meta : {} });
+      var mtime = Number(entry.file_mtime);
+      if (!isFinite(mtime) || mtime <= 0) mtime = 0;
+      prepared.push({ name: name, data_url: dataUrl, file_mtime: mtime, meta: entry.meta && typeof entry.meta === "object" && !Array.isArray(entry.meta) ? entry.meta : {} });
       if (prepared.length >= MAX_FILES) break;
     }
     if (!prepared.length) {
@@ -254,7 +258,14 @@
     }
     return Promise.all(docs.map(function (file) {
       return readAsDataUrl(file).then(function (dataUrl) {
-        return { name: file.name || "未命名文件", data_url: dataUrl };
+        // File.lastModified 是浏览器给的源文件修改时间（毫秒）；拿不到就是 0，
+        // 后端据 0 判定「没有文件时间」，文件名也没写月份时月份留空。
+        var stamp = Number(file.lastModified);
+        return {
+          name: file.name || "未命名文件",
+          data_url: dataUrl,
+          file_mtime: isFinite(stamp) && stamp > 0 ? stamp : 0
+        };
       });
     })).then(function (entries) {
       return ingestEntries(entries, opts);
