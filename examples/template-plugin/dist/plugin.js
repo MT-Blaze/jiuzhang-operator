@@ -4,7 +4,7 @@
  *   2. 本文件顶部的 PLUGIN_ID
  *   3. index.html 的标题与界面
  *
- * 文件分四份（PLUGIN_SPEC §2.8.1，铁律 6：单文件不超 800 行）：
+ * 文件分四份（PLUGIN_SPEC §2.8.1，铁律 6：单文件不超 1000 行）：
  *   core_host.js    只和宿主说话，不碰 DOM
  *   ui_render.js    只管「数据 → DOM」，用公共资产 /static/common/ui_reactive.js
  *   plugin.js       本文件：取节点、建 ctx、接事件、把上面两块拼起来

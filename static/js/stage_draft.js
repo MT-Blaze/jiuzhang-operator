@@ -1,6 +1,6 @@
 /**
  * stage_draft.js —— stage.js 的「草稿托管」小节抽出来的独立模块
- * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 800 行）。
+ * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
  *
  * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
  */

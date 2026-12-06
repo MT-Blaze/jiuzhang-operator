@@ -61,7 +61,7 @@
   var dockTabs = document.getElementById("wsDockTabs");
 
 
-  // ---------- 拆出去的模块（PLUGIN_SPEC §2.8.1：单文件不超 800 行） ----------
+  // ---------- 拆出去的模块（PLUGIN_SPEC §2.8.1：单文件不超 1000 行） ----------
   var wsDock = window.JzoWsDock.create({
     dockClearBtn: dockClearBtn,
     dockLog: dockLog,

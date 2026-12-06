@@ -16,7 +16,7 @@
   var EMBEDDED = /[?&]embedded=1(&|$)/.test(window.location.search);
   if (EMBEDDED) document.documentElement.setAttribute("data-embedded", "1");
 
-  // ---------- 拆出去的模块（PLUGIN_SPEC §2.8.1：单文件不超 800 行） ----------
+  // ---------- 拆出去的模块（PLUGIN_SPEC §2.8.1：单文件不超 1000 行） ----------
   var stWorkspace = window.JzoStWorkspace.create({
     // 循环引用：apiCall 归更下面的 stPlugins，本块排得靠前，只能等它就位后再取。
     apiCall: function () { return stPlugins.apiCall.apply(stPlugins, arguments); },

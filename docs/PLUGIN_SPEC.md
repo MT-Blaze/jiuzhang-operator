@@ -791,7 +791,7 @@ INSERT INTO node_topic_map (outline_node_id, topic_id, textbook_id, sort_order, 
 | 3 | **状态同步走事件总线**：改状态必须经 `kind:"notification"` 广播，事件名必须在清单 `bus.publish` 白名单内；严禁调用其他插件函数、严禁伪造 `ui.params.*` / `layout.*` | §2.5 |
 | 4 | **UI 隔离在沙箱 iframe**：视图封闭在专属沙箱内，严禁越权操作父窗口 DOM/Cookie/localStorage；与宿主唯一通道是 `window.parent.postMessage` | §2.3.4 |
 | 5 | **环境依赖只用原生 JS/CSS**：严禁引入重型前端框架与 CDN 资源（CSP `connect-src 'none'` 会拦死远程加载），公式一律 Markdown + LaTeX | §2.3.4、AGENTS §4 |
-| 6 | **单文件不得超过 800 行**：JS 按职能拆成 `ui_xxx.js` / `core_xxx.js`（见 §2.8.1），CSS 按域拆成多份（见 §2.8.2），渲染一律数据驱动（公共资产 `/static/common/ui_reactive.js`，见 §2.8.3） | §2.8.1、§2.8.2、§2.8.3 |
+| 6 | **单文件不得超过 1000 行**：JS 按职能拆成 `ui_xxx.js` / `core_xxx.js`（见 §2.8.1），CSS 按域拆成多份（见 §2.8.2），渲染一律数据驱动（公共资产 `/static/common/ui_reactive.js`，见 §2.8.3） | §2.8.1、§2.8.2、§2.8.3 |
 
 **请求封包 `id` 的形状（2026-10-23 真机取证补上的硬约束）**：宿主在消息入口用
 `^[A-Za-z0-9_-]{1,80}$` 校验 `kind:"request"` 的 `id`，**不匹配的请求不转发到数据通道**，
@@ -817,7 +817,7 @@ OfficialIndexFileTest::test_03c_template_plugin_zip_passes_full_plugin_contract`
 
 #### 2.8.1 JS 按职能拆文件（2026-11-01 终极军令任务五，长期铁律）
 
-**任何插件目录下的单个 JS 文件不得超过 800 行**（`dist/` 与 `src/` 都算，注释与空行一并计入）。
+**任何插件目录下的单个 JS 文件不得超过 1000 行**（`dist/` 与 `src/` 都算，注释与空行一并计入）。
 超了就按**职能**切成小文件，一条文件只讲一件事：
 
 | 前缀 | 装什么 | 例 |
@@ -849,7 +849,7 @@ OfficialIndexFileTest::test_03c_template_plugin_zip_passes_full_plugin_contract`
 
 #### 2.8.2 CSS 按域拆文件
 
-**单个 CSS 文件同样不得超过 800 行**，按**域**切开，域的名字要对得上界面区块，不许留一份
+**单个 CSS 文件同样不得超过 1000 行**，按**域**切开，域的名字要对得上界面区块，不许留一份
 「什么都往里塞」的 `plugin.css`：
 
 - 官方录题器的分法：`layout.css`（骨架与三区几何）/ `panel.css`（辅助栏控件）/ `effects.css`（灯、闪烁、过渡）。

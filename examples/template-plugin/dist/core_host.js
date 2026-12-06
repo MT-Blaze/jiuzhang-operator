@@ -14,7 +14,7 @@
  *   4. UI 隔离在沙箱 iframe：本文件跑在 sandbox="allow-scripts" 的独立源里，
  *      碰不到父窗口 DOM/Cookie/localStorage；与宿主唯一通道是 window.parent.postMessage。
  *   5. 只用原生 JS/CSS：不引重型框架，也不联网加载任何资源（CSP 会拦）。
- *   6. 单文件不超 800 行：JS 按职能拆 core_* / ui_*，CSS 按域拆，渲染走数据驱动。
+ *   6. 单文件不超 1000 行：JS 按职能拆 core_* / ui_*，CSS 按域拆，渲染走数据驱动。
  */
 (function (global) {
   "use strict";
