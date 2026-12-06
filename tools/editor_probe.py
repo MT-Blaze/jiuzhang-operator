@@ -214,7 +214,7 @@ def seed_topics(data_dir: Path, plugin_id: str) -> list[dict]:
     注意：库路径原来按 <id>.db 拼，引擎搬到 <id>.v2.db 之后这段就恒返回空；
     而 v2 的 52 张表里也没有 topics（考点树搬去 dim_exam_points / 教材章节），
     所以它现在既找不到文件也找不到表。留着只为不悄悄删掉历史意图，
-    真正的知识点种子在 seed_knowledge_points 里（走 bank_db_path 找真库）。
+    真正的知识点种子在 seed_knowledge_points 里（走引擎写入口，不再直插库）。
     """
     db = bank_db_path(data_dir, plugin_id)
     if db is None:
@@ -283,40 +283,43 @@ def bank_db_path(data_dir: Path, plugin_id: str) -> Path | None:
     return fallback
 
 
-def seed_knowledge_points(data_dir: Path, plugin_id: str) -> list[dict]:
+def seed_knowledge_points(base: str) -> list[dict]:
     """给隔离题库种三条知识点——v21 之后 dim_knowledge_points 出厂就是空表。
 
-    录题端的知识点格走 bank.engine_knowledge → 引擎
-    GET /api/bank/engine/knowledge-points（bank-engine/backend/routes.py:143-174），
-    后端只按 name LIKE 过滤 dim_knowledge_points（dao_dimensions.py:168-186）。
-    表空则候选永远是零条，跟界面无关；这里按引擎自己的 schema 种一棵小三口：
-    父节点「函数」＋两条子节点，父子关系只用 parent_id 表达。
+    录题端的知识点格走 bank.engine_knowledge → 引擎 GET /knowledge-points；
+    表空则候选永远是零条，跟界面无关。建点必须走引擎自己的写入口
+    （POST /linkage/modules/{module_id}/points）：v24 起 initials / pinyin
+    由写路径算好落列，用原生 SQL 直插只会留下两列 NULL——知识点格就认不出
+    「hs」这种首字母。建完再按 q=hs 读回来，把三条的拼音一并带回给判据。
     """
-    db = bank_db_path(data_dir, plugin_id)
-    if db is None:
+    # 2 = dict_subjects 的「数学」（bank-engine/seeds/curriculum.py:14-31）。
+    status, modules = http_json(
+        base + "/api/bank/engine/linkage/modules?subject_id=2")
+    items = modules.get("items") if isinstance(modules.get("items"), list) else []
+    module_id = int(items[0].get("id") or 0) if items else 0
+    if status != 200 or module_id <= 0:
+        # 引擎没起来或没有数学模块：后面的判据带空候选如实报红，不打断整支探针。
         return []
-    # 2 = dict_subjects 的「数学」（bank-engine/seeds/curriculum.py:14-31），知识点必须挂学科。
-    rows = [
-        (9100001, "函数", "KP_PROBE_FUNC", None, 0),
-        (9100002, "函数单调性与最值", "KP_PROBE_FUNC_MONO", 9100001, 1),
-        (9100003, "函数奇偶性", "KP_PROBE_FUNC_PARITY", 9100001, 2),
-    ]
-    con = sqlite3.connect(db, timeout=10.0)
-    try:
-        for point_id, name, code, parent_id, order in rows:
-            con.execute(
-                "INSERT OR REPLACE INTO dim_knowledge_points"
-                " (id, name, code, sort_order, subject_id, parent_id)"
-                " VALUES (?, ?, ?, ?, 2, ?)",
-                (point_id, name, code, order, parent_id))
-        con.commit()
-    except sqlite3.OperationalError:
-        # 引擎还没建表（或结构又改了版本）：种不进去就让后面那三条判据如实报红，
-        # 不要在这里把整支探针打断。
-        return []
-    finally:
-        con.close()
-    return [{"id": row[2], "name": row[1], "parent_id": row[3]} for row in rows]
+    created: list[dict] = []
+    for name in ("函数", "函数奇偶性", "函数单调性与最值"):
+        code, row = http_post(
+            base + "/api/bank/engine/linkage/modules/%d/points" % module_id,
+            {"name": name})
+        if code != 200 or not row.get("id"):
+            return created
+        created.append({"id": row.get("code"), "point_id": int(row["id"]),
+                        "name": name, "parent_id": None})
+    # 读回拼音：写路径该把 initials / pinyin 落库，缺失时这两项是空串，
+    # 由「敲 hs」那条判据（要求三条拼音都非空）如实报红。
+    _, listing = http_json(base + "/api/bank/engine/knowledge-points?q=hs&limit=20")
+    spellings = {
+        str(item.get("name")): (str(item.get("initials") or ""),
+                                str(item.get("pinyin") or ""))
+        for item in (listing.get("items") or [])
+    }
+    for item in created:
+        item["initials"], item["pinyin"] = spellings.get(item["name"], ("", ""))
+    return created
 
 
 def inject_mark(source: str) -> str:
@@ -579,7 +582,8 @@ def main() -> int:
         # 隔离工作区是空库：种一棵考点树，幽灵胶囊才有真路径可拼。
         seeded_topics = seed_topics(data_dir, BANK_ID)
         # 知识点是另一张表：v21 起出厂为空，不种就永远没有候选可点。
-        seeded_points = seed_knowledge_points(data_dir, BANK_ID)
+        # 必须走引擎写入口：v24 起拼音由写路径落库，直插 SQL 会留下 NULL。
+        seeded_points = seed_knowledge_points(base)
         result["metrics"]["seeded_topics"] = seeded_topics
         result["metrics"]["seeded_points"] = seeded_points
         # 插件 9ce51d6 起「首开自动灌开发样例」已移除：批次列表空着就是空着。
@@ -1886,8 +1890,9 @@ def main() -> int:
                           .all_inner_texts()]
             # 2026-12-06 校准：知识点格搜的是底座的知识点字典（dim_knowledge_points），
             # 不再是「册 › 章 › 节 › 考点」那条考点路径——引擎 /knowledge-points 只回
-            # id/name/code/parent_id/module_*，压根没有 path 字段（routes.py:156-174），
-            # 所以 .ep-pick-hint 恒为空。判据改成「候选逐字来自种下的知识点字典」。
+            # id/name/code/parent_id/initials/pinyin/module_*，压根没有 path 字段
+            # （routes.py:156-176），所以 .ep-pick-hint 恒为空。判据改成
+            # 「候选逐字来自种下的知识点字典」。
             check("知识点候选来自底座字典（dim_knowledge_points 的两条「函数」系知识点）",
                   "函数" in menu_names and "函数单调性与最值" in menu_names,
                   {"names": menu_names[:8], "paths": menu_paths[:4],
@@ -1897,17 +1902,21 @@ def main() -> int:
             initials_names = [item.strip() for item in
                               canvas.locator("ul.ep-pick-menu:visible .ep-pick-name")
                               .all_inner_texts()]
-            # 【真 bug 候选，故意保持红】2026-12-06 实测：知识点字典没有拼音列
-            # （dim_knowledge_points 只有 name/code/parent_id/sort_order/subject_id），
-            # 引擎 /knowledge-points 也只按 name LIKE 过滤（dao_dimensions.py:162-186，
-            # 且 tests/test_bank_multiversion.py:446 记着 v15 起「不再做首字母检索」），
-            # 而候选行不带 initials/pinyin，前端 JzoEditorMetaCombo 的 initialsScore
-            # 拿到空串——老师在这格敲 hs 一条候选也出不来，同一面板的学科/地区/学校
-            # 却都认首字母。判据不删不改严：留着红，等派修或产品拍板「只认明文」。
-            check("知识点也认拼音首字母：敲 hs 捞出带「函数」的知识点（实测只认明文子串）",
-                  any("函数" in name for name in initials_names),
+            # v24（2026-12-06）修复：知识点表补了 initials / pinyin，写路径建点 /
+            # 改名时算好落库，引擎 /knowledge-points 的纯字母查询按两列前缀 / 子串匹配
+            # （精确 / 前缀优先），候选行也带着两列回来。判据加严成「三条的拼音都非空，
+            # 且敲 hs 真能捞出带「函数」的候选」——种子绕开写路径或列没回填都会红。
+            seeded_spellings = {
+                row["name"]: [row.get("initials"), row.get("pinyin")]
+                for row in seeded_points
+            }
+            check("知识点也认拼音首字母：敲 hs 捞出带「函数」的知识点（v24 拼音落库）",
+                  len(seeded_points) == 3
+                  and all(row.get("initials") and row.get("pinyin")
+                          for row in seeded_points)
+                  and any("函数" in name for name in initials_names),
                   {"names": initials_names[:8], "typed": "hs",
-                   "engine_hint": "dim_knowledge_points 无拼音列；接口按 name LIKE 过滤"})
+                   "seeded": seeded_spellings})
             search_input.fill("函数")
             page.wait_for_timeout(1500)
             first_pick = canvas.locator("ul.ep-pick-menu:visible .ep-pick-item").first
