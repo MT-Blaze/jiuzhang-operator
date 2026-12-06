@@ -28,7 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "school-region-contract-token"
 # dim_schools 的真实列：本测试顺手钉住「没有偷偷加列」。
-SCHOOL_COLUMNS = ["id", "name", "short_name", "code", "region", "region_id", "textbook_id"]
+SCHOOL_COLUMNS = ["id", "name", "short_name", "code", "region", "region_id", "textbook_id",
+                   "initials", "pinyin", "short_initials", "short_pinyin"]  # v23 拼音列
 
 
 def _free_port() -> int:
@@ -199,14 +200,15 @@ class SchoolRegionApiTest(unittest.TestCase):
 
     # ---------- 3. 不加表列 ----------
 
-    def test_05_dim_schools_keeps_its_seven_columns(self) -> None:
+    def test_05_dim_schools_keeps_its_columns(self) -> None:
         con = self._bank_db()
         try:
             columns = [str(row[1]) for row in con.execute("PRAGMA table_info(dim_schools)")]
         finally:
             con.close()
         print("\n[dim_schools 列] ", columns)
-        self.assertEqual(columns, SCHOOL_COLUMNS, "禁止给 dim_schools 加列")
+        # v23 加了四列拼音（initials/pinyin/short_initials/short_pinyin），其余列不许再动。
+        self.assertEqual(columns, SCHOOL_COLUMNS, "dim_schools 列与 v23 约定不符")
 
 
 if __name__ == "__main__":
