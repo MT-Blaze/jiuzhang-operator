@@ -53,6 +53,7 @@ function load(name) {
     fs.readFileSync(path.join(DIST, name), "utf8"), { filename: name });
 }
 
+load("core_doc_merge.js");
 load("core_save.js");
 load("ui_batches.js");
 
@@ -253,10 +254,26 @@ class StashMergeContractTest(unittest.TestCase):
         start = js.index("function mergeStashDoc(")
         end = js.index("function stashOne(", start)
         body = js[start:end]
-        self.assertIn("cloneDoc(base)", body, "必须以旧文档为底，不是从空对象开始")
-        self.assertIn("STASH_OWNED_KEYS", body)
-        self.assertIn("Object.keys(rebuilt).forEach", body,
+        # 2026-12-06：合并口径抽进 core_doc_merge.js 供三条保存路共用，
+        # 本文件只留一层转交，绝不许再写第二份实现。
+        self.assertIn("JzoEditorDocMerge.mergeDoc(base, rebuilt)", body,
+                      "合并必须交给共用模块，不许在本文件里再写一份")
+        self.assertNotIn("cloneDoc(base)", body, "本文件不许再持有合并实现")
+        shared = (DIST / "core_doc_merge.js").read_text(encoding="utf-8")
+        merge = shared[shared.index("function mergeDoc("):shared.index("function alignLevelAlias(")]
+        self.assertIn("cloneDoc(base)", merge, "必须以旧文档为底，不是从空对象开始")
+        self.assertIn("OWNED_KEYS.forEach", merge)
+        self.assertIn("Object.keys(rebuilt).forEach", merge,
                       "重建函数将来多出的顶层键也要覆盖，不能因白名单没列而丢")
+        self.assertIn("overlayDocPart(base && base.taxonomy", merge,
+                      "taxonomy 只覆盖受管子键")
+        self.assertIn("overlayDocPart(base && base.source", merge,
+                      "source 只覆盖受管子键")
+        html = (DIST / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<script src="core_doc_merge.js"></script>', html,
+                      "共用合并模块必须真的被页面加载")
+        self.assertLess(html.index("core_doc_merge.js"), html.index("ui_batches.js"),
+                        "先定义后使用：合并模块要排在使用它的脚本之前")
 
 
 class StashPreserveTest(unittest.TestCase):
@@ -359,4 +376,3 @@ class StashPreserveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
