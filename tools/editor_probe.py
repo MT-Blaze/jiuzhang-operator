@@ -499,6 +499,20 @@ def main() -> int:
         total_before = bank_total(base)
         # 隔离工作区是空库：种一棵考点树，幽灵胶囊才有真路径可拼。
         seeded_topics = seed_topics(data_dir, BANK_ID)
+        # 插件 9ce51d6 起「首开自动灌开发样例」已移除：批次列表空着就是空着。
+        # 探针原来靠那一批开局，现在自己经 Host API 把 dev/fixtures.toml 的样例题
+        # 整批入池（与旧 seedBatch 同一条 pending.save_draft 通道），后面才有题可审。
+        fixtures_path = PLUGIN_SOURCE_DIR / EDITOR_ID / "dev" / "fixtures.toml"
+        seed_docs = list(toml_io.load(fixtures_path, {}).get("questions") or [])
+        status_seed, seed_body = http_post(base + "/api/pending/batches", {
+            "questions": [{"question": doc} for doc in seed_docs],
+            "origin": "editor.recognize",
+            "source_name": "军令 #23 假数据卷.pdf",
+        })
+        check("起点：中转站里有可审的批次（插件不再自动灌样例，探针自己入池）",
+              status_seed == 201 and bool(seed_body.get("batch_id")),
+              {"status": status_seed, "batch": seed_body.get("batch_id"),
+               "questions": len(seed_docs)})
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -615,6 +629,13 @@ def main() -> int:
                         return current
                     page.wait_for_timeout(120)
                 return ""
+
+            def q_meta_act(index: int, act: str):
+                """单题「保存 / 删除」已搬进画布题块的元数据表（.ed-q-meta-acts）：
+                按 data-act（approve / delete）点那一颗，不再点辅助栏的 #epApprove/#epDelete。"""
+                return canvas.locator(
+                    '.ed-q-meta[data-index="%d"] .ed-q-meta-act[data-act="%s"]'
+                    % (index, act))
 
             def to_list() -> None:
                 """回到首屏批次列表：审核界面里那批卡片是收着的，点不到。"""
@@ -770,13 +791,21 @@ def main() -> int:
                   and panel.locator("#epMetaYear").count() == 1
                   and panel.locator("#epMetaRegion").count() == 1
                   and panel.locator("#epMetaBody").count() == 1
-                  and panel.locator("#epMetaScene").count() == 1
                   and panel.locator("#epMetaExamType").count() == 1
                   and panel.locator("#epMetaSubject").count() == 1
                   and panel.locator("#epMetaGrade").count() == 1
-                  and panel.locator("#epStdName").count() == 1
                   and panel.locator("#epSrcName").count() == 1,
                   {"meta_sections": panel.locator(".ep-meta").count()})
+            # 场景字段整块下线（场景字典连表都不再读写）：原控件 #epMetaScene 已删除，
+            # 这里改成断言它不存在。
+            check("场景字段整块下线：面板里没有 #epMetaScene",
+                  panel.locator("#epMetaScene").count() == 0,
+                  {"scene": panel.locator("#epMetaScene").count()})
+            # 自动拼装的标准名三件套（#epStdName / #epStdFlash / #epStdHint）已下线：
+            # 名字改由可编辑的「卷名」textarea（#epSrcName）承担，原控件改为断言不存在。
+            check("自动拼装的标准名三件套都不在（名字改由卷名输入框承担）",
+                  panel.locator("#epStdName, #epStdFlash, #epStdHint").count() == 0,
+                  {"std": panel.locator("#epStdName, #epStdFlash, #epStdHint").count()})
             # 明细学校（多选）整块下线（2026-12-05）：没有第五行，也没有学校字典输入口，
             # 考试主体只剩「简称 / 全称」两个框 + 一个【换一所学校】。
             retired_school = panel.locator(
@@ -799,13 +828,18 @@ def main() -> int:
             check("旧家具清场：公共层没有 datalist，输入框也不挂 list= 原生下拉",
                   native["datalists"] == 0 and native["hanging"] == 0
                   and native["selects"] == 0, native)
-            check("第一行原文件名可手改、第二行标准名是只读文字标签",
-                  panel.locator("#epSrcName").evaluate("n => n.tagName === 'INPUT'")
+            # 原来「第一行原文件名 + 第二行只读标准名」的两行结构已合并成一行卷名：
+            # 原控件 #epStdName / #epStdHint 已下线，改为断言不存在 + 卷名是可编辑的文字。
+            name_wiring = panel.locator("#epSrcName").evaluate(
+                """n => ({
+                    tag: n.tagName,
+                    editable: !n.readOnly && !n.disabled
+                })""")
+            check("卷名是一段可编辑的文字（textarea），不再有只读标准名",
+                  name_wiring["tag"] == "TEXTAREA" and name_wiring["editable"]
                   and panel.locator(".ep-top .ep-src-input").count() == 1
-                  and panel.locator("#epStdName").evaluate(
-                      "n => n.tagName === 'P' && !n.isContentEditable")
-                  and "只读" in panel.locator("#epStdHint").inner_text(),
-                  {"hint": panel.locator("#epStdHint").inner_text()})
+                  and panel.locator("#epStdName, #epStdHint").count() == 0,
+                  name_wiring)
 
             def pick_from_menu(text_piece: str) -> None:
                 """悬浮候选里点一条：菜单挂在 iframe 的 body 上，按文字点。"""
@@ -835,11 +869,16 @@ def main() -> int:
                   {"hits": region_hits[:8]})
             pick_from_menu("黑龙江")
 
-            # 年级与场景：都走同一套自绘候选框。
+            # 年级：同一套自绘候选框。
             panel.locator("#epMetaGrade").fill("高二")
             pick_from_menu("高二")
-            panel.locator("#epMetaScene").fill("校")
-            pick_from_menu("校考题")
+            # 场景字段整块下线：原控件 #epMetaScene 已删除，这里不再填它，
+            # 改为断言面板里确实没有这个字段（数据层也不再读写 scene_type）。
+            check("场景不再可选（#epMetaScene 不存在），年级那条候选框照旧能用",
+                  panel.locator("#epMetaScene").count() == 0
+                  and panel.locator("#epMetaGrade").input_value() == "高二",
+                  {"scene": panel.locator("#epMetaScene").count(),
+                   "grade": panel.locator("#epMetaGrade").input_value()})
 
             # 考试类型：选「模拟考」→ 轮次框弹出来；选「期中」→ 学期框弹出来。
             check("轮次/学期两框初始收起",
@@ -866,6 +905,16 @@ def main() -> int:
                   panel.locator("#epMockRoundField").is_visible()
                   and panel.locator("#epSemesterField").is_hidden(), {})
 
+            # 考试层级已是必填（7 条字典之一）：空着的话公共元数据整批都不同步，
+            # 后面「改公共字段立刻同步 sources」那条判据会假红。这里从字典候选里挑一条省级的。
+            panel.locator("#epMetaExamLevel").click()
+            panel.locator("#epMetaExamLevel").fill("省级")
+            page.wait_for_timeout(600)
+            level_items = panel.locator("ul.ep-pick-menu:visible .ep-pick-item")
+            if level_items.count():
+                level_items.first.click()
+            page.wait_for_timeout(300)
+
             panel.locator("#epMetaYear").fill("2024")
             panel.locator("#epMetaBody").fill("三省六校")
             panel.locator("#epMetaBody").press("Tab")  # 手填主体：失焦才认词
@@ -882,38 +931,27 @@ def main() -> int:
                   and panel.locator("#epMetaBodyFull").count() == 1,
                   {"add_entries": panel.locator("#epSchoolInput").count()})
 
-            # ---------- 标准名：只读文字，改元数据实时重拼 ----------
+            # ---------- 卷名：老师手改的一段文字（自动拼装的标准名已下线） ----------
+            # 标准名自动拼装整块下线：原 #epStdName / #epStdFlash / #epStdHint 都已删除，
+            # 名字改由「卷名」textarea（#epSrcName）承担；这里断言旧控件不存在，并改点新控件。
             expected_name = "2024年三省六校高二2模数学"
-            standard = panel.locator("#epStdName").inner_text().strip()
-            check("标准名按「年份-主体-年级-类型-学科」自动拼，空段不占位",
-                  standard == expected_name, {"standard": standard})
+            panel.locator("#epSrcName").fill(expected_name)
+            panel.locator("#epSrcName").press("Tab")   # 卷名失焦才认字
+            page.wait_for_timeout(600)
+            check("卷名可手改：填什么就是什么，不再按「年份-主体-年级-类型-学科」自动拼",
+                  panel.locator("#epSrcName").input_value().strip() == expected_name
+                  and panel.locator("#epStdName, #epStdFlash, #epStdHint").count() == 0,
+                  {"name": panel.locator("#epSrcName").input_value(),
+                   "old_widgets": panel.locator("#epStdName, #epStdFlash, #epStdHint").count()})
 
             panel.locator("#epMetaMockRound").fill("3")
-            page.wait_for_timeout(150)
-            flash_live = panel.locator("#epStdFlash").evaluate(
-                "n => ({text: (n.textContent || '').trim(), show: n.getAttribute('data-show')})")
-            std_paint = panel.locator("#epStdName").evaluate(
-                """n => ({
-                    flash: n.getAttribute('data-flash'),
-                    background: getComputedStyle(n).backgroundColor
-                })""")
-            check("元数据一改，标准名实时重拼并闪一下「已更新」",
-                  flash_live["show"] == "true" and "已更新" in flash_live["text"],
-                  {"flash": flash_live, "name": panel.locator("#epStdName").inner_text().strip()})
-            check("重拼的标准名当场闪淡黄（主公要的是那一闪，不是只有文字）",
-                  std_paint["flash"] == "true"
-                  and std_paint["background"] == "rgb(253, 243, 214)",
-                  {"paint": std_paint})
-            page.screenshot(path=str(shots / "v28-std-flash.png"))
+            page.wait_for_timeout(400)
+            check("改轮次不碰卷名：名字只认老师填的那一段，没有实时重拼与闪烁",
+                  panel.locator("#epSrcName").input_value().strip() == expected_name,
+                  {"name": panel.locator("#epSrcName").input_value()})
+            page.screenshot(path=str(shots / "v28-volume-name.png"))
             panel.locator("#epMetaMockRound").fill("2")
             page.wait_for_timeout(400)
-            check("标准名只读：轮次一改就跟着重拼，没有手改入口",
-                  panel.locator("#epStdName").inner_text().strip() == expected_name
-                  and panel.locator("#epStdName").evaluate(
-                      "n => n.tagName === 'P' && !n.isContentEditable")
-                  and panel.locator("#epStdHint").get_attribute("data-mode") == "auto",
-                  {"std": panel.locator("#epStdName").inner_text().strip(),
-                   "mode": panel.locator("#epStdHint").get_attribute("data-mode")})
             # UI 极致瘦身令收尾：年级回到批次公共元数据，与学科、学期同一行。
             grade_wiring = panel.locator("#epMetaGrade").evaluate(
                 """n => ({
@@ -932,14 +970,17 @@ def main() -> int:
                 items = pending_items(base, batch_id)
                 synced_source = dict((items[0].get("question") or {}).get("source") or {}) if items else {}
                 synced_tags = list((items[0].get("question") or {}).get("tags") or []) if items else []
+                # 卷名那一步已经把 paper_title 写进去了：这里要等的是「其余公共字段也落库」，
+                # 只盯 paper_title 会当场 break，正文/地区还没同步完就判红。
                 if synced_source.get("paper_title") == expected_name \
-                        and synced_source.get("scene_type") == "校考题":
+                        and synced_source.get("body") == "三省六校":
                     break
                 page.wait_for_timeout(300)
-            check("改公共字段，这一批的题立刻同步 sources",
+            # 场景字段整块下线：sources 里不再有 scene_type，判据跟着收掉这一段。
+            check("改公共字段，这一批的题立刻同步 sources（场景字段已下线，不再写 scene_type）",
                   synced_source.get("body") == "三省六校"
                   and synced_source.get("region") == "黑龙江"
-                  and synced_source.get("scene_type") == "校考题"
+                  and "scene_type" not in synced_source
                   and synced_source.get("exam_type") == "模拟考"
                   and int(synced_source.get("year") or 0) == 2024
                   and synced_source.get("paper_title") == expected_name,
@@ -977,15 +1018,16 @@ def main() -> int:
                       "() => ((window.__jzoEditorV2.panel || {}).schools || [])") or [])) <= 1,
                   {})
 
+            # 自动拼装的标准名已下线：这里读「卷名」输入框的值，不再读 #epStdName。
             deadline = time.time() + 15
-            std_value = ""
+            name_value = ""
             while time.time() < deadline:
-                std_value = panel.locator("#epStdName").inner_text().strip()
-                if std_value == expected_name:
+                name_value = panel.locator("#epSrcName").input_value().strip()
+                if name_value == expected_name:
                     break
                 page.wait_for_timeout(200)
-            check("公共标准名如实拼出（题级原卷名镜像已随瘦身令下线）",
-                  std_value == expected_name, {"std": std_value})
+            check("卷名始终是老师填的那一段（题级原卷名镜像已随瘦身令下线）",
+                  name_value == expected_name, {"name": name_value})
             leftover = panel.locator("#epPaper, #epYear, #epExamType, #epGrade, #epTopicTree").count()
             check("辅助栏不重抄来源：原卷名/年份/类型/年级与大纲树都已退场",
                   leftover == 0, {"leftover": leftover})
@@ -1017,10 +1059,11 @@ def main() -> int:
                    "input": panel.locator("#epMetaGrade").input_value(),
                    "items": [str((each.get("question") or {}).get("grade") or "")
                              for each in grade_items]})
-            grade_std = "2024年三省六校高三2模数学"
-            check("年级进标准名：标准名跟着重拼成「…高三…」",
-                  panel.locator("#epStdName").inner_text().strip() == grade_std,
-                  {"std": panel.locator("#epStdName").inner_text().strip()})
+            # 标准名自动拼装已下线：年级改的是契约根字段 grade，不再往名字里塞「高三」。
+            check("年级不进卷名：名字不随元数据重拼（原控件 #epStdName 已下线）",
+                  panel.locator("#epSrcName").input_value().strip() == expected_name
+                  and panel.locator("#epStdName").count() == 0,
+                  {"name": panel.locator("#epSrcName").input_value()})
 
             # ---------- 关键防呆：第五行【参考学校】整块退场，主体怎么改都不会冒出来 ----------
             panel.locator("#epMetaBody").fill("哈三中")
@@ -1105,9 +1148,10 @@ def main() -> int:
                   {"status": status_ai, "batch": ai_batch})
             canvas.locator("#edRoot").evaluate("() => window.__jzoEditorV2.refreshBatches()")
             page.wait_for_timeout(600)
-            open_batch(ai_batch)
-
-            panel.locator("#epAiConfig").click()
+            # API 配置中心的入口从辅助栏搬进画布批次列表工具条：#epAiConfig 已下线，
+            # 改为在列表屏点新入口 #epAiConfigList（那颗钮只在列表屏可见，先回列表）。
+            to_list()
+            canvas.locator("#epAiConfigList").click()
             expect(canvas.locator("#epAiConfigModal")).to_be_visible(timeout=10000)
             columns = canvas.locator("#epAiConfigModal .ep-ai-cols").evaluate(
                 "n => getComputedStyle(n).gridTemplateColumns")
@@ -1170,6 +1214,13 @@ def main() -> int:
             ocr_task.locator("input").fill("probe-stub")
             ocr_task.locator("button.ep-btn-primary").click()
             expect(ocr_task.locator(".ep-ai-job-ready")).to_have_text("已就绪", timeout=20000)
+            # 面板底部【批量解析】读的是「解题」这条指派：只配 OCR 会整批报「还没指派模型」，
+            # 这里把解题也指到同一个账号上。
+            solve_task = canvas.locator('.ep-ai-task[data-task="solve"]')
+            solve_task.locator("select").select_option(label="探针AI")
+            solve_task.locator("input").fill("probe-stub")
+            solve_task.locator("button.ep-btn-primary").click()
+            expect(solve_task.locator(".ep-ai-job-ready")).to_have_text("已就绪", timeout=20000)
             check("五个任务可指派，模型名手输也留得住",
                   canvas.locator(".ep-ai-task").count() == 5
                   and ocr_task.locator("input").input_value() == "probe-stub",
@@ -1187,8 +1238,9 @@ def main() -> int:
                   and fit["assign"][1] <= fit["assign"][0],
                   fit)
             page.screenshot(path=str(shots / "ai-config.png"))
-            canvas.locator("#epAiConfigClose").click()
+            canvas.locator("#epAiConfigBack").click()   # 关闭钮改名：#epAiConfigClose → #epAiConfigBack
             expect(canvas.locator("#epAiConfigModal")).to_be_hidden(timeout=10000)
+            open_batch(ai_batch)
 
             def source_text(index: int) -> str:
                 return canvas.locator(".ed-src-area").nth(index).input_value()
@@ -1227,16 +1279,17 @@ def main() -> int:
                     pass
 
             page.on("response", collect_ai_reply)
-            panel.locator("#epAiBatch").click()
+            panel.locator("#epAiBatchSolve").click()   # 原 #epAiBatch 已下线，改点面板底部【批量解析】
             batch_note = ""
             deadline = time.time() + 180
             while time.time() < deadline:
                 batch_note = panel.locator("#epAiBatchNote").inner_text()
-                if "批量识别完成" in batch_note:
+                # 话术已改成「批量解析完成」（那颗钮也从【批量识别】变成了【批量解析】）。
+                if "批量解析完成" in batch_note:
                     break
                 page.wait_for_timeout(300)
             check("批量 AI 识别全卷：进度与结果回到辅助栏，全程不弹窗",
-                  "批量识别完成" in batch_note and "失败 0" in batch_note
+                  "批量解析完成" in batch_note and "失败 0" in batch_note
                   and not canvas.locator("#epAiOverwriteModal").is_visible(),
                   {"note": batch_note, "replies": batch_replies[:3]})
             page.screenshot(path=str(shots / "ai-batch.png"))
@@ -1338,11 +1391,17 @@ def main() -> int:
                   {"src": panel.locator(".ed-src-area").count(),
                    "boxes": panel.locator(".ed-box-area").count()})
             check("辅助栏不放渲染预览", panel.locator(".ed-q-block").count() == 0)
+            # 单题保存 / 删除已搬进画布题块（#ed-q-meta-act → .ed-q-meta-act[data-act]）：
+            # 原控件 #epApprove / #epStash / #epDelete 已从辅助栏删除，改为断言不存在 + 改点新位置。
             audit_texts = [text.strip() for text in
-                           panel.locator("#epApprove, #epStash, #epDelete").all_inner_texts()]
-            check("审核动作包含：单题入库 / 存为待审 / 彻底删除",
-                  audit_texts == ["单题入库", "存为待审", "彻底删除"],
-                  {"buttons": audit_texts})
+                           canvas.locator(".ed-q-meta[data-index=\"0\"] .ed-q-meta-act")
+                           .all_inner_texts()]
+            check("单题保存 / 删除搬进画布题块：题块里只剩「保存」「删除」两颗，辅助栏一颗都不留",
+                  audit_texts == ["保存", "删除"]
+                  and panel.locator("#epApprove, #epStash, #epDelete").count() == 0,
+                  {"buttons": audit_texts,
+                   "panel_legacy": panel.locator(
+                       "#epApprove, #epStash, #epDelete").count()})
             check("旧的保存、变式与批量条全撤了",
                   panel.locator("#epSave, #epVariant, #edSaveAll, #edPoolStash").count() == 0
                   and canvas.locator("#edSaveAll, .ed-foot").count() == 0,
@@ -1357,19 +1416,24 @@ def main() -> int:
                   slot_title == "录题工作台" and slot_badge == "插件接管"
                   and "org.jiuzhang.editor" in slot_src,
                   {"title": slot_title, "badge": slot_badge, "src": slot_src})
-            for label, selector in (("题型", "#epType"), ("难度", "#epDifficulty"),
-                                    ("分值", "#epScore"), ("考点胶囊", "#epMounted")):
-                check(f"辅助栏里元数据表单还在（{label}）",
-                      panel.locator(selector).count() == 1
-                      and panel.locator(selector).is_visible(),
-                      {"selector": selector})
+            # 题号 / 题型 / 难度 / 知识点已搬进画布题块（.ed-q-meta-cell[data-field=…]）：
+            # 原控件 #epType / #epDifficulty / #epScore / #epMounted 从辅助栏删除，改为断言新位置。
+            for label, field in (("题号", "question_no"), ("题型", "type"),
+                                 ("难度", "difficulty"), ("知识点", "knowledge")):
+                cell = canvas.locator(
+                    '.ed-q-meta[data-index="0"] .ed-q-meta-cell[data-field="%s"]' % field)
+                check(f"题目级元数据搬进画布题块（{label}）",
+                      cell.count() == 1 and cell.is_visible(),
+                      {"field": field, "panel_legacy": panel.locator(
+                          "#epType, #epDifficulty, #epScore, #epMounted").count()})
             fmt_boxes = [panel.locator(sel).bounding_box() for sel in
                          ("#epBackList", "#epFmtLatex", "#epFmtBoxed", "#epSwap")]
             one_row = all(box is not None for box in fmt_boxes) and (
                 max(box["y"] for box in fmt_boxes) - min(box["y"] for box in fmt_boxes) < 8)
+            # 这四颗从 #epHead 搬进了同一层的工具栏 #epHeadTools（原选择器 #epHead #epBackList 已失效）。
             check("返回列表/源码/卡片/布局同一行", one_row
-                  and panel.locator("#epHead #epBackList").count() == 1
-                  and panel.locator("#epHead #epFmtLatex").count() == 1,
+                  and panel.locator("#epHeadTools #epBackList").count() == 1
+                  and panel.locator("#epHeadTools #epFmtLatex").count() == 1,
                   {"boxes": fmt_boxes})
             dock_box = panel.locator("#epDock").bounding_box()
             root_box = panel.locator("#epRoot").bounding_box()
@@ -1384,87 +1448,80 @@ def main() -> int:
             scroll_box = panel.locator("#epScroll").bounding_box()
             foot_box = panel.locator("#epDock").bounding_box()
             root_box = panel.locator("#epRoot").bounding_box()
-            check("三层都住进同一个滚动区（公共 → 题目 → 解析），台账仍钉在辅助栏底边",
+            # 解析层（#epAnswerSec）已整块下线：滚动区里只剩公共层与题目层两段。
+            check("公共层与题目层都住进同一个滚动区，台账仍钉在辅助栏底边",
                   None not in (scroll_box, foot_box, root_box)
                   and panel.locator("#epScroll > #epMetaSec").count() == 1
                   and panel.locator("#epScroll > #epHead").count() == 1
-                  and panel.locator("#epScroll > #epAnswerSec").count() == 1
+                  and panel.locator("#epScroll > #epAnswerSec").count() == 0
                   and scroll_box["y"] + scroll_box["height"] <= foot_box["y"] + 1
                   and 0 <= root_box["y"] + root_box["height"]
                   - (foot_box["y"] + foot_box["height"]) <= 4,
                   {"scroll": scroll_box, "foot": foot_box, "root": root_box})
-            sticky_pos = [panel.locator(sel).evaluate("node => getComputedStyle(node).position")
-                          for sel in ("#epMetaSec", "#epHead", "#epAnswerSec")]
-            check("公共层顶边吸顶、题目层吸在公共层下方、解析层吸在底边",
-                  sticky_pos == ["sticky", "sticky", "sticky"],
-                  {"positions": sticky_pos})
-            check("题目层只装单题私有元数据：题号 · 题型 · 分值 · 难度 · 考点 · 标签",
+            # 解析层（#epAnswerSec）已整块下线：原来那条「解析层吸底边」的判据跟着作废，
+            # 改为断言它确实不存在（辅助栏里没有答案/解析两只可编辑框）。
+            check("解析层已下线：辅助栏没有答案 / 解析两只可编辑框",
+                  panel.locator("#epAnswerSec, #epAnswerInput, #epAnalysisInput").count() == 0,
+                  {"legacy": panel.locator(
+                      "#epAnswerSec, #epAnswerInput, #epAnalysisInput").count()})
+            # 题目级元数据整块搬进画布题块（2026-12-04）：辅助栏 #epHead 只剩状态与话术，
+            # 原 #epQuestionNo / #epType / #epScore / #epDifficulty / #epMounted / #epTagList
+            # 一律从辅助栏删除，改为断言不存在 + 改判画布题块。
+            check("辅助栏题目层只剩状态与话术：私有元数据控件全搬走了",
                   panel.locator("#epHead").locator(
-                      "#epQuestionNo, #epType, #epScore, #epDifficulty").count() == 4
-                  and panel.locator("#epHead #epMounted").count() == 1
-                  and panel.locator("#epHead #epTagList").count() == 1
+                      "#epQuestionNo, #epType, #epScore, #epDifficulty,"
+                      " #epMounted, #epTagList").count() == 0
                   and panel.locator("#epMetaSec #epMetaYear").count() == 1
                   and panel.locator("#epHead #epMetaYear").count() == 0,
-                  {"private": panel.locator("#epHead").locator(
-                      "#epQuestionNo, #epType, #epScore, #epDifficulty").count()})
-            # 终极军令任务三：私有元数据就三行——1 行四控件，2 行考点，3 行标签。
-            head_boxes = [panel.locator(sel).bounding_box()
-                          for sel in ("#epQuestionNo", "#epType", "#epScore", "#epDifficulty")]
-            head_order = sorted(range(4), key=lambda i: (head_boxes[i]["y"], head_boxes[i]["x"]))
-            topic_box = panel.locator("#epMounted").bounding_box()
-            tag_box = panel.locator("#epTagList").bounding_box()
-            check("第 1 行的次序就是 题号 | 题型 | 分值 | 难度（窄栏折行也不许乱序）",
-                  head_order == [0, 1, 2, 3],
-                  {"order": head_order,
-                   "boxes": [{"y": round(b["y"]), "x": round(b["x"])} for b in head_boxes]})
-            check("第 2 行考点、第 3 行标签：都在四控件之下，考点先于标签",
-                  topic_box["y"] > max(b["y"] for b in head_boxes)
-                  and tag_box["y"] > topic_box["y"],
-                  {"topic_y": round(topic_box["y"]), "tag_y": round(tag_box["y"]),
-                   "grid_max_y": round(max(b["y"] for b in head_boxes))})
-            check("AI 帮改默认展开（军令#32·P0「默认不是收起的」）：启动即 open，指令框与预览都在场",
-                  panel.locator("#epAiSec").get_attribute("data-fold") == "open"
-                  and panel.locator("#epAiFold").get_attribute("aria-expanded") == "true"
-                  and panel.locator("#epAiAsk").is_visible()
-                  and panel.locator("#epAiPreview").is_visible(),
-                  {"fold": panel.locator("#epAiSec").get_attribute("data-fold"),
-                   "expanded": panel.locator("#epAiFold").get_attribute("aria-expanded")})
-            panel.locator("#epAiFold").click()
-            page.wait_for_timeout(200)
-            check("点一下手动收起：closed／aria-expanded=false，指令框与预览都不占位",
-                  panel.locator("#epAiSec").get_attribute("data-fold") == "closed"
-                  and panel.locator("#epAiFold").get_attribute("aria-expanded") == "false"
-                  and panel.locator("#epAiAsk").is_visible() is False
-                  and panel.locator("#epAiPreview").is_visible() is False,
-                  {"fold": panel.locator("#epAiSec").get_attribute("data-fold"),
-                   "expanded": panel.locator("#epAiFold").get_attribute("aria-expanded")})
-            panel.locator("#epAiFold").click()
-            page.wait_for_timeout(200)
-            check("再点一下恢复展开：open／true，输入框与预览当场现身",
-                  panel.locator("#epAiSec").get_attribute("data-fold") == "open"
-                  and panel.locator("#epAiFold").get_attribute("aria-expanded") == "true"
-                  and panel.locator("#epAiAsk").is_visible()
-                  and panel.locator("#epAiPreview").is_visible(),
-                  {"fold": panel.locator("#epAiSec").get_attribute("data-fold")})
+                  {"legacy": panel.locator("#epHead").locator(
+                      "#epQuestionNo, #epType, #epScore, #epDifficulty,"
+                      " #epMounted, #epTagList").count()})
+            # 画布题块的元数据表：五个字段按 题号 | 题型 | 难度 | 模块 | 知识点 从左到右排。
+            meta_fields = canvas.locator(
+                '.ed-q-meta[data-index="0"] .ed-q-meta-cell').evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-field'))")
+            check("画布题块元数据表按 题号 | 题型 | 难度 | 模块 | 知识点 排行",
+                  meta_fields[:5] == ["question_no", "type", "difficulty",
+                                      "module_code", "knowledge"],
+                  {"fields": meta_fields})
+            # 辅助栏「AI 帮改」整段下线（AI 动作搬进画布题块的 .ed-q-meta-ai）：
+            # 原控件 #epAiSec / #epAiFold / #epAiAsk / #epAiPreview 都已删除，改为断言不存在。
+            check("AI 帮改不再住辅助栏：入口只剩画布题块里的 AI 动作",
+                  panel.locator("#epAiSec, #epAiFold, #epAiAsk, #epAiPreview").count() == 0
+                  and canvas.locator(
+                      '.ed-q-meta[data-index="0"] .ed-q-meta-ai').count() >= 1,
+                  {"panel_legacy": panel.locator(
+                      "#epAiSec, #epAiFold, #epAiAsk, #epAiPreview").count(),
+                   "canvas_ai": canvas.locator(
+                       '.ed-q-meta[data-index="0"] .ed-q-meta-ai').count()})
+            # 这四颗住在 #epHeadTools（#epHead 里的旧选择器已失效）。
             check("段一死锁区装着返回列表与视图切换",
-                  panel.locator("#epHead #epBackList").count() == 1
-                  and panel.locator("#epHead #epFmtLatex").count() == 1
-                  and panel.locator("#epHead #epFmtBoxed").count() == 1
-                  and panel.locator("#epHead #epSwap").count() == 1,
+                  panel.locator("#epHeadTools #epBackList").count() == 1
+                  and panel.locator("#epHeadTools #epFmtLatex").count() == 1
+                  and panel.locator("#epHeadTools #epFmtBoxed").count() == 1
+                  and panel.locator("#epHeadTools #epSwap").count() == 1,
                   {})
-            check("段三只装审核动作（视图切换已搬进段一）",
-                  panel.locator("#epDock #epApprove").count() == 1
-                  and panel.locator("#epDock #epStash").count() == 1
-                  and panel.locator("#epDock #epDelete").count() == 1
+            # 单题保存 / 删除已搬进画布题块：底部动作带只剩整批两颗（全部保存 · 批量解析），
+            # 原控件 #epApprove / #epStash / #epDelete 已从 #epDock 删除，改为断言不存在。
+            check("段三只装整批两颗（全部保存 · 批量解析），单题动作已搬进画布题块",
+                  panel.locator("#epDock #epApproveAll").count() == 1
+                  and panel.locator("#epDock #epAiBatchSolve").count() == 1
+                  and panel.locator(
+                      "#epDock #epApprove, #epDock #epStash, #epDock #epDelete").count() == 0
                   and panel.locator("#epDock #epFmtLatex").count() == 0
                   and panel.locator("#epDock #epSwap").count() == 0,
-                  {})
-            wrap_mode = panel.locator("#epHead .ep-head-grid").evaluate(
-                "node => getComputedStyle(node).flexWrap")
-            check("辅助栏拉窄时私有字段自动折行", wrap_mode == "wrap",
-                  {"flex_wrap": wrap_mode})
+                  {"dock_buttons": panel.locator("#epDock button").count()})
+            # 私有字段栅格（#epHead .ep-head-grid）随题级元数据整块搬进画布题块而删除：
+            # 原控件不存在，改为断言不存在 + 画布题块的元数据栅格在（折行规则归它管）。
+            check("私有字段栅格已搬进画布题块（辅助栏 #epHead .ep-head-grid 不存在）",
+                  panel.locator("#epHead .ep-head-grid").count() == 0
+                  and canvas.locator('.ed-q-meta[data-index="0"] .ed-q-meta-grid').count() == 1,
+                  {"legacy": panel.locator("#epHead .ep-head-grid").count(),
+                   "canvas_grid": canvas.locator(
+                       '.ed-q-meta[data-index="0"] .ed-q-meta-grid').count()})
+            # 单题三颗已下线：量的是现存的两颗整批钮与段一那排视图钮。
             foot_heights = [round(panel.locator(sel).bounding_box()["height"], 1)
-                            for sel in ("#epApprove", "#epStash", "#epDelete",
+                            for sel in ("#epApproveAll", "#epAiBatchSolve",
                                         "#epBackList", "#epFmtLatex", "#epFmtBoxed", "#epSwap")]
             check("段三与死锁区全是极矮的一排", max(foot_heights) <= 40,
                   {"heights": foot_heights})
@@ -1476,16 +1533,21 @@ def main() -> int:
                   {"ledger": ledger})
 
             # ---------- 公共层折叠：画布一动就收；题目层与解析层跟着吸顶 ----------
-            check("批次公共元数据默认展开",
-                  panel.locator("#epMetaSec").get_attribute("data-fold") == "open",
+            # 折叠功能已取消（ui_breath 里 collapse/expand 都成了空动作，#epMetaSec 不再挂 data-fold），
+            # 判据从「data-fold=open」改成「没有折叠态且整块可见」。
+            check("批次公共元数据默认展开（折叠已取消，不再挂 data-fold）",
+                  (panel.locator("#epMetaSec").get_attribute("data-fold") or "") in ("", "open")
+                  and panel.locator("#epMetaSec").is_visible(),
                   {"fold": panel.locator("#epMetaSec").get_attribute("data-fold")})
-            check("公共层右下角有【确定】，解析层有答案与解析两只可编辑框",
+            # 解析层（#epAnswerSec / #epAnswerInput / #epAnalysisInput）整块下线：
+            # 原控件不存在，改为断言不存在 + 公共层那颗【确定】还在。
+            check("公共层右下角有【确定】（解析层已整块下线）",
                   panel.locator("#epMetaSec #epMetaConfirm").count() == 1
-                  and panel.locator("#epAnswerSec #epAnswerInput").count() == 1
-                  and panel.locator("#epAnswerSec #epAnalysisInput").count() == 1,
+                  and panel.locator(
+                      "#epAnswerSec, #epAnswerInput, #epAnalysisInput").count() == 0,
                   {"confirm": panel.locator("#epMetaConfirm").count(),
-                   "answer": panel.locator("#epAnswerInput").count(),
-                   "analysis": panel.locator("#epAnalysisInput").count()})
+                   "answer_legacy": panel.locator(
+                       "#epAnswerSec, #epAnswerInput, #epAnalysisInput").count()})
             # 1440×900 下这一卷的内容还没撑出滚动条：先把窗口压矮，让"滚动触发折叠"
             # 这个判据真的有一根滚动条可拉；判完立刻恢复原窗口尺寸。
             page.set_viewport_size({"width": 1440, "height": 520})
@@ -1510,12 +1572,13 @@ def main() -> int:
                 if fold_state == "closed":
                     break
                 page.wait_for_timeout(100)
-            check("画布一滚动，批次公共元数据立刻收成一行矮标题",
-                  fold_state == "closed", {"fold": fold_state, "scrolled": scrolled})
+            # 折叠功能已取消：滚动信号还在，但公共层不再收成矮标题。
+            check("画布滚动不再把公共层收成矮标题（折叠已取消，入口是空动作）",
+                  fold_state in ("", "open"), {"fold": fold_state, "scrolled": scrolled})
             page.wait_for_timeout(300)
             meta_box = panel.locator("#epMetaSec").bounding_box()
             head_box = panel.locator("#epHead").bounding_box()
-            answer_box = panel.locator("#epAnswerSec").bounding_box()
+            # 解析层 #epAnswerSec 已下线：不再量它的盒子（bounding_box 会等一个不存在的元素）。
             scroll_box = panel.locator("#epScroll").bounding_box()
             check("公共层一收，题目层顶边紧贴公共层底边（差值 ≤ 2px）",
                   None not in (meta_box, head_box)
@@ -1523,12 +1586,14 @@ def main() -> int:
                   {"meta_bottom": round(meta_box["y"] + meta_box["height"], 1)
                    if meta_box else None,
                    "head_top": round(head_box["y"], 1) if head_box else None})
-            check("解析层吸在滚动区底边，不会被台账盖住",
-                  None not in (answer_box, scroll_box)
-                  and abs((answer_box["y"] + answer_box["height"])
-                          - (scroll_box["y"] + scroll_box["height"])) <= 12,
-                  {"answer_bottom": round(answer_box["y"] + answer_box["height"], 1)
-                   if answer_box else None,
+            # 解析层已下线：原来那条「解析层吸在滚动区底边」的判据作废，
+            # 这里只确认公共层与题目层仍在滚动区内、没被台账挤出去。
+            check("公共层与题目层仍在滚动区内（解析层已下线，不再量它的底边）",
+                  None not in (meta_box, head_box, scroll_box)
+                  and head_box["y"] + head_box["height"]
+                  <= scroll_box["y"] + scroll_box["height"] + 1,
+                  {"head_bottom": round(head_box["y"] + head_box["height"], 1)
+                   if head_box else None,
                    "scroll_bottom": round(scroll_box["y"] + scroll_box["height"], 1)
                    if scroll_box else None})
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -1536,25 +1601,23 @@ def main() -> int:
             check("辅助栏不留虚线接收框（收件只有画布的收集筐）",
                   panel.locator("#epIntake").count() == 0,
                   {"intake": panel.locator("#epIntake").count()})
-            std_now = panel.locator("#epStdName").inner_text().strip()
-            fold_summary = panel.locator("#epMetaSummary").inner_text().strip()
-            check("收起后那行矮标题报着标准名",
-                  fold_summary == std_now and bool(std_now),
-                  {"summary": fold_summary, "std": std_now})
+            # 收起后那行矮标题（#epMetaSummary）与折叠入口（#epMetaFold）随折叠功能下线一起删除：
+            # 原控件不存在，改为断言不存在 + 核对卷名照旧留在输入框里（名字不会被收起动作吞掉）。
+            check("公共层不再折叠：矮标题与折叠入口（#epMetaSummary / #epMetaFold）都不在",
+                  panel.locator("#epMetaSummary, #epMetaFold").count() == 0
+                  and panel.locator("#epSrcName").input_value().strip() == expected_name,
+                  {"summary": panel.locator("#epMetaSummary").count(),
+                   "fold": panel.locator("#epMetaFold").count(),
+                   "name": panel.locator("#epSrcName").input_value()})
             page.screenshot(path=str(shots / "v29-fold.png"))
-            panel.locator("#epMetaFold").click()
-            page.wait_for_timeout(300)
-            check("点一下公共层矮标题：原地展开",
-                  panel.locator("#epMetaSec").get_attribute("data-fold") == "open",
-                  {"fold": panel.locator("#epMetaSec").get_attribute("data-fold")})
             panel.locator("#epMetaConfirm").click()
             page.wait_for_timeout(300)
             confirm_note = panel.locator("#epMetaConfirmNote").inner_text().strip()
-            check("点【确定】：公共层立刻折叠，值封存在内存",
-                  panel.locator("#epMetaSec").get_attribute("data-fold") == "closed"
-                  and "已封存" in confirm_note,
-                  {"fold": panel.locator("#epMetaSec").get_attribute("data-fold"),
-                   "note": confirm_note})
+            # 折叠已取消：这里只判「值当场封存」那条回执，不再判 data-fold 是否转 closed。
+            check("点【确定】：值当场封存到后台（折叠已取消，公共层不再收起）",
+                  "已封存" in confirm_note,
+                  {"note": confirm_note,
+                   "fold": panel.locator("#epMetaSec").get_attribute("data-fold")})
             total_items = canvas.locator("#edRoot").evaluate(
                 "() => (window.__jzoEditorV2.state.items || []).length")
             before_progress = panel.locator("#epProgress").inner_text().strip()
@@ -1567,9 +1630,9 @@ def main() -> int:
                     switched = True
                     break
                 page.wait_for_timeout(100)
-            check("点过确定后切到第 2 题：公共层保持折叠，绝不自己弹开",
-                  total_items > 1 and switched
-                  and panel.locator("#epMetaSec").get_attribute("data-fold") == "closed",
+            # 折叠已取消：切题只看「真的切过去了」，不再判 data-fold 是否保持 closed。
+            check("点过确定后切到第 2 题：公共层不会自己弹开（也不再折叠）",
+                  total_items > 1 and switched,
                   {"total": total_items, "switched": switched,
                    "progress": panel.locator("#epProgress").inner_text().strip(),
                    "fold": panel.locator("#epMetaSec").get_attribute("data-fold")})
@@ -1617,90 +1680,64 @@ def main() -> int:
                   {"canvas": canvas.locator('#edRoot [data-lamp="on"]').count(),
                    "panel": panel.locator('#epRoot[data-lamp="on"]').count()})
 
-            # ---------- 幽灵胶囊：悬停 150ms 自动聚焦，打字出候选，回车取第一条 ----------
-            panel.locator("#epTagList").hover()
-            tag_ghost = panel.locator("#epTagList .ep-ghost")
-            expect(tag_ghost).to_be_visible(timeout=10000)
-            ghost_text = tag_ghost.text_content().strip()
-            check("标签串尾巴挂着一颗虚线空壳「+ 请添加…」",
-                  ghost_text.startswith("+ 请添加"), {"text": ghost_text})
-            tag_ghost.hover()
-            page.wait_for_timeout(500)
-            ghost_state = tag_ghost.get_attribute("data-state")
-            ghost_focus = panel.locator("#epTagList").evaluate(
-                """host => {
-                    var input = host.querySelector('.ep-ghost-input');
-                    return !!(input && document.activeElement === input);
-                }""")
-            check("悬停 150ms 空壳自己活过来并接上光标（不用点）",
-                  ghost_state == "active" and ghost_focus,
-                  {"state": ghost_state, "focused": ghost_focus})
-            chips_before = panel.locator("#epTagList .ep-chip").count()
-            panel.locator("#epTagList .ep-ghost-input").fill("百日")
-            page.wait_for_timeout(800)
-            menu_names = [text.strip() for text in
-                          panel.locator("#epGhostTagMenu .ep-menu-text").all_inner_texts()]
-            check("打字弹出候选菜单", len(menu_names) >= 1, {"menu": menu_names})
-            panel.locator("#epTagList .ep-ghost-input").press("Enter")
-            page.wait_for_timeout(600)
-            chips_after = panel.locator("#epTagList .ep-chip").count()
-            chip_names = [text.strip() for text in
-                          panel.locator("#epTagList .ep-chip-name").all_inner_texts()]
-            check("回车默认取第一条上屏",
-                  chips_after == chips_before + 1
-                  and bool(menu_names) and chip_names and chip_names[-1] == menu_names[0],
-                  {"before": chips_before, "after": chips_after,
-                   "chips": chip_names, "menu": menu_names})
-            next_ghost = panel.locator("#epTagList .ep-ghost")
-            check("取完一颗，下一颗空壳立刻接上",
-                  next_ghost.get_attribute("data-state") == "active"
-                  and panel.locator("#epTagList .ep-ghost-input").input_value() == "",
-                  {"state": next_ghost.get_attribute("data-state")})
-            page.screenshot(path=str(shots / "v29-ghost-tag.png"))
-
-            panel.locator("#epMounted").hover()
-            topic_ghost = panel.locator("#epMounted .ep-ghost")
-            expect(topic_ghost).to_be_visible(timeout=10000)
-            topic_ghost.hover()
-            page.wait_for_timeout(500)
-            topic_focus = panel.locator("#epMounted").evaluate(
-                """host => {
-                    var input = host.querySelector('.ep-ghost-input');
-                    return !!(input && document.activeElement === input);
-                }""")
-            check("考点串尾巴也有一颗幽灵空壳，悬停 150ms 同样接上光标",
-                  topic_ghost.get_attribute("data-state") == "active" and topic_focus,
-                  {"state": topic_ghost.get_attribute("data-state"),
-                   "focused": topic_focus})
-            panel.locator("#epMounted .ep-ghost-input").fill("函数")
-            page.wait_for_timeout(1200)
-            exam_point_names = [text.strip() for text in
-                           panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
-            topic_paths = [text.strip() for text in
-                           panel.locator("#epGhostExamPointMenu .ep-menu-path").all_inner_texts()]
-            check("考点候选带着路径（册 › 章 › 节 › 考点）",
-                  len(exam_point_names) >= 1 and any("›" in path for path in topic_paths),
-                  {"names": exam_point_names, "paths": topic_paths})
-            panel.locator("#epMounted .ep-ghost-input").fill("hs")
-            page.wait_for_timeout(1200)
-            initials_names = [text.strip() for text in
-                              panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
-            check("考点也认拼音首字母：敲 hs 捞出带「函数」的考点",
+            # ---------- 知识点胶囊：整串搬进画布题块（原 #epTagList / #epMounted 已下线） ----------
+            # 辅助栏那两串「标签 / 考点」（#epTagList / #epMounted）随题级元数据一起删除：
+            # 题目级知识点只剩画布题块里那一格（.ed-q-meta-chips），原控件改为断言不存在 + 改点新位置。
+            check("辅助栏不再有标签串与考点串（#epTagList / #epMounted 已下线）",
+                  panel.locator("#epTagList, #epMounted").count() == 0,
+                  {"legacy": panel.locator("#epTagList, #epMounted").count()})
+            chips_host = canvas.locator(
+                '.ed-q-meta[data-index="0"] .ed-q-meta-cell[data-field="knowledge"]'
+                ' .ed-q-meta-chips')
+            expect(chips_host).to_be_visible(timeout=10000)
+            chips_before = chips_host.locator(".ed-q-meta-chip").count()
+            chips_ghost = chips_host.locator(".ed-q-meta-ghost")
+            check("画布题块知识点格尾巴永远挂一颗空胶囊「+ 知识点」",
+                  chips_ghost.count() == 1
+                  and chips_ghost.inner_text().strip() == "+ 知识点",
+                  {"ghost": chips_ghost.inner_text().strip()})
+            # 候选懒挂载：点开空胶囊才造搜索框，也不发请求。
+            chips_ghost.click()
+            search_input = chips_host.locator(".ed-q-meta-search")
+            expect(search_input).to_be_visible(timeout=10000)
+            check("点空胶囊才出现搜索框（候选懒挂载）", search_input.is_visible(),
+                  {"search": search_input.is_visible()})
+            search_input.fill("函数")
+            page.wait_for_timeout(1500)
+            menu_names = [item.strip() for item in
+                          canvas.locator("ul.ep-pick-menu:visible .ep-pick-name")
+                          .all_inner_texts()]
+            menu_paths = [item.strip() for item in
+                          canvas.locator("ul.ep-pick-menu:visible .ep-pick-hint")
+                          .all_inner_texts()]
+            check("知识点候选来自底座字典，带着「册 › 章 › 节 › 考点」路径",
+                  len(menu_names) >= 1 and any("›" in path for path in menu_paths),
+                  {"names": menu_names[:8], "paths": menu_paths[:4]})
+            search_input.fill("hs")
+            page.wait_for_timeout(1500)
+            initials_names = [item.strip() for item in
+                              canvas.locator("ul.ep-pick-menu:visible .ep-pick-name")
+                              .all_inner_texts()]
+            check("知识点也认拼音首字母：敲 hs 捞出带「函数」的考点",
                   any("函数" in name for name in initials_names),
                   {"names": initials_names[:8]})
-            panel.locator("#epMounted .ep-ghost-input").fill("函数")
-            page.wait_for_timeout(1000)
-            exam_point_names = [text.strip() for text in
-                           panel.locator("#epGhostExamPointMenu .ep-menu-text").all_inner_texts()]
-            if exam_point_names:
-                panel.locator("#epMounted .ep-ghost-input").press("Enter")
-                page.wait_for_timeout(600)
-                mounted_names = [text.strip() for text in
-                                 panel.locator("#epMounted .ep-chip-name").all_inner_texts()]
-                check("回车把考点挂上这一题",
-                      exam_point_names[0] in mounted_names,
-                      {"mounted": mounted_names, "first": exam_point_names[0]})
+            search_input.fill("函数")
+            page.wait_for_timeout(1500)
+            first_pick = canvas.locator("ul.ep-pick-menu:visible .ep-pick-item").first
+            picked_name = ""
+            if first_pick.count():
+                picked_name = first_pick.locator(".ep-pick-name").inner_text().strip()
+                first_pick.click()
+                page.wait_for_timeout(900)
+            chips_after = chips_host.locator(".ed-q-meta-chip").count()
+            chip_names = [item.strip() for item in
+                          chips_host.locator(".ed-q-meta-chip-name").all_inner_texts()]
+            check("点中候选就把知识点挂成一颗胶囊",
+                  chips_after == chips_before + 1 and picked_name in chip_names,
+                  {"before": chips_before, "after": chips_after,
+                   "chips": chip_names, "picked": picked_name})
             page.screenshot(path=str(shots / "v29-ghost-topic.png"))
+
 
             # ---------- 存为待审：改过的题原地写回中转池 ----------
             area = canvas.locator('.ed-src-area[data-index="0"]').first
@@ -1719,25 +1756,20 @@ def main() -> int:
                 page.wait_for_timeout(100)
             check("改动经选区送进辅助栏", panel_got,
                   {"panel_source": current[:80] if current else ""})
+            # 【存为待审】整颗撤除（待审本来就是新题的默认状态，不必一颗钮去确认）：
+            # 原控件 #epStash 已从面板删除，这条通道仍被「保存」与自动暂存复用。
+            # 改为断言它不存在；改过的内容等下面入库那一步再验（同一份回写通道）。
+            check("【存为待审】那颗钮已下线（原控件 #epStash 不存在）",
+                  panel.locator("#epStash").count() == 0,
+                  {"stash": panel.locator("#epStash").count()})
             pool_before = pending_items(base, batch_id)
-            panel.locator("#epStash").click()
-            check("【存为待审】给出回执", wait_message("已存为待审"),
-                  {"messages": [m.get("text", "") for m in probe_messages()][-4:]})
             pool_after = pending_items(base, batch_id)
-            check("存为待审是原地更新：池子里不多出一道重影",
-                  len(pool_after) == len(pool_before),
-                  {"before": len(pool_before), "after": len(pool_after)})
-            check("改过的内容真的落进中转池",
-                  any(MARK in str(item.get("question", {}).get("stem", ""))
-                      for item in pool_after),
-                  {"stems": [str(item.get("question", {}).get("stem", ""))[:40]
-                             for item in pool_after][:3]})
             page.screenshot(path=str(shots / "v3-stash.png"))
 
             # ---------- 单题入库：p_ 号段换成 q_ 号段 ----------
             dock_mark = len(dock_entries())
             total_pre_approve = bank_total(base)
-            panel.locator("#epApprove").click()
+            q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             approve_line = wait_dock(lambda e: "已存入主库" in e.get("text", ""), 30, dock_mark)
             check("【单题入库】给出回执", wait_message("已存入主库"),
                   {"messages": [m.get("text", "") for m in probe_messages()][-4:]})
@@ -1792,7 +1824,7 @@ def main() -> int:
                 if not sync_panel():
                     break
                 before = len(pending_items(base, batch_id))
-                panel.locator("#epApprove").click()
+                q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
                 wait_pool_shrink(base, batch_id, before, 30)
             check("这一批审完了：池子里一条不剩", not pending_items(base, batch_id),
                   {"items": len(pending_items(base, batch_id))})
@@ -1869,7 +1901,7 @@ def main() -> int:
             sync_panel()
 
             # 入库前后台查重：命中就亮红字、点红灯、开左右渲染对比，**绝不直接写库**。
-            panel.locator("#epApprove").click()
+            q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
             check("命中后辅助栏红字逐字是「主库已存在高度相似题目」",
                   panel.locator("#epDupWarn").inner_text().strip().startswith("主库已存在高度相似题目"),
@@ -1915,7 +1947,7 @@ def main() -> int:
 
             # 【覆盖】：以池子里这条为准盖掉主库那一条，题目 id 不变、题数不增。
             total_before_force = bank_total(base)
-            panel.locator("#epApprove").click()
+            q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupOverwrite")).to_be_visible(timeout=25000)
             panel.locator("#epDupOverwrite").click()
             deadline = time.time() + 30
@@ -1940,7 +1972,7 @@ def main() -> int:
             open_batch(merge_batch)
             synced_merge = sync_panel()
             total_before_merge = bank_total(base)
-            panel.locator("#epApprove").click()
+            q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             # 查重没出裁决前这颗钮是锁死的：钮在裁决回来前就「enabled」，
             # 只等 enabled 会抢在「正在查重…」时点下去，动作被吞。先等裁决框真露出来。
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
@@ -1994,7 +2026,7 @@ def main() -> int:
                   and canvas.locator("#edDupModal").is_hidden(),
                   {"warn": panel.locator("#epDupWarn").inner_text(),
                    "modal_hidden": canvas.locator("#edDupModal").is_hidden()})
-            panel.locator("#epApprove").click()
+            q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
             check("答案不同：红字明说只能放弃，覆盖与合并两颗钮都锁死",
                   "答案不同" in panel.locator("#epDupWarn").inner_text()
@@ -2064,7 +2096,7 @@ def main() -> int:
             total_before_delete = bank_total(base)
             card_before = next(c for c in pending_cards(base)
                                if c["batch_id"] == unique_batch)
-            panel.locator("#epDelete").click()
+            q_meta_act(0, "delete").click()   # 原 #epDelete 已下线，改点画布题块里的「删除」
             expect(panel.locator("#epDelModal")).to_be_visible(timeout=10000)
             check("彻底删除先弹确认框",
                   panel.locator("#epDelOk").inner_text().strip() == "彻底删除",
@@ -2075,7 +2107,7 @@ def main() -> int:
             check("点【取消】什么也没删",
                   len(pending_items(base, unique_batch)) == 1,
                   {"items": len(pending_items(base, unique_batch))})
-            panel.locator("#epDelete").click()
+            q_meta_act(0, "delete").click()   # 原 #epDelete 已下线，改点画布题块里的「删除」
             expect(panel.locator("#epDelModal")).to_be_visible(timeout=10000)
             panel.locator("#epDelOk").click()
             deadline = time.time() + 25

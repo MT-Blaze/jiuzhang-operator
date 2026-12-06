@@ -74,6 +74,65 @@ class RegionCascadeContractTest(unittest.TestCase):
                       "没有地级市的省（直辖市 / 省直管县）直接给区县")
 
 
+class RegionCascadeUxContractTest(unittest.TestCase):
+    """2026-12-06 交互契约：点开即全列、空格 / 失焦落第一个、三格短句占位。"""
+
+    def setUp(self) -> None:
+        self.region = read(EDITOR_DIST / "ui_meta_region.js")
+        self.fields = read(EDITOR_DIST / "ui_meta_fields.js")
+        self.combo = read(EDITOR_DIST / "ui_meta_combo.js")
+
+    def test_01_the_three_placeholders_are_short_sentences(self) -> None:
+        self.assertIn('province: "选择省份"', self.region)
+        self.assertIn('city: "选择市/州"', self.region)
+        self.assertIn('county: "选择区县"', self.region)
+        self.assertIn('dom.panelMetaRegionEl.placeholder = "选择省份";', self.fields,
+                      "省格的占位由字段层给：index.html 不在这次改动面里")
+        for half in ("这个省下面没有可选区划", "这一级没有区县",
+                     "区 / 县（可不选）", "市（可不选）", "先选市 / 县，再选区县"):
+            self.assertNotIn(half, self.region, f"半截话 / 旧占位不许再出现：{half}")
+        self.assertIn('countyUnderCity: "该市下无区县"', self.region,
+                      "真没有下级时才用「该市下无区县」这种完整短句")
+
+    def test_02_clicking_each_level_opens_its_whole_list(self) -> None:
+        self.assertIn("openOnClick: true", self.fields)
+        self.assertIn("maxAll: 200", self.fields)
+        self.assertIn('dedupeBy: "id"', self.fields, "地区候选按主键去重：重名区县是两行")
+        self.assertIn("openOnClick: true", self.region, "第三格（就地建）也点开即全列")
+        self.assertIn("maxAll: 200", self.region)
+
+    def test_03_space_and_blur_pick_the_first_candidate(self) -> None:
+        self.assertIn("pickFirstOnSpace: true", self.fields)
+        self.assertIn("autoPickFirstOnBlur: true", self.fields)
+        self.assertIn("if (!pickFirstOnSpace || !open) return;", self.combo,
+                      "空格只在列表打开时才算确认")
+        self.assertIn("var first = firstPickOf(matches);", self.combo)
+        self.assertIn("pick(first, { focus: false });", self.combo,
+                      "失焦自动选中不许把焦点抢回来")
+        self.assertIn("if (!(pickOptions && pickOptions.focus === false)) input.focus();",
+                      self.combo)
+
+    def test_04_the_long_list_is_capped_with_a_hint_row(self) -> None:
+        self.assertIn("var cap = needle ? MAX_MATCHES : maxAll;", self.combo,
+                      "全列表按字段上限截断，过滤态仍守 12 条")
+        self.assertIn("function moreNote(total, shown)", self.combo)
+        self.assertIn('" 条，继续输入缩小范围"', self.combo)
+        self.assertIn('tail.className = "ep-pick-more";', self.combo)
+        self.assertIn("if (moreText) {", self.combo)
+
+    def test_05_scrolling_the_menu_itself_does_not_close_it(self) -> None:
+        self.assertIn("if (target && (target === menu || (menu.contains && menu.contains(target)))) return;",
+                      self.combo, "200 条的列表滚一下就关，等于长列表不可用")
+
+    def test_06_children_are_filtered_by_parent(self) -> None:
+        self.assertIn("childrenOf(provinceRow, 2)", self.region, "市按省的 parent_id 过滤")
+        self.assertIn("childrenOf(cityRow, 3)", self.region, "县区按市的 parent_id 过滤")
+        self.assertIn("if (!provinceRow) return { rows: allOfLevel(2), level: 2 };", self.region,
+                      "还没选省时市格也要能给全部 334 条")
+        self.assertIn("return { rows: counties, level: counties.length ? 3 : 0 };", self.region,
+                      "直辖市第二格直接是区县")
+
+
 class RegionMatchContractTest(unittest.TestCase):
     """后端反查：省 + 县区 与 直辖市 + 区 都能落回县区主键。"""
 

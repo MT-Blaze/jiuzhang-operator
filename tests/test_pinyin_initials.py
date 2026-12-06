@@ -334,7 +334,7 @@ class FrontendContractTest(unittest.TestCase):
     def test_03_the_school_search_asks_the_server_with_the_raw_letters(self) -> None:
         """学校检索在服务端过滤：插件把原始输入原样递上去（hsz / ha 由后端认）。"""
         school = self.read("ui_meta_school.js")
-        self.assertIn('hostCall("meta.schools", { q: picker.query, limit: SEARCH_LIMIT })',
+        self.assertIn('hostCall("meta.schools", { q: query, limit: SEARCH_LIMIT })',
                       school, "学校候选由后端按拼音过滤，前端不许自己过滤")
         self.assertIn("var SEARCH_LIMIT = 8;", school)
 
