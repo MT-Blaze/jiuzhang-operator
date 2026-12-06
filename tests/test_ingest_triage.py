@@ -123,11 +123,12 @@ class EngineConstantTest(CatalogIsolated):
         self.assertEqual(layout_router.normalize_engine("ocr"), "rapidocr_fast")
 
     def test_04_engine_modules_stay_under_the_size_bands(self) -> None:
-        """主规则三档：≤450 正常、451–550 预警排队拆、>550 硬拦。
+        """主规则分档：≤450 正常、451–550 只记录、551–1000 记一笔、>1000 硬拦。
 
-        本组只守硬拦线并把实测行数逐个打印：``text.py`` 在 2.27.12 基线已是
-        516 行（历史存量），``route.py``/``service.py`` 本次按卡补了解析收口与
-        阶段心跳后进入 451–550 预警带；都不许再涨破 550。
+        2026-12-06 主公裁决：550 由硬拦降为预警，1000 成为强制拆分线（口径见根
+        ``AGENTS.md`` 铁律四与 ``tests/test_file_size_contract.py`）。本组只守硬拦线并把
+        实测行数逐个打印：``text.py`` 516 行、``route.py``/``service.py`` 也在 451–1000
+        区间；都不许再涨破 1000。
         """
         modules = [
             PLUGIN_DIR / "backend" / "ingest" / "layout" / name
@@ -146,8 +147,8 @@ class EngineConstantTest(CatalogIsolated):
                 count = len(path.read_text(encoding="utf-8").splitlines())
                 print(f"{path.name}={count}")
                 self.assertLessEqual(
-                    count, 550,
-                    f"{path.name} 超过 550 行硬上限，必须按功能拆小")
+                    count, 1000,
+                    f"{path.name} 超过 1000 行强制拆分线，必须按功能拆小")
 
 
 class BadFeatureTest(unittest.TestCase):
