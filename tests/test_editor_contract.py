@@ -2464,7 +2464,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
                          "联考/统考不再静默归成模拟考，老师写什么就挂什么")
 
     def test_02c_the_five_rows_reveal_by_exam_type(self) -> None:
-        """类型 × 字段矩阵：月份/轮次/学期按类型出现，学期不适用时保存强制清空。"""
+        """类型 × 字段矩阵：月份/轮次/学期按类型出现（三格都初始收起），学期不适用时保存强制清空。"""
         meta = panel_only(read("index.html"))
         meta = meta[meta.index('id="epSrcName"'):meta.index('id="epMetaConfirm"')]
         # 2026-12-05 用户拍板：行 1 学科|年级|学期，行 2 学年|年份|月份，行 3 层级|类型|轮次，
@@ -2490,7 +2490,8 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertIn(".ep-row.ep-row-thirds > .ep-field {", read("panel_meta.css"))
         semester = meta[meta.rindex("<label", 0, meta.index('id="epSemesterField"')):]
         semester = semester[:semester.index(">") + 1]
-        self.assertNotIn("hidden", semester, "学期默认出现，由考试类型决定是否收起")
+        self.assertIn("hidden", semester,
+                      "学期和轮次一样初始收起：一进面板先不摆出来，由考试类型决定何时出现")
         self.assertNotIn('id="epSemesterHint"', meta,
                          "「按月份推算，可改」那行小字已删（2026-12-05 用户拍板）")
         for hidden_id in ("epMonthField", "epMockRoundField"):
@@ -2498,8 +2499,13 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
             tag = tag[:tag.index(">") + 1]
             self.assertIn("hidden", tag, f"{hidden_id} 初始收起，由考试类型决定是否出现")
         js = read("ui_std_name.js")
-        self.assertIn("function toggleExamFields() { fieldRules().toggle(); }", js,
+        self.assertIn("function toggleExamFields() {", js,
                       "显隐矩阵收在 ui_meta_hist，ui_std_name 只调用")
+        self.assertIn("fieldRules().toggle();", js, "类型一变就重排显隐")
+        self.assertIn("function examTypeUndecided() {", js,
+                      "类型未定要能认出来：初始态就靠它收起学期框")
+        self.assertIn("dom.panelSemesterFieldEl.hidden = true;", js,
+                      "类型还没定：学期框跟着初始态一起收起")
         self.assertIn("fieldRules().syncFromMonth();", js, "字段一变就按月份推学期")
         self.assertIn("function dropHiddenValues() {", js,
                       "收起的月份 / 轮次当场清空，不等回执")

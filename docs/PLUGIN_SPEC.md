@@ -1373,7 +1373,9 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 - 批次公共元数据经宿主中继调用 `/api/meta/*`（场景 / 学校 / 交叉标签）：明细学校只存 `school_id`，
   简称冲突按 409 `short_name_conflict` 原话拦下，缺全称走 AI 补全后由老师确认建档；
   标准名 = `年份-地区-主体-场景-类型-学科` 实时拼接，改元数据淡色闪「已更新」，手改即暂停联动。
-  题目契约 2.1 的 `source` 增补 `body` / `scene_type` / `school_id` / `school_ids`，新写入不再存校名。
+  题目契约 3.0 的 `source` 收 `body` / `scene_type` / `school` / `school_id` / `school_ids`
+  （`app/core/question_contract_source.py:135-137`、`app/core/question_contract_source.py:157-162`）；
+  学校名 `school`（≤64 字符）仍可随题写入，与 `school_id` / `school_ids` 并存，校名展示回 `schools` 字典查。
 
 **7）对调用方（含 AI）的硬约束。**
 

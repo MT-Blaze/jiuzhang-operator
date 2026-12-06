@@ -75,7 +75,7 @@ def _free_port() -> int:
 
 
 def _question(index: int = 1, stem: str = "", tags: list | None = None) -> dict:
-    """一道合契约的选择题（契约 2.0 难度 L1–L4）。"""
+    """一道合契约的选择题（契约 3.0 难度 L1–L5）。"""
     text = stem or f"第 {index} 题：已知 $x^2 + {index} = 0$，求 $x$ 的值（$x>0$）。"
     document = {
         "type": "single_choice",

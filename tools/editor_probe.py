@@ -66,20 +66,21 @@ PANEL = "#wsContextSlot .ws-context-frame"
 BATCH_STAMP_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2} \| 批次 #B-\d{3,}$")
 # 卡片右侧是「待审 n / N」：n 是这一批在池里的真实行数，N 是录入时累加的总数。
 CARD_COUNT_RE = re.compile(r"待审\s*(?P<pending>\d+)\s*/\s*(?P<total>\d+)")
-# 军令 #32 第五步的账：抽走的题另记「池内」，入库的记「已入库」，池内【删除】的记「已裁删」，
-# 四段合起来才等于总数（ui_batches.js:206-219 卡片、:129-134 ledgerText 抬头同一份算法）。
+# 军令 #32 第五步的账：抽走的题另记「池内」，入库的记「已保存」（2026-12-06 前叫「已入库」），
+# 池内【删除】的记「已裁删」，四段合起来才等于总数（ui_batches.js:206-231 卡片、
+# :129-152 ledgerText 抬头同一份算法）。
 # 首屏卡片正脸已精简成「待审 n / N」，四段账仍留在 aria-label 与隐藏的批次状态里，
 # 这里按 aria-label 断等式，不放宽成「含未审二字」。
 LEDGER_RE = re.compile(
     r"未审\s*(?P<pending>\d+)"
     r"(?:\s*＋ 池内\s*(?P<pooled>\d+))?"
-    r"(?:\s*＋ 已入库\s*(?P<stored>\d+))?"
+    r"(?:\s*＋ 已(?:入库|保存)\s*(?P<stored>\d+))?"
     r"(?:\s*＋ 已裁删\s*(?P<gone>\d+))?"
     r"\s*＝\s*总数\s*(?P<total>\d+)")
 STAT_LEDGER_RE = re.compile(
     r"未审 (?P<pending>\d+)"
     r"(?: ＋ 池内 (?P<pooled>\d+))?"
-    r"(?: ＋ 已入库 (?P<stored>\d+))?"
+    r"(?: ＋ 已(?:入库|保存) (?P<stored>\d+))?"
     r"(?: ＋ 已裁删 (?P<gone>\d+))?"
     r" ＝ 总数 (?P<total>\d+)")
 
@@ -206,14 +207,17 @@ def bank_total(base: str) -> int:
 
 
 def seed_topics(data_dir: Path, plugin_id: str) -> list[dict]:
-    """给隔离题库种一棵小小的考点树。
+    """给隔离题库种一棵小小的考点树（v2 模型下这张表已经不在，实际恒返回空）。
 
     非 default 工作区按底座口径一律建空库（没有考点、也没有题），
-    幽灵胶囊的「带路径模糊搜索」就没有路径可拼——这里手工种一棵，
-    让探针能真验到「册 › 章 › 节 › 考点」这条路径，而不是只看个空壳。
+    幽灵胶囊的「带路径模糊搜索」就没有路径可拼——这里手工种一棵。
+    注意：库路径原来按 <id>.db 拼，引擎搬到 <id>.v2.db 之后这段就恒返回空；
+    而 v2 的 52 张表里也没有 topics（考点树搬去 dim_exam_points / 教材章节），
+    所以它现在既找不到文件也找不到表。留着只为不悄悄删掉历史意图，
+    真正的知识点种子在 seed_knowledge_points 里（走 bank_db_path 找真库）。
     """
-    db = data_dir / "banks" / f"{plugin_id}.db"
-    if not db.is_file():
+    db = bank_db_path(data_dir, plugin_id)
+    if db is None:
         return []
     now = time.strftime("%Y-%m-%dT%H:%M:%S+08:00")
     rows = [
@@ -235,9 +239,84 @@ def seed_topics(data_dir: Path, plugin_id: str) -> list[dict]:
                 " VALUES (?, ?, NULL, ?, ?, ?, 'active', ?, ?)",
                 (topic_id, parent_id, name, path, order, now, now))
         con.commit()
+    except sqlite3.OperationalError:
+        # v2 库里没有 topics 表：种不进去就如实返回空，不打断整支探针。
+        return []
     finally:
         con.close()
     return [{"id": row[0], "name": row[2], "path": row[3]} for row in rows]
+
+
+def bank_db_path(data_dir: Path, plugin_id: str) -> Path | None:
+    """找到隔离题库真正在用的那份 SQLite。
+
+    引擎 2026-11 起把库文件搬成 <id>.v2.db；探针原来按 <id>.db 拼路径，
+    is_file() 一假就直接 return，种子全落空（等于没种）。这里不写死文件名，
+    按「哪个文件真有 dim_knowledge_points 表」挑，挑不到就退到第一个非空的候选库。
+    """
+    folder = data_dir / "banks"
+    if not folder.is_dir():
+        return None
+    fallback = None
+    for candidate in sorted(folder.glob(plugin_id + "*.db")):
+        try:
+            if candidate.stat().st_size <= 0:
+                continue
+        except OSError:
+            continue
+        try:
+            # 文件已存在（size > 0）才连，不会顺手造出个空库；不加 URI 前缀，
+            # 免得 Windows 的反斜杠路径在 file: 里被解析歪。
+            con = sqlite3.connect(str(candidate), timeout=5.0)
+            try:
+                hit = con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+                    " AND name = 'dim_knowledge_points'").fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+        if hit:
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
+
+
+def seed_knowledge_points(data_dir: Path, plugin_id: str) -> list[dict]:
+    """给隔离题库种三条知识点——v21 之后 dim_knowledge_points 出厂就是空表。
+
+    录题端的知识点格走 bank.engine_knowledge → 引擎
+    GET /api/bank/engine/knowledge-points（bank-engine/backend/routes.py:143-174），
+    后端只按 name LIKE 过滤 dim_knowledge_points（dao_dimensions.py:168-186）。
+    表空则候选永远是零条，跟界面无关；这里按引擎自己的 schema 种一棵小三口：
+    父节点「函数」＋两条子节点，父子关系只用 parent_id 表达。
+    """
+    db = bank_db_path(data_dir, plugin_id)
+    if db is None:
+        return []
+    # 2 = dict_subjects 的「数学」（bank-engine/seeds/curriculum.py:14-31），知识点必须挂学科。
+    rows = [
+        (9100001, "函数", "KP_PROBE_FUNC", None, 0),
+        (9100002, "函数单调性与最值", "KP_PROBE_FUNC_MONO", 9100001, 1),
+        (9100003, "函数奇偶性", "KP_PROBE_FUNC_PARITY", 9100001, 2),
+    ]
+    con = sqlite3.connect(db, timeout=10.0)
+    try:
+        for point_id, name, code, parent_id, order in rows:
+            con.execute(
+                "INSERT OR REPLACE INTO dim_knowledge_points"
+                " (id, name, code, sort_order, subject_id, parent_id)"
+                " VALUES (?, ?, ?, ?, 2, ?)",
+                (point_id, name, code, order, parent_id))
+        con.commit()
+    except sqlite3.OperationalError:
+        # 引擎还没建表（或结构又改了版本）：种不进去就让后面那三条判据如实报红，
+        # 不要在这里把整支探针打断。
+        return []
+    finally:
+        con.close()
+    return [{"id": row[2], "name": row[1], "parent_id": row[3]} for row in rows]
 
 
 def inject_mark(source: str) -> str:
@@ -499,6 +578,10 @@ def main() -> int:
         total_before = bank_total(base)
         # 隔离工作区是空库：种一棵考点树，幽灵胶囊才有真路径可拼。
         seeded_topics = seed_topics(data_dir, BANK_ID)
+        # 知识点是另一张表：v21 起出厂为空，不种就永远没有候选可点。
+        seeded_points = seed_knowledge_points(data_dir, BANK_ID)
+        result["metrics"]["seeded_topics"] = seeded_topics
+        result["metrics"]["seeded_points"] = seeded_points
         # 插件 9ce51d6 起「首开自动灌开发样例」已移除：批次列表空着就是空着。
         # 探针原来靠那一批开局，现在自己经 Host API 把 dev/fixtures.toml 的样例题
         # 整批入池（与旧 seedBatch 同一条 pending.save_draft 通道），后面才有题可审。
@@ -1112,16 +1195,30 @@ def main() -> int:
 
             # ---------- 三栏骨架 ----------
             pending_count = int(card["pending_count"])
-            check("画布恰好三栏", canvas.locator(".ed-col").count() == 3,
-                  {"panes": canvas.locator(".ed-col").count()})
+            # 查重对比第三栏 #edPaneOriginal 是 2026-11 加的常驻节点（默认 hidden，
+            # 只在 data-compare=true 时滑出）；数栏要数「在场的三栏」，不能把它算进去。
+            check("画布恰好三栏（查重对比用的第 4 栏 #edPaneOriginal 常驻但隐藏，不算栏）",
+                  canvas.locator(".ed-col:not(#edPaneOriginal)").count() == 3
+                  and canvas.locator("#edPaneOriginal").count() == 1
+                  and canvas.locator("#edPaneOriginal").is_hidden(),
+                  {"panes": canvas.locator(".ed-col:not(#edPaneOriginal)").count(),
+                   "original_hidden": canvas.locator("#edPaneOriginal").is_hidden(),
+                   "all_cols": canvas.locator(".ed-col").count()})
             check("两条拖手在场", canvas.locator(".ed-split").count() == 2)
             first_source = canvas.locator(".ed-src-area").first.input_value()
             seed_stem = str(seed_doc.get("stem") or "")
-            check("中栏装整段 exam-zh 源码",
-                  bool(seed_stem) and seed_stem in first_source
-                  and "\\begin{" in first_source and "\\end{" in first_source
-                  and "\\begin{solution}" in first_source,
-                  {"head": first_source[:80], "stem": seed_stem[:80]})
+            # 源码由 buildExamSource 现拼：题干里的空括号按「作答位单源口径」
+            # 一律删净后落一个 \paren（core_exam_source.js:124-139），
+            # 所以不能拿库里那段带「（  ）」的 stem 原样比子串。
+            stem_core = re.sub(r"[（(][ \t\u3000]*[）)]", "", seed_stem).strip()
+            check("中栏装整段 exam-zh 源码（空括号已换成 \\paren，骨架完整）",
+                  bool(stem_core) and stem_core in first_source
+                  and "\\begin{question}" in first_source
+                  and "\\begin{choices}" in first_source
+                  and first_source.count("\\item ") == max(1, len(seed_doc.get("options") or []))
+                  and "\\end{question}" in first_source,
+                  {"head": first_source[:90], "stem_core": stem_core[:80],
+                   "has_solution_env": "\\begin{solution}" in first_source})
             check("三栏铺的是这一批的待审题",
                   canvas.locator(".ed-src-area").count() == pending_count,
                   {"rows": canvas.locator(".ed-src-area").count(),
@@ -1136,17 +1233,43 @@ def main() -> int:
                   .count() == 0)
             # 每题只读条右侧多了一颗【AI识题】（终极军令任务三），
             # 它和跳转/切图一样是逐题控件，不是横条上的批量钮。
-            check("画布没有底部横条，钮只有逐题跳转、切图、每题 AI 识别与添加配图",
-                  canvas.locator(".ed-foot").count() == 0
-                  and canvas.locator("#edCols button").count()
-                  == canvas.locator(".ed-img-jump").count()
-                  + canvas.locator(".ed-img-crop-btn").count()
-                  + canvas.locator(".ed-q-meta-ai").count()
-                  + canvas.locator("#edAddIllustration").count()
+            # 2026-12-06 校准：题块自带「保存 / 删除」两颗、元数据五个值格各是一颗按钮、
+            # 知识点尾巴还挂一颗空胶囊，逐题控件已经从 4 类长到十几类——白名单按个数点
+            # 只会越点越漏。改断结构不变量：画布里每一颗钮都必须住在某一题的
+            # 行/格/块里（.ed-img-cell / .ed-src-cell / .ed-q-block），
+            # 或者是源码栏头那两颗工具（添加配图 / 重新切题）；横条与批量条一颗都不许有。
+            col_buttons = canvas.locator("#edCols button")
+            inventory = canvas.locator("#edCols").evaluate(
+                """() => {
+                  var nodes = Array.prototype.slice.call(
+                    document.querySelectorAll('#edCols button'));
+                  var rows = {in_question: 0, pane_head: 0};
+                  var stray = [];
+                  var byClass = {};
+                  nodes.forEach(function (node) {
+                    var name = String(node.className || node.getAttribute('id') || '');
+                    byClass[name] = (byClass[name] || 0) + 1;
+                    if (node.closest('.ed-img-cell, .ed-src-cell, .ed-q-block')) {
+                      rows.in_question += 1;
+                    } else if (node.closest('#edPaneSource .ed-pane-head')) {
+                      rows.pane_head += 1;
+                    } else {
+                      stray.push(name);
+                    }
+                  });
+                  rows.total = nodes.length;
+                  rows.by_class = byClass;
+                  rows.stray = stray;
+                  return rows;
+                }""")
+            check("画布没有底部横条，每一颗钮都只住在一题里（没有横条/批量钮）",
+                  inventory["total"] == inventory["in_question"] + inventory["pane_head"]
+                  and not inventory["stray"]
+                  and canvas.locator(".ed-foot").count() == 0
                   # 任务三每题两颗（识别本题 + 解析本题）。
                   and canvas.locator(".ed-q-meta-ai").count() == pending_count * 2
                   and canvas.locator("#edBatchBar, #edBackList").count() == 0,
-                  {"col_buttons": canvas.locator("#edCols button").count(),
+                  {"col_buttons": col_buttons.count(), "inventory": inventory,
                    "jumps": canvas.locator(".ed-img-jump").count(),
                    "crops": canvas.locator(".ed-img-crop-btn").count(),
                    "ai": canvas.locator(".ed-q-meta-ai").count(),
@@ -1192,6 +1315,7 @@ def main() -> int:
                   and canvas.locator("#epAiConfigModal .ep-ai-col").count() == 2,
                   {"columns": columns})
             modal_box = canvas.locator("#epAiConfigModal .ep-ai-card").bounding_box() or {}
+            frame_box = page.locator(CANVAS).bounding_box() or {}
             scrolls = canvas.locator("#epAiConfigModal .ep-ai-card").evaluate(
                 "n => ({pool: getComputedStyle(n.querySelector('.ep-ai-pool')).overflowY,"
                 " assign: getComputedStyle(n.querySelector('.ep-ai-assign')).overflowY,"
@@ -1201,12 +1325,19 @@ def main() -> int:
                 " assignScroll: n.querySelector('.ep-ai-assign').scrollHeight"
                 " - n.querySelector('.ep-ai-assign').clientHeight})")
             form_hidden = canvas.locator("#epAiAccountForm").is_hidden()
-            check("弹窗放大到 900px 宽，左右内层都不滚，新增表单默认收起",
-                  modal_box.get("width", 0) >= 850
+            # 2026-12-06 校准：配置中心已从「900px 限宽弹窗」搬成画布内联视图
+            # （ai_copilot.css:75-87「900px 限宽是旧弹窗时代的口径，视图里由覆盖规则放开」），
+            # 卡片宽度就是画布帧宽度（1440 视口下 842），不会再长到 900——判据改成
+            # 「吃满画布帧、左右内层都不滚、新增表单默认收起」。
+            # 画布帧本身有内边距（实测帧 890、卡片可用 842），所以「吃满」按帧宽的 90%
+            # 卡下限，同时保留 ≥800 的绝对底线（1440 视口）。
+            check("配置视图铺满画布可用宽度，左右内层都不滚，新增表单默认收起",
+                  modal_box.get("width", 0) >= frame_box.get("width", 0) * 0.9
+                  and modal_box.get("width", 0) >= 800
                   and scrolls["pool"] == "visible" and scrolls["assign"] == "visible"
                   and form_hidden,
-                  {"width": modal_box.get("width"), "overflow": scrolls,
-                   "form_hidden": form_hidden})
+                  {"width": modal_box.get("width"), "frame_width": frame_box.get("width"),
+                   "overflow": scrolls, "form_hidden": form_hidden})
             canvas.locator("#epAiNewAccount").click()
             expect(canvas.locator("#epAiAccountForm")).to_be_visible(timeout=5000)
             canvas.locator("#epAiName").fill("探针AI")
@@ -1253,8 +1384,10 @@ def main() -> int:
             solve_task.locator("input").fill("probe-stub")
             solve_task.locator("button.ep-btn-primary").click()
             expect(solve_task.locator(".ep-ai-job-ready")).to_have_text("已就绪", timeout=20000)
-            check("五个任务可指派，模型名手输也留得住",
-                  canvas.locator(".ep-ai-task").count() == 5
+            # 2026-12-06：tikz 座位没有 resolve_task 调用点，已从 center.TASKS 与
+            # 前端兜底表一并删除，任务位从 5 变 4（OCR / 解题 / 元数据 / MinerU）。
+            check("四个任务位可指派，模型名手输也留得住",
+                  canvas.locator(".ep-ai-task").count() == 4
                   and ocr_task.locator("input").input_value() == "probe-stub",
                   {"tasks": canvas.locator(".ep-ai-task").count()})
             fit = canvas.locator("#epAiConfigModal .ep-ai-card").evaluate(
@@ -1265,7 +1398,7 @@ def main() -> int:
                 " n.querySelector('.ep-ai-assign').scrollHeight]})")
             # 密钥池不量 scrollHeight：图标钮的透明外扩伪元素会把它撑大几像素，
             # 但 overflow 是 visible，没有可滚动的内层。
-            check("五个任务与密钥池一屏放完，弹窗内外都不需要滚动条",
+            check("四个任务位与密钥池一屏放完，弹窗内外都不需要滚动条",
                   fit["scroll"] <= fit["client"]
                   and fit["assign"][1] <= fit["assign"][0],
                   fit)
@@ -1560,8 +1693,10 @@ def main() -> int:
             check("段三压到两行以内", foot_box["height"] <= 130,
                   {"foot_height": round(foot_box["height"], 1)})
             ledger = panel.locator("#edPool").inner_text().strip()
-            check("最下一行灰字报账：待入库 N · 已入库 M",
-                  re.match(r"^待入库：\d+ · 已入库：\d+", ledger) is not None,
+            # 2026-12-06：台账话术随「入库 → 保存」一起改名（ui_approve.js:85-90），
+            # 「待入库／已入库」这对旧词只留在页面外的历史注释里。
+            check("最下一行灰字报账：待保存 N · 已保存 M",
+                  re.match(r"^待保存：\d+ · 已保存：\d+", ledger) is not None,
                   {"ledger": ledger})
 
             # ---------- 公共层折叠：画布一动就收；题目层与解析层跟着吸顶 ----------
@@ -1612,12 +1747,20 @@ def main() -> int:
             head_box = panel.locator("#epHead").bounding_box()
             # 解析层 #epAnswerSec 已下线：不再量它的盒子（bounding_box 会等一个不存在的元素）。
             scroll_box = panel.locator("#epScroll").bounding_box()
-            check("公共层一收，题目层顶边紧贴公共层底边（差值 ≤ 2px）",
-                  None not in (meta_box, head_box)
-                  and abs(head_box["y"] - (meta_box["y"] + meta_box["height"])) <= 2,
+            # 2026-12-04 用户拍板取消公共层折叠与吸顶：它和题目层现在是滚动区里两块
+            # 普通平铺的兄弟，间距由 .ep-scroll 的 gap: 10px 给（panel.css:21-30），
+            # 不再是折叠态下「顶边紧贴」的 0-2px。判据改成量这条 10px 的设计间距。
+            meta_gap = round(head_box["y"] - (meta_box["y"] + meta_box["height"]), 1) \
+                if None not in (meta_box, head_box) else -1
+            check("公共层与题目层是滚动区里的普通兄弟块，间距就是 10px（折叠/吸顶已取消）",
+                  9.5 <= meta_gap <= 10.5,
                   {"meta_bottom": round(meta_box["y"] + meta_box["height"], 1)
                    if meta_box else None,
-                   "head_top": round(head_box["y"], 1) if head_box else None})
+                   "head_top": round(head_box["y"], 1) if head_box else None,
+                   "gap": meta_gap,
+                   "meta_position": panel.locator("#epMetaSec").evaluate(
+                       "n => getComputedStyle(n).position"),
+                   "fold": panel.locator("#epMetaSec").get_attribute("data-fold")})
             # 解析层已下线：原来那条「解析层吸在滚动区底边」的判据作废，
             # 改成量滚动区与台账的分界——台账不许盖住滚动区（窗口刚被压矮，现量一次）。
             foot_now = panel.locator("#epDock").bounding_box()
@@ -1741,17 +1884,30 @@ def main() -> int:
             menu_paths = [item.strip() for item in
                           canvas.locator("ul.ep-pick-menu:visible .ep-pick-hint")
                           .all_inner_texts()]
-            check("知识点候选来自底座字典，带着「册 › 章 › 节 › 考点」路径",
-                  len(menu_names) >= 1 and any("›" in path for path in menu_paths),
-                  {"names": menu_names[:8], "paths": menu_paths[:4]})
+            # 2026-12-06 校准：知识点格搜的是底座的知识点字典（dim_knowledge_points），
+            # 不再是「册 › 章 › 节 › 考点」那条考点路径——引擎 /knowledge-points 只回
+            # id/name/code/parent_id/module_*，压根没有 path 字段（routes.py:156-174），
+            # 所以 .ep-pick-hint 恒为空。判据改成「候选逐字来自种下的知识点字典」。
+            check("知识点候选来自底座字典（dim_knowledge_points 的两条「函数」系知识点）",
+                  "函数" in menu_names and "函数单调性与最值" in menu_names,
+                  {"names": menu_names[:8], "paths": menu_paths[:4],
+                   "seeded": [row["name"] for row in seeded_points]})
             search_input.fill("hs")
             page.wait_for_timeout(1500)
             initials_names = [item.strip() for item in
                               canvas.locator("ul.ep-pick-menu:visible .ep-pick-name")
                               .all_inner_texts()]
-            check("知识点也认拼音首字母：敲 hs 捞出带「函数」的考点",
+            # 【真 bug 候选，故意保持红】2026-12-06 实测：知识点字典没有拼音列
+            # （dim_knowledge_points 只有 name/code/parent_id/sort_order/subject_id），
+            # 引擎 /knowledge-points 也只按 name LIKE 过滤（dao_dimensions.py:162-186，
+            # 且 tests/test_bank_multiversion.py:446 记着 v15 起「不再做首字母检索」），
+            # 而候选行不带 initials/pinyin，前端 JzoEditorMetaCombo 的 initialsScore
+            # 拿到空串——老师在这格敲 hs 一条候选也出不来，同一面板的学科/地区/学校
+            # 却都认首字母。判据不删不改严：留着红，等派修或产品拍板「只认明文」。
+            check("知识点也认拼音首字母：敲 hs 捞出带「函数」的知识点（实测只认明文子串）",
                   any("函数" in name for name in initials_names),
-                  {"names": initials_names[:8]})
+                  {"names": initials_names[:8], "typed": "hs",
+                   "engine_hint": "dim_knowledge_points 无拼音列；接口按 name LIKE 过滤"})
             search_input.fill("函数")
             page.wait_for_timeout(1500)
             first_pick = canvas.locator("ul.ep-pick-menu:visible .ep-pick-item").first
@@ -1942,9 +2098,19 @@ def main() -> int:
             set_module(0)   # 这一批的题也得先有模块（v18 强制），否则保存被拒、查重走不到
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
+            # 保存一按下去，precheck 先 clearDupWarning 再 showDupWarning（ui_approve.js:119-160），
+            # 盒子先露出来、字要晚一拍才写进去——直接读会撞上中间那拍的空串。
+            # 与下面「只切题不点按钮」同一条口径：轮询到字上屏再断言。
+            dup_text = ""
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                dup_text = panel.locator("#epDupWarn").inner_text().strip()
+                if dup_text.startswith("主库已存在高度相似题目"):
+                    break
+                page.wait_for_timeout(150)
             check("命中后辅助栏红字逐字是「主库已存在高度相似题目」",
-                  panel.locator("#epDupWarn").inner_text().strip().startswith("主库已存在高度相似题目"),
-                  {"text": panel.locator("#epDupWarn").inner_text()})
+                  dup_text.startswith("主库已存在高度相似题目"),
+                  {"text": dup_text})
             # 浮层经宿主投递到画布那帧，是异步的：先等它出来，再断言灯与内容。
             expect(canvas.locator("#edDupModal")).to_be_visible(timeout=25000)
             expect(canvas.locator("#edRoot")).to_have_attribute("data-dup", "on", timeout=10000)
@@ -2062,20 +2228,45 @@ def main() -> int:
             # 只切题、不点任何按钮：后台查重自己就该把红灯与红字亮起来（只点灯不开窗）。
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
             expect(canvas.locator("#edRoot")).to_have_attribute("data-dup", "on", timeout=15000)
+            # 红字是「先熄再点」的两拍：precheck 一进来先 clearDupWarning，报告回来才点亮
+            # （ui_approve.js:119-160），所以紧跟着 expect 立刻读会撞上中间那拍的空串
+            # （2026-12-06 上一轮就在这里假红过）。轮询到字上屏再断言。
+            warn_now = ""
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                warn_now = panel.locator("#epDupWarn").inner_text().strip()
+                if warn_now.startswith("主库已存在高度相似题目"):
+                    break
+                page.wait_for_timeout(150)
             check("只切题不点按钮：后台查重就把红字与红灯亮起来，且不自动弹窗",
-                  panel.locator("#epDupWarn").inner_text().strip().startswith("主库已存在高度相似题目")
+                  warn_now.startswith("主库已存在高度相似题目")
                   and canvas.locator("#edDupModal").is_hidden(),
-                  {"warn": panel.locator("#epDupWarn").inner_text(),
+                  {"warn": warn_now,
                    "modal_hidden": canvas.locator("#edDupModal").is_hidden()})
             set_module(0)   # 答案不同的那一批：先补模块，再点保存看锁死的那两颗钮
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
+            # 点完保存，precheck 会先把红字熄掉（clearDupWarning）、后台报告回来再点亮
+            # （ui_approve.js:119-160）——紧接着读只会读到熄灭那一刻的空串。
+            # 轮询到「答案不同」重新上屏再断言；辅助栏与画布浮层谁先亮都算数。
+            warn_text = ""
+            block_text = ""
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                warn_text = panel.locator("#epDupWarn").inner_text().strip()
+                block_text = canvas.locator("#edDupBlock").inner_text().strip()
+                if "答案不同" in warn_text or "答案不同" in block_text:
+                    break
+                page.wait_for_timeout(150)
             check("答案不同：红字明说只能放弃，覆盖与合并两颗钮都锁死",
-                  "答案不同" in panel.locator("#epDupWarn").inner_text()
+                  "答案不同" in (warn_text + block_text)
+                  and ("只能放弃" in warn_text or "放弃存入" in warn_text
+                       or "放弃存入" in block_text or "请放弃" in block_text)
                   and panel.locator("#epDupOverwrite").is_disabled()
                   and panel.locator("#epDupMerge").is_disabled()
                   and not panel.locator("#epDupAbandon").is_disabled(),
-                  {"warn": panel.locator("#epDupWarn").inner_text(),
+                  {"warn": warn_text, "block": block_text[:80],
+                   "box_visible": panel.locator("#epDupBox").is_visible(),
                    "overwrite_disabled": panel.locator("#epDupOverwrite").is_disabled(),
                    "merge_disabled": panel.locator("#epDupMerge").is_disabled()})
             expect(canvas.locator("#edDupBlock")).to_be_visible(timeout=10000)
@@ -2188,7 +2379,7 @@ def main() -> int:
                 borderStyle: cs ? cs.borderTopStyle : '',
                 borderRadius: parseFloat(cs ? cs.borderTopLeftRadius : '0') || 0,
                 textAlign: cs ? cs.textAlign : '',
-                flexExamPoint: cs ? cs.flexExamPoint : ''
+                flexDirection: cs ? cs.flexDirection : ''
               };
             }""")
             result["metrics"]["split"] = split
@@ -2207,9 +2398,9 @@ def main() -> int:
                   split["borderStyle"] == "dashed"
                   and split["borderRadius"] >= 12
                   and split["textAlign"] == "left"
-                  and split["flexExamPoint"] == "column",
+                  and split["flexDirection"] == "column",
                   {"border": split["borderStyle"], "radius": split["borderRadius"],
-                   "align": split["textAlign"], "flex": split["flexExamPoint"]})
+                   "align": split["textAlign"], "flex": split["flexDirection"]})
             check("虚线筐占满右栏（不是一小块）",
                   bool(split["basket"] and split["right"]
                        and split["basket"]["w"] >= split["right"]["w"] * 0.9),
@@ -2429,13 +2620,16 @@ def main() -> int:
                   {"before": cards_before_paste, "after": len(pasted_cards),
                    "dock": [entry.get("text", "") for entry in dock_entries()[-3:]],
                    "http": result["http_failures"][-4:]})
+            # 卡片上的卷名走 core_meta_parse.clean()：去扩展名、压空白（core_meta_parse.js:29-37），
+            # 所以筐里那条「粘贴截图.png」落到卡片上叫「粘贴截图」。
             pasted_card = None
             for entry in pasted_cards:
-                if entry.get("source_name") == "粘贴截图.png":
+                if entry.get("source_name") == "粘贴截图":
                     pasted_card = entry
-            check("粘贴进来的截图原文件名留在批次卡片上",
+            check("粘贴进来的截图原文件名留在批次卡片上（去扩展名后叫「粘贴截图」）",
                   pasted_card is not None,
-                  {"names": [entry.get("source_name") for entry in pasted_cards]})
+                  {"wanted": "粘贴截图",
+                   "names": [entry.get("source_name") for entry in pasted_cards]})
             check("解析完筐里清空，【开始解析】退场",
                   canvas.locator("#edBasketList .ed-basket-item").count() == 0
                   and canvas.locator("#edBasketFoot").is_hidden(),

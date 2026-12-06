@@ -136,7 +136,11 @@ class AiCenterCoreTest(unittest.TestCase):
             ai_center.assign_task("ocr", account["id"], "")
         with self.assertRaises(ai_center.AiCenterError):
             ai_center.assign_task("unknown", account["id"], "m")
-        empty = ai_center.resolve_task("tikz")
+        # tikz 座位没有 resolve_task 调用点，2026-12-06 已从座位表删除。
+        self.assertNotIn("tikz", ai_center.TASK_KEYS)
+        with self.assertRaises(ai_center.AiCenterError):
+            ai_center.resolve_task("tikz")
+        empty = ai_center.resolve_task("solve")
         self.assertFalse(empty.is_configured)
 
     def test_04_delete_clears_assignments_and_env(self) -> None:
@@ -292,7 +296,7 @@ class AiCenterApiTest(unittest.TestCase):
         self.assertEqual(len(cluster["accounts"]), 1)
         self.assertEqual(
             [task["key"] for task in cluster["tasks"]],
-            ["ocr", "solve", "meta", "tikz", "mineru"],
+            ["ocr", "solve", "meta", "mineru"],
         )
         self.assertNotIn(FIXTURE_KEY, wire.dumps(cluster, ensure_ascii=False))
 

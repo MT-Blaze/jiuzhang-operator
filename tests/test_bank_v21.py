@@ -127,7 +127,7 @@ class ModuleDictionaryTest(unittest.TestCase):
         # v22 起这里跟着 SCHEMA_VERSION 走：schema.sql 的版本号就是单源常量。
         body = self.paths.schema_path().read_text(encoding="utf-8")
         self.assertIn(f"PRAGMA user_version = {self.paths.SCHEMA_VERSION};", body)
-        self.assertEqual(23, self.paths.SCHEMA_VERSION)
+        self.assertEqual(24, self.paths.SCHEMA_VERSION)
 
     def test_04_fresh_build_has_ten_modules_and_empty_knowledge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,7 +136,7 @@ class ModuleDictionaryTest(unittest.TestCase):
             self.assertTrue(report.created)
             con = sqlite3.connect(path)
             try:
-                self.assertEqual(23, _version(con))
+                self.assertEqual(self.paths.SCHEMA_VERSION, _version(con))
                 self.assertEqual(10, _count(con, "dim_modules"))
                 self.assertEqual(
                     tuple(EXPECTED_MODULES),
@@ -296,8 +296,8 @@ class MigrateV21Test(unittest.TestCase):
         self.assertIsNotNone(self.migrate.last_report())
         con = sqlite3.connect(path)
         try:
-            # builder 会一路升到当前结构版本（v23 起是 23）。
-            self.assertEqual(23, _version(con))
+            # builder 会一路升到当前结构版本（v24 起是 24）。
+            self.assertEqual(self.modules["paths"].SCHEMA_VERSION, _version(con))
             self.assertEqual(10, _count(con, "dim_modules"))
             self.assertEqual(
                 tuple(EXPECTED_MODULES),
@@ -372,7 +372,7 @@ class MigrateV21Test(unittest.TestCase):
         self.assertIs(report, self.migrate.last_report(), "空跑不覆盖上一轮账目")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(23, _version(con))
+            self.assertEqual(self.modules["paths"].SCHEMA_VERSION, _version(con))
             self.assertEqual(10, _count(con, "dim_modules"))
             self.assertEqual(0, _count(con, "dim_knowledge_points"))
             self.assertEqual(0, con.execute(

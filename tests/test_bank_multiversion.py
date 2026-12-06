@@ -97,7 +97,7 @@ class MultiversionSchemaTest(unittest.TestCase):
         """原 #02：结构守卫和版本号认 v18 新表（含两层题目模型与四类新对象）。"""
         paths = self.modules["paths"]
         builder = self.modules["builder"]
-        self.assertEqual(paths.SCHEMA_VERSION, 23)
+        self.assertEqual(paths.SCHEMA_VERSION, 24)
         for table in ("dim_textbook_versions", "dim_textbooks", "dim_textbook_chapters",
                       "dim_exam_points", "legacy_textbook_map",
                       "stems", "stem_options", "stem_exams", "dim_modules",

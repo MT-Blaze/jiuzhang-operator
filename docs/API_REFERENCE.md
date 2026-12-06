@@ -114,34 +114,43 @@
 - **插件自带库**（随包放 `bank/schema.sql` 与 `bank/bank.db`）：`bank.list` / `bank.stats` / `bank.random`，按页签自己的 id 路由，天然多库并存；
 - **活跃公共题库**（provider，默认 `org.jiuzhang.bank-engine`）：`bank.get` / `bank.sources` / `bank.topics` / `bank.topic_notes` / `bank.review` / `bank.create` / `bank.update` / `bank.delete` / `bank.dashboard_stats` / `bank.dashboard_heatmap`，跨页签共享。
 
-### 2.1 题目标准结构（出参逐字符合 Question dataclass 契约 2.1，见 `/spec/question`）
+### 2.1 题目标准结构（出参逐字符合 Question dataclass 契约 3.0，见 `/spec/question`）
 
 ```json
 {
-  "schema_version": "2.1",
+  "schema_version": "3.0",
   "id": "q_1a2b3c...",
-  "type": "single_choice | multiple_choice | fill_blank | solution",
+  "type": "single_choice | multiple_choice | fill_blank | solution | proof",
+  "stem_key": "s_1a2b3c...",
+  "prompt": "",
+  "ordinal": 1,
   "stem": "题干（Markdown + LaTeX）",
-  "difficulty": "L1 | L2 | L3 | L4",
+  "difficulty": "L1 | L2 | L3 | L4 | L5",
   "options": [{ "key": "A", "content": "$1$", "image_ids": [] }],
   "answer": { "kind": "choice", "choice_keys": ["A"], "final": "A" },
   "solution": "解析（Markdown + LaTeX）",
   "grade": "高一",
-  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "exam_point_ids": ["（考点维度已停用，编辑器不再写入；契约字段保留）"] },
-  "source": { "paper_title": "...", "question_no": "12", "year": 2024, "region": "黑吉辽", "body": "三省六校", "scene_type": "（已移除，编辑器不再写入）", "exam_type": "高三联考", "school_id": "sch_xxx", "school_ids": ["sch_xxx"] },
-  "images": ["/static/uploads/xxx.png"],
+  "taxonomy": { "textbook": "...", "chapter": "...", "section": "...", "topic": "...", "exam_point_ids": ["（2026-12-04 起编辑器不再写入；契约字段保留）"] },
+  "source": { "paper_title": "...", "question_no": "12", "year": 2024, "region": "黑吉辽", "body": "三省六校", "school": "示例中学", "scene_type": "开学考", "exam_type": "高三联考", "school_id": "sch_xxx", "school_ids": ["sch_xxx"] },
+  "images": [{ "id": "img_xxx", "role": "stem", "uri": "/static/uploads/xxx.png" }],
   "extensions": { "org.example.yourplugin": { "...": "私有数据只放这里，键用反向域名" } },
   "meta": { "created_at": "...", "updated_at": "...", "revision": 1, "status": "published" }
 }
 ```
 
-难度口径（契约 2.0）：`L1` 基础 / `L2` 中档 / `L3` 难 / `L4` 压轴。旧值 basic/medium/hard/novel
-入参时由底座归一（basic→L1、medium→L2、hard→L3、novel→L4），出参只发 L 码。
-`answer` 为 `null` 时出参**整个省略**该字段；非选择题的 `answer.kind` 恒为 `text`。
+难度口径（契约 3.0）：`L1`–`L5` 由浅到深（`DIFFICULTY_LEVELS`，`app/core/contract.py:24`），
+契约层只存编码、中文展示名归字典表 `dict_difficulties`；旧值 basic/medium/hard/novel
+入参时由底座归一（basic→L1、medium→L2、hard→L3、novel→L4），出参只发 L 码
+（`app/core/contract.py:18-23`）。
+`answer` 为 `null` 时出参**整个省略**该字段；非选择题的 `answer.kind` 按题型取
+`text` / `expression` / `proof`（见「题型与答案」）。
 
-契约 2.1 只做加法：`source` 增补 `body` / `school_id` / `school_ids`（`scene_type` 已于 2026-12-04 停止写入），
-**学校名不再作为题目字段写入**（旧 `source.school` 仅在读旧题时派生展示，新写入一律只存 `school_id`，
-校名回 `schools` 字典查）。`school_ids` 第一所即主学校。
+契约 3.0 在 2.1 上增补题干/问法分层（`stem_key` / `prompt` / `ordinal`）与 `L5`；`source` 仍收
+`body` / `school` / `scene_type` / `school_id` / `school_ids`（`app/core/question_contract_source.py:135-137`、
+`app/core/question_contract_source.py:157-162`），`scene_type` 自 2026-12-04 起编辑器不再写入，
+但契约照收并原样回写（`app/core/question_contract_source.py:178-186`）。学校名 `school`（≤64 字符）
+仍可随题写入，与 `school_id` / `school_ids` 并存；校名展示可回 `schools` 字典查。
+`school_ids` 第一所即主学校。
 
 ### 2.2 `bank.list` — 分页取题（插件自带库）
 

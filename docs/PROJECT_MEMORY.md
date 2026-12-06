@@ -34,7 +34,8 @@
    只能经 Host API；插件间只能经数据总线协作；沙箱 iframe + 白名单 HTML 净化。
 3. **底座极简、坏了能用了**：任一插件加载失败/超时/连续报错，底座必须仍可浏览与导出，走兜底渲染。
 4. **数据契约唯一**：`app/core/question_contract.py` 的 Question dataclass 是题目在底座/插件/导入导出之间流转的唯一标准结构
-   （结构版本 `app/core/contract.py` 的 `CONTRACT_VERSION`，现为 2.1；不存在独立 Schema 文件）；
+   （结构版本 `app/core/contract.py` 的 `CONTRACT_VERSION`，现为 `3.0`（`app/core/contract.py:15`），
+   旧 `1.0` / `2.0` / `2.1` 读入时归一为 3.0；不存在独立 Schema 文件）；
    文本一律 Markdown + LaTeX（`$...$` / `$$...$$`），不得另造公式方言；题目全局身份只有 `id`（`q_` 前缀），
    原卷题号只属于来源关系；插件私有数据只能写进 `extensions`，键用反向域名前缀。
 5. **白嫖不可撤销**：个人版永久开源免费（Apache-2.0），底座与插件免注册、免卡密、无签名校验、

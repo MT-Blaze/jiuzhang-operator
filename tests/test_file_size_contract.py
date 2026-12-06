@@ -49,23 +49,27 @@ SOFT_CEILING = 550   # ≤550 正常；551–1000 记一笔（注意），不强
 SPLIT_CEILING = 1000  # >1000 必须拆，唯一判红线
 # 开发期脚本不在发行范围里，探针本身就是要一口气跑完一条链，不套体积分档。
 DEV_ONLY = ("tools",)
-# 老文件名单（路径 → 冻结时实测行数，仅历史参考）。名单只加不减；老文件不判红（存量待拆），
+# 老文件名单（路径 → 冻结时实测行数，仅历史参考）。仍在的老文件只加不减；搬走/退役的路径划掉——
+# 台账不登记不存在的路径，否则每次门禁都会误报「老文件缺失」。老文件不判红（存量待拆），
 # 行数变化只记录；越过 550 的另打一行 [NOTE] 便于看趋势。
+# 2026-12-06 清理：#SPLIT-01B 旧 core-bank 退役、#SPLIT-02 录题后端整体迁入插件后，以下旧 app 路径
+# 已随搬迁删除，实现改在 plugins/ 下另行登记（题库见 org.jiuzhang.bank-engine，录题见
+# org.jiuzhang.editor），因此不再作为台账键保留：
+#   app/api/bank.py；app/core/bank/engine/{dedupe_signature,query,schema,write}.py；
+#   app/core/pending/{db,dedupe/engine,pool/service,service}.py
 LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.editor/dist/ui_ai_copilot.js": 808,
     "plugins/org.jiuzhang.editor/dist/plugin.js": 844,
     "plugins/org.jiuzhang.editor/dist/layout_canvas.css": 836,
     "plugins/org.jiuzhang.editor/dist/ui_batches.js": 784,
     "plugins/org.jiuzhang.editor/dist/ui_columns.js": 800,
-    "app/core/pending/dedupe/engine.py": 783,
-    # #SPLIT-02 原样迁入录题插件：台账随文件走，行数口径不变（旧 app 路径保留备查）。
+    # #SPLIT-02 原样迁入录题插件：台账随文件走，行数口径不变（旧 app 路径已随搬迁划掉）。
     "plugins/org.jiuzhang.editor/backend/pending/dedupe/engine.py": 776,
     "plugins/org.jiuzhang.editor/backend/pending/pool/service.py": 782,
     "plugins/org.jiuzhang.editor/backend/pending/db.py": 679,
     "plugins/org.jiuzhang.editor/backend/pending/service.py": 661,
     "plugins/org.jiuzhang.editor/dist/ui_split_board.js": 779,
     "static/js/stage.js": 781,
-    "app/core/pending/pool/service.py": 773,
     "plugins/org.jiuzhang.editor/dist/ui_crop.js": 771,
     "static/css/settings.css": 743,
     "plugins/org.jiuzhang.editor/dist/layout.css": 748,
@@ -73,22 +77,15 @@ LEGACY_OVER_CEILING = {
     "app/core/plugins/registry.py": 829,
     "plugins/org.jiuzhang.paper-gen/dist/core_layout.js": 695,
     "static/js/stage_relay_io.js": 770,
-    "app/core/pending/db.py": 676,
-    "app/core/pending/service.py": 639,
-    "app/core/bank/engine/schema.py": 624,
-    "app/core/bank/engine/write.py": 623,
     "plugins/org.jiuzhang.editor/dist/ui_intake.js": 725,
-    "app/core/bank/engine/query.py": 593,
     "static/js/st_workspace.js": 564,
     "plugins/org.jiuzhang.paper-gen/dist/plugin.css": 563,
-    "app/core/bank/engine/dedupe_signature.py": 540,
     "static/js/stage_command.js": 521,
     "static/js/st_backup.js": 537,
     "app/core/backup/restore.py": 532,
     "plugins/org.jiuzhang.editor/dist/ui_school_dict.js": 520,
     "static/js/stage_frame.js": 519,
     "plugins/org.jiuzhang.paper-gen/dist/plugin.js": 520,
-    "app/api/bank.py": 516,
     "app/core/content/latex_style_dict.py": 506,
     "plugins/org.jiuzhang.bank-engine/backend/bank_engine/dao_console.py": 510,
     "plugins/org.jiuzhang.bank-engine/backend/bank_engine/service.py": 494,

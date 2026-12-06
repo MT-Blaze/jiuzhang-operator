@@ -2,7 +2,7 @@
 
 原 v0.6.3 七表存储已退役：本测在临时目录装配 ``org.jiuzhang.bank-engine``
 插件后端，按 v15 维度表造大纲，再经公共 HTTP ``/api/bank/*`` 验证旧契约。
-出参仍是契约 2.1；难度 L1–L4，1.0 旧值（basic→L1…）照旧归一。
+出参仍是契约 3.0；难度 L1–L5，1.0 旧值（basic→L1…）照旧归一。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_bank_api``
 """
@@ -1352,7 +1352,7 @@ class LegacyWideTableSeedTest(unittest.TestCase):
         con = sqlite3.connect(engine_path)
         try:
             self.assertEqual(
-                int(con.execute("PRAGMA user_version").fetchone()[0]), 23
+                int(con.execute("PRAGMA user_version").fetchone()[0]), 24
             )
             self.assertNotIn(
                 "bank_questions",

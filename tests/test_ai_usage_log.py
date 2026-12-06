@@ -32,6 +32,7 @@ from fastapi import HTTPException
 
 from app.api import ai_center as ai_center_api
 from app.api import meta as meta_api
+from app.core.ai.platform import center as ai_center
 from app.core.ai.platform import client as ai_client
 from app.core.ai.platform import usage as ai_usage
 from tests.core_sources import stage_source
@@ -148,7 +149,9 @@ class ProviderRecordTest(unittest.TestCase):
         self.assertIn("[AI] 解题 · DeepSeek-V4.1-Flash", lines[0])
         self.assertIn("输入 1240（缓存命中 1024 / 未命中 216）", lines[0])
         self.assertIn("输出 386", lines[0])
-        self.assertTrue(lines[0].endswith("8000/stop"), lines[0])
+        # 三个座位可能同名：一行末尾必须带「账号 @ 端点」，否则分不清是谁掏的钱。
+        self.assertTrue(
+            lines[0].endswith("8000/stop · openai-compatible @ gateway.test"), lines[0])
 
     def test_02_http_error_is_logged_then_raised(self) -> None:
         def boom(*_a, **_k):
@@ -201,6 +204,40 @@ class ProviderRecordTest(unittest.TestCase):
         self.assertEqual(lines, [])
         self.assertIn("[AI] OCR 识别", seen[0])
 
+    def test_06_account_and_endpoint_ride_every_line(self) -> None:
+        """三个座位可能同名：日志末尾必须是「账号 @ 端点」，Mock 也一样。"""
+        provider = ai_client.OpenAICompatibleProvider(
+            api_key="fixture-key", base_url="https://api.deepseek.com/v1",
+            default_model="deepseek-flash", label="DeepSeek")
+        payload = {"model": "deepseek-flash",
+                   "choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
+                   "usage": DEEPSEEK_USAGE}
+        with ai_usage.collect() as lines:
+            with mock.patch.object(ai_client.urllib.request, "urlopen",
+                                   side_effect=lambda *_a, **_k: _response(payload)):
+                asyncio.run(provider.chat_completion("s", "u", max_tokens=8000, task="solve"))
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith("DeepSeek @ api.deepseek.com"), lines[0])
+
+        offline = ai_client.OpenAICompatibleProvider(label="DeepSeek")
+        with ai_usage.collect() as lines:
+            asyncio.run(offline.chat_completion("s", "u", task="solve"))
+        self.assertIn("Mock 未真实调用", lines[0])
+        self.assertTrue(lines[0].endswith("DeepSeek @ api.openai.com"), lines[0])
+
+    def test_07_extra_note_is_appended_after_account(self) -> None:
+        """回退等补充说明排在「账号 @ 端点」之后，账号信息永远不会被顶掉。"""
+        payload = {"model": "m",
+                   "choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
+                   "usage": DEEPSEEK_USAGE}
+        with ai_usage.collect() as lines:
+            with mock.patch.object(ai_client.urllib.request, "urlopen",
+                                   side_effect=lambda *_a, **_k: _response(payload)):
+                asyncio.run(self._provider().chat_completion(
+                    "s", "u", task="meta", note="旧注册表回退"))
+        self.assertTrue(
+            lines[0].endswith("openai-compatible @ gateway.test · 旧注册表回退"), lines[0])
+
 
 class RouteChannelTest(unittest.TestCase):
     """前台接口把行放进响应 ai_log，宿主 replyHost 才落得了底栏。"""
@@ -233,6 +270,32 @@ class RouteChannelTest(unittest.TestCase):
         self.assertEqual(caught.exception.detail["code"], "ai_call_failed")
         self.assertEqual(len(caught.exception.detail["ai_log"]), 1)
         self.assertIn("失败：", caught.exception.detail["ai_log"][0])
+
+
+class MetaFallbackVisibilityTest(unittest.TestCase):
+    """【元数据】座位没配时仍可回落旧注册表，但日志与返回值都要写明「旧注册表」。"""
+
+    def test_01_fallback_note_reaches_result_and_log(self) -> None:
+        dictionary = meta_api.dictionary
+        empty = ai_center.TaskBinding("meta", "", "", "", "", "")
+        seen: dict[str, str] = {}
+        real_chat = ai_client.chat_completion
+
+        async def fallback(system_prompt, user_message, **kwargs):
+            seen.update(kwargs)
+            return await real_chat(system_prompt, user_message, **kwargs)
+
+        offline = ai_client.OpenAICompatibleProvider(label="fallback-test")
+        with ai_usage.collect() as lines:
+            with mock.patch.object(dictionary.ai_center, "resolve_task", return_value=empty), \
+                 mock.patch.object(dictionary.ai_client, "chat_completion", fallback), \
+                 mock.patch.object(ai_client, "get_client", return_value=offline):
+                result = asyncio.run(dictionary.suggest_school_full_name("哈三中", ""))
+        self.assertEqual(result["note"], "旧注册表回退（未配置【元数据】座位）")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("旧注册表", lines[0])
+        self.assertIn("fallback-test @ api.openai.com", lines[0])
+        self.assertIn("旧注册表", seen.get("note", ""))
 
 
 class CallSiteCoverageTest(unittest.TestCase):

@@ -380,5 +380,41 @@ class AiAssistPanelRemovalTest(unittest.TestCase):
         self.assertIn('"AI解析"', block)
 
 
+class AssignReadbackTest(unittest.TestCase):
+    """保存指派只认服务端回读；回读对不上必须报错，不许拿本地变量拼成功。"""
+
+    def _block(self) -> str:
+        start = JS.index('hostCall("ai.assign", {')
+        return JS[start:JS.index('}, configFailed("保存指派失败"));', start)]
+
+    def test_01_dock_line_is_written_after_success(self) -> None:
+        block = self._block()
+        self.assertIn(
+            'dock("指派已更新：" + label + " → " + accountName + " / " + modelName,', block)
+        self.assertIn('"note", "ai.assign"', block)
+
+    def test_02_dock_is_passed_into_the_copilot_deps(self) -> None:
+        start = JS.index("var uiAiCopilot = window.JzoEditorAiCopilot.create({")
+        deps = JS[start:JS.index("});", start)]
+        self.assertIn("dock: dock,", deps)
+        self.assertIn("dockWarn: dockWarn,", deps)
+
+    def test_03_readback_mismatch_is_an_error_not_success(self) -> None:
+        block = self._block()
+        self.assertIn("result.assignments[key]", block)
+        self.assertIn("backAccount !== accountId", block)
+        self.assertIn("backModel !== modelName", block)
+        self.assertIn('setMsg(', block)
+        self.assertIn('"error"', block)
+        self.assertLess(
+            block.index("backAccount !== accountId"),
+            block.index('setMsg("已把「"'),
+            "回读校验必须排在「已指派」成功话术之前")
+
+    def test_04_tikz_seat_is_not_offered(self) -> None:
+        """死座位已下线：前端兜底任务表也不许再把 TikZ 摆出来。"""
+        self.assertNotIn('{ key: "tikz"', JS)
+
+
 if __name__ == "__main__":
     unittest.main()

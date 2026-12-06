@@ -95,7 +95,7 @@ class SchemaV20Test(unittest.TestCase):
         self.assertIn("ix_knowledge_module_map_knowledge_point", body)
 
     def test_02_engine_guard_knows_the_new_table(self) -> None:
-        self.assertEqual(23, self.paths.SCHEMA_VERSION)
+        self.assertEqual(24, self.paths.SCHEMA_VERSION)
         self.assertEqual(46, len(self.builder.BASE_TABLES))
         self.assertIn("knowledge_module_map", self.builder.BASE_TABLES)
 
@@ -106,7 +106,7 @@ class SchemaV20Test(unittest.TestCase):
             self.assertTrue(report.created)
             con = sqlite3.connect(path)
             try:
-                self.assertEqual(23, _version(con))
+                self.assertEqual(self.paths.SCHEMA_VERSION, _version(con))
                 self.assertIn("knowledge_module_map", _tables(con))
                 self.assertEqual(0, _count(con, "knowledge_module_map"))
                 sql = con.execute(
@@ -162,9 +162,11 @@ class MigrateV20Test(unittest.TestCase):
                         "v22 迁移前必须先落 .pre-v22.bak 备份")
         self.assertTrue(path.with_name(path.name + ".pre-v23.bak").is_file(),
                         "v23 迁移前必须先落 .pre-v23.bak 备份")
+        self.assertTrue(path.with_name(path.name + ".pre-v24.bak").is_file(),
+                        "v24 迁移前必须先落 .pre-v24.bak 备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(23, _version(con))
+            self.assertEqual(self.modules["paths"].SCHEMA_VERSION, _version(con))
             self.assertIn("knowledge_module_map", _tables(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
@@ -182,7 +184,7 @@ class MigrateV20Test(unittest.TestCase):
         self.assertEqual(first, second, "二次迁移不许叠第二份备份")
         con = sqlite3.connect(path)
         try:
-            self.assertEqual(23, _version(con))
+            self.assertEqual(self.modules["paths"].SCHEMA_VERSION, _version(con))
             for table, expected in counts.items():
                 self.assertEqual(expected, _count(con, table), table)
         finally:
