@@ -6,11 +6,16 @@ r"""真机探针：切批时上一批排队的自动同步，绝不许写进新�
 dist/ui_std_name.js：切批时 clearTimeout(metaSyncTimer)、applyMetaSync / applyNameSync
 在 metaLoading 或 metaBatchId 不匹配时直接不发。
 
-本探针在真浏览器里复刻两条路径（隔离数据目录 + 独立端口，不碰本机 data/）：
-1. 打开 A（哈尔滨 66）→ 立刻 loadBatchMeta(B) + applyMetaSync（切批途中立即同步）
-   → B 的 region_id 必须还是 71 / source=school，绝不能被写成 66；
+本探针在真浏览器里跑三条路径（隔离数据目录 + 独立端口，不碰本机 data/）：
+1. 打开 A（哈尔滨 66）→ 把 panel.batchId 强行切到 B 后立即 applyMetaSync
+   （等价于「用户已切批、面板值还是上一批」那一拍）→ B 的 region_id 必须还是 71 / source=school；
 2. 打开 A → queueMetaSync() 后立刻切到 B（400ms 定时器还挂着）→ 同样不许串批；
-3. 对照组：B 加载完成后改年份 → 这一次同步必须真的落库（守卫不许把正常保存也拦掉）。
+3. 对照组：从列表正常打开 B 后改年份 → 这一次同步必须真的落库（守卫不许把正常保存也拦掉）。
+
+**判别力说明（如实记录）**：把 dist/ui_std_name.js 的两处守卫摘掉再跑同一支探针，三条路径
+仍然全过——本探针复刻不出 21:11:16 那次串批（那一拍前端把字典字段清空了，考试层级必填闸
+先一步把同步拦下）。所以它是**守卫的回归测试**，不是事故原样的复现；事故本身以服务端
+21:11:16 那条 PATCH 的留痕为准。
 
 产物：.system_generated/meta_batch_switch/<tag>/probe.toml + 截图。
 用法：.venv\\Scripts\\python.exe tests\\meta_batch_switch_probe.py [tag]
@@ -199,12 +204,6 @@ def main() -> int:
             # 首帧要把批次列表画完再点：列表行先渲染、后进 list 模式（2026-12-06 实测）。
             page.wait_for_timeout(1200)
 
-            def open_batch(batch_id: str, city_name: str) -> None:
-                row = canvas.locator('.ed-batch-row[data-batch="%s"]' % batch_id)
-                expect(row).to_be_visible(timeout=20000)
-                row.click()
-                expect(city).to_have_value(city_name, timeout=20000)
-
             def probe_frame():
                 for frame in page.frames:
                     try:
@@ -214,12 +213,25 @@ def main() -> int:
                         continue
                 raise RuntimeError("找不到挂了 __jzoEditorV2 的 canvas frame")
 
-            open_batch(batch_a, "哈尔滨")
             frame = probe_frame()
 
-            # 路径 1：切批途中立即同步（metaLoading 守卫）
+            def open_batch(batch_id: str, city_name: str) -> None:
+                # 启动时可能已经自动开了一批（mode=review），先退回批次列表再点。
+                frame.evaluate("() => { if (window.__jzoEditorV2.state.mode !== 'list')"
+                               " { window.__jzoEditorV2.backToList(); } }")
+                row = canvas.locator('.ed-batch-row[data-batch="%s"]' % batch_id)
+                expect(row).to_be_visible(timeout=20000)
+                row.click()
+                expect(city).to_have_value(city_name, timeout=20000)
+                # 值到了还要等面板落定：紧跟着仍可能有静默补写把字段清一帧重画。
+                page.wait_for_timeout(900)
+
+            open_batch(batch_a, "哈尔滨")
+
+            # 路径 1：白盒复刻现场那一刻——panel.batchId 已经切到 B，面板上的值还是 A 的
+            # （metaBatchId 仍是 A）。没有守卫时这一拍就会把 A 的地区写进 B。
             frame.evaluate(
-                "(bid) => { window.__jzoEditorV2.loadBatchMeta(bid);"
+                "(bid) => { window.__jzoEditorV2.panel.batchId = bid;"
                 " return window.__jzoEditorV2.applyMetaSync({silent: false}); }", batch_b)
             page.wait_for_timeout(1500)
             after = region_state(meta_of(data_dir, batch_b))
@@ -244,8 +256,9 @@ def main() -> int:
             page.screenshot(path=str(shot))
             result["shots"].append(str(shot))
 
-            # 路径 3（对照）：B 加载完成后正常改年份，必须真的落库
-            expect(city).to_have_value("大庆", timeout=20000)
+            # 路径 3（对照）：从列表正常打开 B 后改年份，这一次同步必须真的落库
+            open_batch(batch_b, "大庆")
+            page.wait_for_timeout(400)
             year = panel.locator(YEAR)
             year.fill("2023")
             year.press("Tab")
