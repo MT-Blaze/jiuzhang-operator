@@ -579,7 +579,8 @@
 
     if (method.indexOf("meta.") !== 0) return false;
 
-    if (method === "meta.scenes" || method === "meta.schools" || method === "meta.tags") {
+    if (method === "meta.scenes" || method === "meta.schools" || method === "meta.tags"
+        || method === "meta.region_picks") {
       // 字典读：场景、学校、交叉标签。任何有 questions:read 的插件都能查。
       var dictPerms = (tab.plugin && tab.plugin.permissions) || [];
       if (dictPerms.indexOf("questions:read") < 0) {
@@ -591,6 +592,11 @@
       }
       if (method === "meta.scenes") {
         fetchJson("/api/meta/scenes").then(done, fail);
+        return true;
+      }
+      if (method === "meta.region_picks") {
+        // 地区频次：一次回稀疏表，前端按 region.id 取次数排序。
+        fetchJson("/api/meta/regions/picks").then(done, fail);
         return true;
       }
       var dictQuery = textValue(payload, "q", 60);
@@ -608,7 +614,8 @@
     }
 
     if (method === "meta.school_create" || method === "meta.school_suggest"
-        || method === "meta.school_pick" || method === "meta.tag_remember") {
+        || method === "meta.school_pick" || method === "meta.tag_remember"
+        || method === "meta.region_pick") {
       // 字典写：建档、AI 补全、记一次使用频次、记住手打标签。令牌照旧只在宿主手里。
       var dictWrites = (tab.plugin && tab.plugin.permissions) || [];
       if (dictWrites.indexOf("questions:write") < 0) {
@@ -631,6 +638,21 @@
           method: "POST",
           headers: dictHeaders,
           body: JSON.stringify({ code: pickCode })
+        }).then(done, fail);
+        return true;
+      }
+      if (method === "meta.region_pick") {
+        // 地区选中回执：只累加次数与时间，不改区划字典。
+        // 编号不合法的回执就地回「未记录」，不往底座送一次注定被拒的写请求。
+        var regionPickId = intValue(payload, "region_id", 0, 1, 1000000);
+        if (!regionPickId) {
+          done({ region_id: 0, recorded: false, pick_count: 0 });
+          return true;
+        }
+        withWriteToken("/api/meta/regions/pick", {
+          method: "POST",
+          headers: dictHeaders,
+          body: JSON.stringify({ region_id: regionPickId })
         }).then(done, fail);
         return true;
       }

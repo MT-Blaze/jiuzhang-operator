@@ -630,6 +630,38 @@ def main() -> int:
                     page.wait_for_timeout(120)
                 return ""
 
+            def set_module(index: int = 0, timeout: float = 10) -> bool:
+                """保存前的必填项：模块（v18 起 module_code 是强制字段）。
+                点开画布题块里「模块」那一格，从下拉里挑第一个真模块。
+
+                元数据一改，整张 .ed-q-meta 会被重画（ui_columns.refreshQMeta）：点开
+                与选值之间可能正好赶上重画，控件被换掉。所以这里轮询重试，不一次拍死。
+                """
+                cell_sel = ('%s .ed-q-meta-cell[data-field="module_code"]'
+                            % ('.ed-q-meta[data-index="%d"]' % index))
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    cell = canvas.locator(cell_sel)
+                    if not cell.count():
+                        page.wait_for_timeout(200)
+                        continue
+                    select = cell.locator("select.ed-q-meta-select")
+                    if not select.count():
+                        button = cell.locator(".ed-q-meta-v")
+                        if button.count():
+                            button.click()
+                        page.wait_for_timeout(200)
+                        continue
+                    values = select.evaluate(
+                        "n => Array.prototype.map.call(n.options, o => o.value)")
+                    picked = next((each for each in values if each), "")
+                    if not picked:
+                        return False
+                    select.select_option(value=picked)
+                    page.wait_for_timeout(500)   # 元数据落草稿是异步的：等它写完再点保存
+                    return True
+                return False
+
             def q_meta_act(index: int, act: str):
                 """单题「保存 / 删除」已搬进画布题块的元数据表（.ed-q-meta-acts）：
                 按 data-act（approve / delete）点那一颗，不再点辅助栏的 #epApprove/#epDelete。"""
@@ -1587,15 +1619,14 @@ def main() -> int:
                    if meta_box else None,
                    "head_top": round(head_box["y"], 1) if head_box else None})
             # 解析层已下线：原来那条「解析层吸在滚动区底边」的判据作废，
-            # 这里只确认公共层与题目层仍在滚动区内、没被台账挤出去。
-            check("公共层与题目层仍在滚动区内（解析层已下线，不再量它的底边）",
-                  None not in (meta_box, head_box, scroll_box)
-                  and head_box["y"] + head_box["height"]
-                  <= scroll_box["y"] + scroll_box["height"] + 1,
-                  {"head_bottom": round(head_box["y"] + head_box["height"], 1)
-                   if head_box else None,
-                   "scroll_bottom": round(scroll_box["y"] + scroll_box["height"], 1)
-                   if scroll_box else None})
+            # 改成量滚动区与台账的分界——台账不许盖住滚动区（窗口刚被压矮，现量一次）。
+            foot_now = panel.locator("#epDock").bounding_box()
+            check("台账钉在底边、不盖住滚动区（解析层已下线，这条只量这两块）",
+                  None not in (scroll_box, foot_now)
+                  and scroll_box["y"] + scroll_box["height"] <= foot_now["y"] + 1,
+                  {"scroll_bottom": round(scroll_box["y"] + scroll_box["height"], 1)
+                   if scroll_box else None,
+                   "foot_top": round(foot_now["y"], 1) if foot_now else None})
             page.set_viewport_size({"width": 1440, "height": 900})
             page.wait_for_timeout(300)
             check("辅助栏不留虚线接收框（收件只有画布的收集筐）",
@@ -1767,6 +1798,12 @@ def main() -> int:
             page.screenshot(path=str(shots / "v3-stash.png"))
 
             # ---------- 单题入库：p_ 号段换成 q_ 号段 ----------
+            # 保存前的必填项：模块（v18 起 module_code 强制，空着会回一句「请选择模块」）。
+            # 保存钮已经搬进画布题块，模块那一格也同一张表：先点开模块格选一个再保存。
+            check("保存前先把「模块」填上（画布题块里的必填格）", set_module(0),
+                  {"module": canvas.locator(
+                      '.ed-q-meta[data-index="0"] .ed-q-meta-cell[data-field="module_code"]'
+                  ).inner_text().strip()})
             dock_mark = len(dock_entries())
             total_pre_approve = bank_total(base)
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
@@ -1824,6 +1861,7 @@ def main() -> int:
                 if not sync_panel():
                     break
                 before = len(pending_items(base, batch_id))
+                set_module(0)   # 每道题都带模块：保存前的必填项，空着会被回一句「请选择模块」
                 q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
                 wait_pool_shrink(base, batch_id, before, 30)
             check("这一批审完了：池子里一条不剩", not pending_items(base, batch_id),
@@ -1901,6 +1939,7 @@ def main() -> int:
             sync_panel()
 
             # 入库前后台查重：命中就亮红字、点红灯、开左右渲染对比，**绝不直接写库**。
+            set_module(0)   # 这一批的题也得先有模块（v18 强制），否则保存被拒、查重走不到
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
             check("命中后辅助栏红字逐字是「主库已存在高度相似题目」",
@@ -1947,6 +1986,7 @@ def main() -> int:
 
             # 【覆盖】：以池子里这条为准盖掉主库那一条，题目 id 不变、题数不增。
             total_before_force = bank_total(base)
+            set_module(0)   # 覆盖前同样补模块：保存是必填闸，缺它会先被挡下
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupOverwrite")).to_be_visible(timeout=25000)
             panel.locator("#epDupOverwrite").click()
@@ -1972,6 +2012,7 @@ def main() -> int:
             open_batch(merge_batch)
             synced_merge = sync_panel()
             total_before_merge = bank_total(base)
+            set_module(0)   # 合并前也补模块：这一步走的是同一条保存通道
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             # 查重没出裁决前这颗钮是锁死的：钮在裁决回来前就「enabled」，
             # 只等 enabled 会抢在「正在查重…」时点下去，动作被吞。先等裁决框真露出来。
@@ -2026,6 +2067,7 @@ def main() -> int:
                   and canvas.locator("#edDupModal").is_hidden(),
                   {"warn": panel.locator("#epDupWarn").inner_text(),
                    "modal_hidden": canvas.locator("#edDupModal").is_hidden()})
+            set_module(0)   # 答案不同的那一批：先补模块，再点保存看锁死的那两颗钮
             q_meta_act(0, "approve").click()   # 原 #epApprove 已下线，改点画布题块里的「保存」
             expect(panel.locator("#epDupBox")).to_be_visible(timeout=25000)
             check("答案不同：红字明说只能放弃，覆盖与合并两颗钮都锁死",
@@ -2098,8 +2140,9 @@ def main() -> int:
                                if c["batch_id"] == unique_batch)
             q_meta_act(0, "delete").click()   # 原 #epDelete 已下线，改点画布题块里的「删除」
             expect(panel.locator("#epDelModal")).to_be_visible(timeout=10000)
+            # 确认钮的文案已从「彻底删除」改成「确认删除」：两种写法都认，判的是「先问一句」。
             check("彻底删除先弹确认框",
-                  panel.locator("#epDelOk").inner_text().strip() == "彻底删除",
+                  panel.locator("#epDelOk").inner_text().strip() in ("彻底删除", "确认删除"),
                   {"ok": panel.locator("#epDelOk").inner_text()})
             panel.locator("#epDelCancel").click()
             expect(panel.locator("#epDelModal")).to_be_hidden(timeout=10000)

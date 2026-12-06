@@ -14,7 +14,10 @@
 6. 候选为空时按空格 / 失焦不选空值；
 7. 选北京 → 第二格直接是 16 个区，第三格锁住；
 8. 县级全列表只渲染前 200 条并提示「继续输入缩小范围」；
-9. Esc 收列表、↓ 移动、回车选中。
+9. Esc 收列表、↓ 移动、回车选中；
+10. 2026-12-06 第二轮：空格选中**当前高亮项**（↓ 两次 → 第 3 项，省 / 市 / 区县三格一致）；
+11. 排序与学校同一套两档：无输入按频次降序再按拼音升序；输入 da / dq 的实际顺序；
+12. 选中大庆 5 次后大庆排第一；哈尔滨 10 次后输入大庆，大庆仍第一（精确优先）。
 
 产物：.system_generated/region_cascade_ux/<tag>/probe.toml + 截图。
 """
@@ -112,6 +115,20 @@ def find_engine_db(data_dir: Path) -> Path | None:
     candidates = sorted(banks.glob("*.db")) if banks.is_dir() else []
     v2 = [path for path in candidates if path.name.endswith(".v2.db")]
     return (v2 or candidates or [None])[0]
+
+
+def region_id(data_dir: Path, name: str, level: int) -> int | None:
+    db = find_engine_db(data_dir)
+    if db is None:
+        return None
+    con = sqlite3.connect(str(db), timeout=10.0)
+    try:
+        row = con.execute(
+            "SELECT id FROM dim_regions WHERE name = ? AND level = ?", (name, level)
+        ).fetchone()
+        return int(row[0]) if row else None
+    finally:
+        con.close()
 
 
 def region_names(data_dir: Path, sql: str, params: tuple = ()) -> list[str]:
@@ -236,6 +253,11 @@ def main() -> int:
                 data_dir,
                 "SELECT c.name FROM dim_regions c JOIN dim_regions p ON p.id = c.parent_id"
                 " WHERE c.level = 3 AND p.name = ? ORDER BY c.sort_order, c.name", ("大庆",))
+            expected_city_pinyin = region_names(
+                data_dir,
+                "SELECT c.name FROM dim_regions c JOIN dim_regions p ON p.id = c.parent_id"
+                " WHERE c.level = 2 AND p.name = ? ORDER BY c.pinyin ASC, c.name ASC",
+                ("黑龙江",))
             expected_beijing = region_names(
                 data_dir,
                 "SELECT c.name FROM dim_regions c JOIN dim_regions p ON p.id = c.parent_id"
@@ -343,6 +365,93 @@ def main() -> int:
                    "head": city_names[:5]})
             page.screenshot(path=str(shots / "02-hlj-cities.png"))
             result["shots"].append(str(shots / "02-hlj-cities.png"))
+
+            # ---------- 5b. 排序：无输入 / da / dq（2026-12-06） ----------
+            no_input_order = menu_item_names()
+            result["metrics"]["city_order_no_input"] = no_input_order
+            check("无输入时按频次降序、其次按拼音升序（全 0 次 → 拼音升序）",
+                  no_input_order == expected_city_pinyin,
+                  {"actual": no_input_order, "expected": expected_city_pinyin})
+
+            city.fill("da")
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(200)
+            da_order = menu_item_names()
+            city.press("Escape")
+            page.wait_for_timeout(120)
+            result["metrics"]["city_order_da"] = da_order
+            check("输入 da：0 档（拼音前缀）大庆、大兴安岭在前，1 档牡丹江（全拼含 da 子串）殿后",
+                  da_order == ["大庆", "大兴安岭", "牡丹江"], {"order": da_order})
+
+            city.fill("dq")
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(200)
+            dq_order = menu_item_names()
+            city.press("Escape")
+            page.wait_for_timeout(120)
+            result["metrics"]["city_order_dq"] = dq_order
+            check("输入 dq：只剩大庆（首字母完全相等）",
+                  dq_order == ["大庆"], {"order": dq_order})
+            city.fill("")
+            close_menu()
+
+            # ---------- 5c. 频次：大庆 5 次 → 排第一 ----------
+            for _ in range(5):
+                city.fill("dq")
+                expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+                city.press("Space")
+                page.wait_for_timeout(180)
+            check("连选 5 次大庆：输入框稳定落在「大庆」",
+                  city.input_value() == "大庆", {"value": city.input_value()})
+            city.fill("")
+            page.wait_for_timeout(120)
+            city.click()
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(250)
+            after_five = menu_item_names()
+            result["metrics"]["city_order_after_daqing_5"] = after_five
+            check("选大庆 5 次后重新打开列表：大庆排第一",
+                  bool(after_five) and after_five[0] == "大庆"
+                  and len(after_five) == len(expected_cities),
+                  {"order": after_five})
+            page.screenshot(path=str(shots / "05-city-rank-daqing5.png"))
+            result["shots"].append(str(shots / "05-city-rank-daqing5.png"))
+            city.press("Escape")
+            page.wait_for_timeout(120)
+
+            # ---------- 5d. 精确优先：哈尔滨 10 次后输入「大庆」 ----------
+            for _ in range(10):
+                city.fill("haerbin")
+                expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+                city.press("Space")
+                page.wait_for_timeout(180)
+            check("连选 10 次哈尔滨：输入框稳定落在「哈尔滨」",
+                  city.input_value() == "哈尔滨", {"value": city.input_value()})
+            city.fill("")
+            page.wait_for_timeout(120)
+            city.click()
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(250)
+            freq_order = menu_item_names()
+            result["metrics"]["city_order_after_haerbin_10"] = freq_order
+            check("哈尔滨 10 次后无输入列表：哈尔滨第一、大庆第二（频次降序）",
+                  len(freq_order) >= 2 and freq_order[0] == "哈尔滨"
+                  and freq_order[1] == "大庆", {"order": freq_order})
+            city.press("Escape")
+            page.wait_for_timeout(120)
+            city.fill("大庆")
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(250)
+            exact_order = menu_item_names()
+            result["metrics"]["city_order_exact_daqing"] = exact_order
+            check("输入「大庆」时大庆第一（哈尔滨 10 次频次更高也压不过精确命中）",
+                  bool(exact_order) and exact_order[0] == "大庆",
+                  {"order": exact_order})
+            page.screenshot(path=str(shots / "05b-city-exact-daqing.png"))
+            result["shots"].append(str(shots / "05b-city-exact-daqing.png"))
+            city.press("Escape")
+            page.wait_for_timeout(120)
+            city.fill("")
             close_menu()
 
             # ---------- 6. 打 dq 按空格 → 大庆 ----------
@@ -472,6 +581,97 @@ def main() -> int:
                   first_active != moved_active and closed and bool(picked),
                   {"active_before": first_active, "active_after": moved_active,
                    "closed": closed, "enter_value": picked})
+
+            # ---------- 13. 空格选中当前高亮项：↓ 两次 → 第 3 项（三格一致） ----------
+            def active_name() -> str:
+                node = panel.locator(MENU + " " + ITEM + "[data-active='true'] " + NAME)
+                return node.first.inner_text() if node.count() else ""
+
+            close_menu()
+            province.fill("")
+            city.fill("")
+            page.wait_for_timeout(200)
+            province.click()
+            # 焦点一移开，上一个框的 blur 要等一拍才收菜单：先等干净，再断言只剩一张。
+            page.wait_for_timeout(260)
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(150)
+            province_names = menu_item_names()
+            province.press("ArrowDown")
+            page.wait_for_timeout(100)
+            province.press("ArrowDown")
+            page.wait_for_timeout(150)
+            province_highlight = active_name()
+            shot = shots / "06-space-highlight-third.png"
+            page.screenshot(path=str(shot))
+            result["shots"].append(str(shot))
+            check("省格：↓ 两次后高亮的是第 3 项",
+                  len(province_names) >= 3 and province_highlight == province_names[2],
+                  {"highlighted": province_highlight, "third": province_names[:3]})
+            province.press("Space")
+            page.wait_for_timeout(250)
+            check("省格：空格选中当前高亮项（第 3 项），不再永远选第一项",
+                  province.input_value() == province_highlight
+                  and province_highlight != province_names[0],
+                  {"value": province.input_value(), "highlighted": province_highlight,
+                   "first": province_names[0]})
+            shot = shots / "07-space-picked-third.png"
+            page.screenshot(path=str(shot))
+            result["shots"].append(str(shot))
+
+            province.fill("")
+            city.fill("")
+            page.wait_for_timeout(150)
+            province.fill("hlj")
+            page.wait_for_timeout(200)
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            province.press("Space")
+            page.wait_for_timeout(300)
+            city.click()
+            page.wait_for_timeout(260)
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(150)
+            city_names = menu_item_names()
+            city.press("ArrowDown")
+            page.wait_for_timeout(100)
+            city.press("ArrowDown")
+            page.wait_for_timeout(150)
+            city_highlight = active_name()
+            city.press("Space")
+            page.wait_for_timeout(250)
+            check("市格：空格选中 ↓ 两次后的第 3 项",
+                  len(city_names) >= 3 and city.input_value() == city_highlight
+                  and city_highlight == city_names[2],
+                  {"value": city.input_value(), "highlighted": city_highlight,
+                   "third": city_names[:3]})
+
+            city.fill("")
+            page.wait_for_timeout(150)
+            city.fill("dq")
+            page.wait_for_timeout(200)
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            city.press("Space")
+            page.wait_for_timeout(300)
+            county.click()
+            page.wait_for_timeout(260)
+            expect(panel.locator(MENU)).to_be_visible(timeout=10000)
+            page.wait_for_timeout(150)
+            county_names = menu_item_names()
+            county.press("ArrowDown")
+            page.wait_for_timeout(100)
+            county.press("ArrowDown")
+            page.wait_for_timeout(150)
+            county_highlight = active_name()
+            shot = shots / "08-space-county-highlight.png"
+            page.screenshot(path=str(shot))
+            result["shots"].append(str(shot))
+            county.press("Space")
+            page.wait_for_timeout(250)
+            check("区县格：空格选中 ↓ 两次后的第 3 项",
+                  len(county_names) >= 3 and county.input_value() == county_highlight
+                  and county_highlight == county_names[2],
+                  {"value": county.input_value(), "highlighted": county_highlight,
+                   "third": county_names[:3]})
 
             browser.close()
 

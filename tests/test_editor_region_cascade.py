@@ -101,16 +101,59 @@ class RegionCascadeUxContractTest(unittest.TestCase):
         self.assertIn("openOnClick: true", self.region, "第三格（就地建）也点开即全列")
         self.assertIn("maxAll: 200", self.region)
 
-    def test_03_space_and_blur_pick_the_first_candidate(self) -> None:
+    def test_03_space_picks_the_highlighted_item_and_blur_picks_the_first(self) -> None:
         self.assertIn("pickFirstOnSpace: true", self.fields)
         self.assertIn("autoPickFirstOnBlur: true", self.fields)
         self.assertIn("if (!pickFirstOnSpace || !open) return;", self.combo,
                       "空格只在列表打开时才算确认")
-        self.assertIn("var first = firstPickOf(matches);", self.combo)
+        self.assertIn(
+            "var chosen = active >= 0 && matches[active] ? matches[active] : firstPickOf(matches);",
+            self.combo, "空格必须先选当前高亮项，没高亮才退化为第一项")
+        self.assertIn("if (chosen) pick(chosen);", self.combo)
         self.assertIn("pick(first, { focus: false });", self.combo,
                       "失焦自动选中不许把焦点抢回来")
         self.assertIn("if (!(pickOptions && pickOptions.focus === false)) input.focus();",
                       self.combo)
+
+    def test_07_the_region_ranks_by_tier_then_pick_count(self) -> None:
+        """与学校同一套两档：精确 / 前缀（≥2 字）压过模糊命中，档内看使用频次。"""
+        self.assertIn("var rankByPick = Boolean(options.rankByPick);", self.combo)
+        self.assertIn("if (rankByPick && global.JzoEditorMetaRank) {", self.combo,
+                      "排序实现住在 ui_meta_rank.js，combo 只在开了 rankByPick 时调用")
+        rank = read(EDITOR_DIST / "ui_meta_rank.js")
+        self.assertIn("function createRank(deps)", rank)
+        self.assertIn("function tierOf(item, needle)", rank)
+        self.assertIn("needle.length >= 2 && name.indexOf(needle) === 0", rank)
+        self.assertIn("function compare(a, b, needle, countOf)", rank)
+        self.assertIn("var picks = pickOf(b.item, countOf) - pickOf(a.item, countOf);", rank)
+        self.assertIn("createRank: createRank,", rank)
+        self.assertIn("createRegionPicks: createRegionPicks,", rank)
+        # 新模块必须先于字段层加载，否则 create() 时拿不到排序 / 频次实现。
+        html = read(EDITOR_DIST / "index.html")
+        self.assertIn('<script src="ui_meta_rank.js"></script>', html)
+        self.assertLess(html.index('src="ui_meta_rank.js"'),
+                        html.index('src="ui_meta_fields.js"'))
+        self.assertLess(html.index('src="ui_meta_combo.js"'),
+                        html.index('src="ui_meta_rank.js"'))
+        # 地区三格必须显式开这一套；别的候选框不传 rankByPick 就一行不动。
+        self.assertEqual(self.fields.count("rankByPick: true"), 2,
+                         "省 / 市两格开频次排序")
+        self.assertIn("rankByPick: true", self.region, "第三格（就地建）也开")
+        self.assertIn("pickCount: regionPickOf", self.fields)
+        self.assertIn("onPick: noteRegionPick", self.fields)
+        self.assertIn("picks: regionPickOf", self.fields)
+        self.assertIn("onPicked: noteRegionPick", self.fields)
+        self.assertIn("JzoEditorMetaRank.createRegionPicks", self.fields)
+        self.assertIn('hostCall("meta.region_picks", {})', rank,
+                      "频次从宿主通道读稀疏表")
+        self.assertIn('hostCall("meta.region_pick", { region_id: ident })', rank,
+                      "选中即记一次，fire-and-forget")
+        relay = read(ROOT / "static" / "js" / "stage_relay_io.js")
+        command = read(ROOT / "static" / "js" / "stage_command.js")
+        self.assertIn('"meta.region_picks", "meta.region_pick"', command,
+                      "两个通道都要在 RELAY_METHODS 白名单里")
+        self.assertIn('fetchJson("/api/meta/regions/picks")', relay)
+        self.assertIn('withWriteToken("/api/meta/regions/pick"', relay)
 
     def test_04_the_long_list_is_capped_with_a_hint_row(self) -> None:
         self.assertIn("var cap = needle ? MAX_MATCHES : maxAll;", self.combo,

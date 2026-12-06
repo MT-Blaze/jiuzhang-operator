@@ -149,7 +149,7 @@ class SchoolUsageApiTest(unittest.TestCase):
 
     # ---------- 1. 迁移与表结构 ----------
 
-    def test_01_pending_db_v12_has_pick_stats_and_engine_schema_is_untouched(self) -> None:
+    def test_01_pending_db_has_pick_stats_and_engine_schema_is_untouched(self) -> None:
         self._search("哈三中")  # 先碰一次字典，确保 pending.db 已建
         con = self._pending_db()
         try:
@@ -157,7 +157,8 @@ class SchoolUsageApiTest(unittest.TestCase):
             columns = [str(row[1]) for row in con.execute("PRAGMA table_info(school_pick_stats)")]
         finally:
             con.close()
-        self.assertEqual(version, 12)
+        # v12 建的学校频次表；v13 又加了地区频次表，当前结构版本跟着走到 13。
+        self.assertEqual(version, 13)
         self.assertEqual(columns, ["code", "pick_count", "last_used_at"])
         found = sorted((self.data_dir / "banks").glob("*.db"))
         self.assertTrue(found, "题库引擎没建库")

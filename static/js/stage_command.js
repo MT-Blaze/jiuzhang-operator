@@ -55,6 +55,8 @@
     "meta.school_create", "meta.school_suggest", "meta.tag_remember",
     // 学校使用频次（2026-12-05）：选中即记一次，只影响候选排序，不建档。
     "meta.school_pick",
+    // 参考地区使用频次（2026-12-06）：与学校同一套规矩，读写两个口子。
+    "meta.region_picks", "meta.region_pick",
     // 军令 #25：拖入/粘贴的文件进中转站。
     "ingest.files",
     // 本地 YOLO 模型仓库：查硬件/模型落地状态（只读），按需下载（老师点击才出网）。
