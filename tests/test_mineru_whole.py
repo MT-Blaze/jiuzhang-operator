@@ -159,7 +159,7 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
         saved: list[str] = []
         markdown = "1. 甲\n2. 乙\n4. 丁\n"
 
-        def save(item, _document, _batch_id, _origin) -> bool:
+        def save(item, _document, _batch_id, _origin, _failure=None) -> bool:
             saved.append(item["id"])
             return True
 
@@ -227,7 +227,7 @@ class WholeRunTest(unittest.IsolatedAsyncioTestCase):
             seen.append(list(files))
             return [{"ok": True, "markdown": self.MARKDOWN, "detail": "ok"}]
 
-        def save(item, document, _batch_id, origin) -> bool:
+        def save(item, document, _batch_id, origin, _failure=None) -> bool:
             saved.append((item["id"], origin))
             self.assertFalse(document["stem"][:1].isdigit(), "题号不进题干")
             return True

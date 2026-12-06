@@ -186,7 +186,8 @@ class ReadbackCase(unittest.TestCase):
         for name in FIVE:
             record = raw["autofill"]["fields"].get(name) or {}
             self.assertNotEqual(record.get("source"), "manual", name + " 的 source 不再是 manual")
-            self.assertEqual(record.get("source"), "filename")
+            # 地区多一档（2026-12-06 定稿）：校名命中时地区取学校所在地，来源标 school。
+            self.assertEqual(record.get("source"), "school" if name == "region" else "filename")
         card = self._card_meta(batch_id)
         self.assertEqual(card["region"], "长春")
         self.assertEqual(card["exam_type"], "月考")
