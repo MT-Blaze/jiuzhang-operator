@@ -148,6 +148,23 @@ class ContractDocSyncTest(unittest.TestCase):
                 "改 docs/QUESTION_CONTRACT.md 的「难度」节：范围必须到 L5。",
             )
 
+    # ---- 4b. 首页卡片（用户可见） ----------------------------------
+    def test_homepage_card_shows_current_contract_version(self) -> None:
+        homepage = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        expected = f"Question {CONTRACT_VERSION}"
+        if expected not in homepage:
+            self.fail(
+                f"static/index.html 首页「题目契约」卡片没写当前版本 {expected}。"
+                f"代码事实来源：app/core/contract.py:15 "
+                f"(CONTRACT_VERSION = {CONTRACT_VERSION!r})。"
+                "改 static/index.html 的卡片描述。"
+            )
+        if "Question 2.1" in homepage:
+            self.fail(
+                "static/index.html 仍写 Question 2.1；当前契约是 "
+                f"{CONTRACT_VERSION}（app/core/contract.py:15）。"
+            )
+
     # ---- 5. 所有 path:line 引用都在行界内 ---------------------------
     def test_path_line_references_are_within_bounds(self) -> None:
         refs = _REF_RE.findall(self.text)

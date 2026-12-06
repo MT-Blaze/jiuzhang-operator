@@ -492,7 +492,7 @@ class BankApiContractTest(unittest.TestCase):
         self.assertTrue(all(item["difficulty"] == "L2" for item in data["items"]))
 
     def test_legacy_difficulty_alias_is_normalized(self) -> None:
-        """1.0 的旧难度值仍能筛，但出参只给 L 码（契约 2.0 口径）。"""
+        """1.0 的旧难度值仍能筛，但出参只给 L 码（契约 3.0 口径）。"""
         url = f"/api/bank/plugins/{PLUGIN_ID}/questions?" + self._query(
             difficulty="medium", page_size=20
         )

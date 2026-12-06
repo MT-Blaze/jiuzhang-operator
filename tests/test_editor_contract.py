@@ -7,7 +7,7 @@
 - 辅助栏（``#epRoot``）只有元数据表单 + 审核动作 + 格式切换，**不放源码、不放预览**；
 - 源码只用 exam-zh 标准环境（question/choices/problem/solution），填空用 ``\\fillin``；
 - 解析器 / 重组器 / 本地清洗三件套的口径（阶段 2 复用同一份实现，不许另写）；
-- 假数据 ``dev/fixtures.toml`` 是单一事实来源：过 Schema 2.0、按《格式宪法》写源码、
+- 假数据 ``dev/fixtures.toml`` 是单一事实来源：2.1 旧版兼容夹具（``validate()`` 归一为 3.0）、按《格式宪法》写源码、
   与 plugin.js 内嵌块逐字一致，且**绝不进发行包**；
 - 沙箱红线：无 fetch / parent.document / 浏览器本地存储 / 远程资源 / 后行断言。
 
@@ -2261,23 +2261,36 @@ class EditorLeftPaperStripContractTest(unittest.TestCase):
         self.assertNotIn("cursor: move", box)
 
 
-class EditorFixtureContractTest(unittest.TestCase):
-    """假数据：每道题都是一份合法的 Question 2.1，dev/ 只在本机存在。"""
+class EditorLegacyFixtureContractTest(unittest.TestCase):
+    """旧版兼容：``dev/fixtures.toml`` 是 2.1 遗留文档，``validate()`` 必须归一读入。
+
+    当前契约是 3.0；这批夹具故意保留 2.1，用来钉住旧文档仍能通过归一
+    （新写入的题目文档一律按 3.0，见 ``docs/QUESTION_CONTRACT.md``）。
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.items = toml_io.load(FIXTURES, {})["questions"]
 
-    def test_01_fixtures_are_valid_questions(self) -> None:
+    def test_01_legacy_fixtures_normalize_to_current_contract(self) -> None:
         from app.core import question_contract
+        from app.core.contract import CONTRACT_VERSION
 
         self.assertTrue(self.items, "假数据不能是空数组")
         for item in self.items:
             try:
-                question_contract.validate(item)
+                question = question_contract.validate(item)
             except question_contract.ContractError as exc:
                 self.fail(f"假数据 {item.get('id')} 不合规：{exc.errors}")
-            self.assertEqual(item["schema_version"], "2.1")
+            self.assertEqual(
+                item["schema_version"], "2.1",
+                "dev/fixtures.toml 是旧版兼容夹具；要升 3.0 请同步改夹具与 "
+                "dev_fixtures.js 内嵌块，并把本类改回当前契约用例",
+            )
+            self.assertEqual(
+                question.schema_version, CONTRACT_VERSION,
+                f"旧版夹具 {item.get('id')} 归一后版本应为 {CONTRACT_VERSION}",
+            )
 
     def test_02_dev_block_carries_source_and_stage_hints(self) -> None:
         for item in self.items:
