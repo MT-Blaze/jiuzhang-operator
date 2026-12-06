@@ -395,45 +395,40 @@ class AutoScanTest(DedupeScanCase):
                          "收敛后的尺子与剔除引擎的并集今天仍是同一个数（不是改出口径）")
 
     def test_14_g4_one_scan_reads_the_bank_once(self) -> None:
-        """军令 #32 · G4：一次初查**只读一次主库**，``main_scanned`` 与候选同源。
+        """军令 #32 · G4 的**新形态（分批读）**：一次初查只走一条读路径，账目与候选同源。
 
-        真机现象是「同一代结论自相矛盾」：``main_scanned=0 / redundant=0`` 与
-        ``candidate_count=1`` 同时成立，那条候选的 ``existing_id`` 正是这条待审
-        **刚 approve 变成的那个** ``q_``（certain／1.0／``signals=[]``），且随结论落盘、
-        跨重启可读。根因是 ``_run_scan`` 与 ``batch_duplicate_groups`` 各读一把主库快照。
-        这里不靠睡眠赌竞态：把 ``bank_rows_snapshot`` 换成**每调用一次回一份不同代**的
-        计数替身，两代都与批内那条指纹全等、题号不同。旧实现读两把 ⇒ 候选报出代 2 的
-        号而账目出自代 1；新实现只读一把 ⇒ 调用一次、候选恒指代 1 的号。
+        原来的打桩点不适用了：初查不再整份读 ``bank_rows_snapshot``，而是按页读
+        ``bankscan.bank_row_page``——旧用例那枚「每次调用回一份不同代」的快照替身
+        在新路径上**一次都不会被调到**，断言会退化成「0 次读也绿」的假通过。
+        所以这里改成钉同一件事的三条可观测事实：
+        ① 整份快照在初查里零调用（它既顶内存，也正是旧假注释的来源）；
+        ② ``main_scanned`` 等于页序列读到的行数（账目与候选同一份数据）；
+        ③ 候选指向的主库题就在那一页里，页游标如实落在第 1 页。
         """
         self._seed_bank(_doc(STEM_A))
         saved = self._draft(_doc(STEM_A))
         batch_id = saved["batch_id"]
-        real = [{key: row[key] for key in row.keys()}
-                for row in self.dedupe.bank_rows_snapshot(PLUGIN_ID)]
-        first = [dict(row) for row in real]
-        second = [{**row, "id": "q_g4_second_generation"} for row in real]
-        generations = [first, second]
-        calls: list[list] = []
+        totals: list[int] = []
+        real_page = self.dedupe.bankscan.bank_row_page
 
-        def fake_snapshot(provider_id: str) -> list:
-            index = min(len(calls), len(generations) - 1)
-            calls.append(generations[index])
-            return calls[-1]
+        def counted(provider_id, page=1, batch_size=None):
+            rows, total = real_page(provider_id, page, batch_size)
+            totals.append(int(total))
+            return rows, total
 
-        with mock.patch.object(self.dedupe, "bank_rows_snapshot", side_effect=fake_snapshot):
+        with mock.patch.object(self.dedupe, "bank_rows_snapshot",
+                               side_effect=AssertionError("初查不许再读整份主库快照")), \
+                mock.patch.object(self.dedupe.bankscan, "bank_row_page", side_effect=counted):
             self.dedupe.warm_batch_scan(batch_id, PLUGIN_ID)
         state = self.dedupe.scan_state(batch_id)
-        self.assertEqual(len(calls), 1, f"一次初查读了 {len(calls)} 把主库快照")
         self.assertEqual(state["status"], "done")
-        self.assertEqual(state["main_scanned"], len(first), "行数与候选必须出自同一把快照")
-        candidates = state["candidates"]
-        self.assertEqual([item["existing_id"] for item in candidates],
-                         [row["id"] for row in first], "候选指向的主库行出自第二代快照")
+        self.assertEqual(totals, [1], "一页就读完：整轮只走一条页序列")
+        self.assertEqual(state["main_scanned"], totals[0], "行数与候选必须出自同一条页序列")
+        self.assertEqual([item["existing_id"] for item in state["candidates"]], ["q_seed0001"])
         self.assertEqual(state["bank_redundant"], 1)
-        self.assertNotIn("q_g4_second_generation",
-                         {str(item["existing_id"]) for item in candidates},
-                         "自匹配的来源：代 2 才有的行被当成「主库已有」")
-        # 只进不出：主库快照不许跟着结论一起进缓存／落库（G4 硬约束②）
+        self.assertEqual(state["cursor"]["page"], 1, "游标就是这一页")
+        self.assertEqual(state["cursor"]["id"], "q_seed0001")
+        # 只进不出：主库原文不许跟着结论一起进缓存／落库（G4 硬约束②）
         self.assertNotIn("main_rows", state)
         con = self.db.connect()
         try:
@@ -464,9 +459,14 @@ class AutoScanTest(DedupeScanCase):
 
 class DegradedTest(DedupeScanCase):
     def test_04_bank_unavailable_fails_but_never_blocks_import(self) -> None:
-        """判据 4：主库读不通 → failed + code + retryable，save_draft 照常成功。"""
+        """判据 4：主库读不通 → failed + code + retryable，save_draft 照常成功。
+
+        **打桩点变了（分批读）**：读主库的唯一入口从整份快照改成「一页一次」的
+        ``bankscan.bank_row_page``，所以异常要打在页读上；口径与原来逐字相同——
+        任何一页读不通都落 failed，绝不读成「本批没有重复」。
+        """
         self._seed_bank(_doc(STEM_A))
-        with mock.patch.object(self.dedupe, "bank_rows_snapshot",
+        with mock.patch.object(self.dedupe.bankscan, "bank_row_page",
                                side_effect=self.bank.BankError("模拟主库读不通")):
             saved = self._draft(_doc(STEM_A))
             batch_id = saved["batch_id"]
@@ -475,6 +475,7 @@ class DegradedTest(DedupeScanCase):
                 self.assertEqual(self._drain(), 1)
             self.assertTrue(any("初查失败" in line for line in captured.output),
                             captured.output)
+            # 注：_drain 的断言与日志断言保持原样——失败态的可观测面一个字没改。
             state = self.dedupe.scan_state(batch_id)
         self.assertEqual(state["status"], "failed")
         self.assertEqual(state["code"], FAIL_CODE)
@@ -499,21 +500,24 @@ class DegradedTest(DedupeScanCase):
         self.assertEqual(self._pool_count(batch_id), 1, "暂存不受初查牵连")
 
     def test_10_empty_batch_id_is_a_no_op(self) -> None:
-        """补漏 10：空 batch_id 直接 return——不调引擎、不写缓存。"""
-        with mock.patch.object(
-                self.dedupe, "batch_duplicate_groups",
-                return_value={"scanned": 0, "redundant": 0, "groups": [],
-                              "main_scanned": 0}) as engine:
+        """补漏 10：空 batch_id 直接 return——不读主库、不写缓存。
+
+        **可观测点变了（分批读）**：初查不再整份读快照、也不再调 ``batch_duplicate_groups``，
+        所以这里钉的是「一页都不翻」——``bankscan.bank_row_page`` 的调用次数。门禁位置
+        与原来同一处（``warm_batch_scan`` 开头的 ``if not key``），口径不变。
+        """
+        with mock.patch.object(self.dedupe.bankscan, "bank_row_page",
+                               return_value=([], 0)) as page:
             self.dedupe.warm_batch_scan("", PLUGIN_ID)
             self.dedupe.warm_batch_scan(None, PLUGIN_ID)
-            self.assertEqual(engine.call_count, 0, "空批次号一个引擎调用都不许发")
+            self.assertEqual(page.call_count, 0, "空批次号一页都不许翻")
             self.assertEqual(self._cache_rows(), {})
             self.assertEqual(self.dedupe.scan_state(""), {"status": "pending", "pooled": 0})
-            # 实测口径：实现只挡空串、不做 strip，纯空白批次号仍会打到引擎并落一条缓存
+            # 实测口径：实现只挡空串、不做 strip，纯空白批次号仍会真扫一遍并落一条缓存
             # （无真实调用方能造出这种 id：save_draft 的 target_batch 恒为 B-xxx；
             # 作为实现事实钉在这里，同时记入结论「疑似缺陷」清单）
             self.dedupe.warm_batch_scan("   ", PLUGIN_ID)
-            self.assertEqual(engine.call_count, 1)
+            self.assertEqual(page.call_count, 1, "空白批次号会真的翻一页")
             self.assertEqual(list(self._cache_rows()), ["   "])
             self.dedupe._scan_cache.clear()
 

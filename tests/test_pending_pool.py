@@ -1110,8 +1110,15 @@ class PoolEvictionTest(PoolCase):
 
         这里在 ``persist_scan_in_txn`` 那一步同时抓两张快照：
         - **事务内**（拿事务自己的连接）：池行、待审残留、批次账目、``done`` 四件已经齐了；
-        - **事务外**（另起连接，提交前）：四件**一件都不许露出来**——这才是「一次提交」
-          的机械证据，而不是「我先写了池行、顺手补了个 done」。
+        - **事务外**（另起连接，提交前）：池行／待审删除／卡账**一件都不许露出来**，
+          ``done`` 也不许露——这才是「一次提交」的机械证据，而不是「我先写了池行、
+          顺手补了个 done」。
+
+        **分批扫描之后这一条多了一个中间态，如实钉住**：每扫完一页会落一个检查点
+        （``status='running'`` ＋ 当前候选摘要），所以提交前事务外看得见 ``running`` 与
+        若干 ``dedupe_findings`` 行——那是**扫描进度**，不是结论（读侧只认 ``done``，
+        抽走那条链同理）。因此这里断言的是「提交前不许露 done／池行／待审删除」，
+        不再是「findings 必须 0 行」。
         最后验对外第一帧 ``done`` 的自洽：``pooled``＝池表数＝``dedupe_findings`` 里
         ``reason=bank`` 的行数，``pending_count``＝待审实际行数，``pool_total`` 对得上。
         """
@@ -1168,9 +1175,13 @@ class PoolEvictionTest(PoolCase):
             self.assertEqual(shot["in_txn"]["pending"], 1, shot["in_txn"])
             self.assertEqual(shot["in_txn"]["card"], 1, "卡账与待审行数在提交前就一致")
             if shot["outside"] is not None:
-                self.assertEqual(shot["outside"], {"pool": 0, "pending": 3, "card": 3,
-                                                   "findings": 0, "status": ""},
-                                 "提交前对外还看得见中间态＝分两步落库，空窗又回来了")
+                self.assertEqual(shot["outside"]["pool"], 0, "提交前池表一条都不许露")
+                self.assertEqual(shot["outside"]["pending"], 3, "提交前待审一条都不许少")
+                self.assertEqual(shot["outside"]["card"], 3, "提交前卡账还停在 3")
+                self.assertNotEqual(shot["outside"]["status"], "done",
+                                    "提交前对外读得到 done＝分两步落库，空窗又回来了")
+                self.assertIn(shot["outside"]["status"], ("running", ""),
+                              "提交前只允许出现扫描检查点（running）或压根没有行")
 
         state = self.dedupe.scan_state(batch_id)
         self.assertEqual(state["status"], "done", state)

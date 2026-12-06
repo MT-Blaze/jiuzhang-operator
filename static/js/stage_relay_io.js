@@ -382,7 +382,15 @@
       }
       var poolTier = poolTierValue(payload.tier);
       if (method === "pending.pool_list") {
-        fetchJson("/api/pending/pool" + poolTier).then(done, fail);
+        // 分页只读参数：limit 夹到 200（与底座 pending_pool.MAX_POOL_PAGE 同值），
+        // offset 只认非负；不传就照老口径取全量，老前端一个字都不用改。
+        var poolLimit = intValue(payload, "limit", 0, 1, 200);
+        var poolOffset = intValue(payload, "offset", 0, 0, 1000000);
+        var poolQuery = poolTier ? [poolTier.slice(1)] : [];
+        if (poolLimit > 0) poolQuery.push("limit=" + poolLimit);
+        if (poolOffset > 0) poolQuery.push("offset=" + poolOffset);
+        var poolPath = "/api/pending/pool" + (poolQuery.length ? "?" + poolQuery.join("&") : "");
+        fetchJson(poolPath).then(done, fail);
         return true;
       }
       var poolGetId = textValue(payload, "pool_id", 80);

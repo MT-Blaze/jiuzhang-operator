@@ -2895,7 +2895,8 @@ class EditorDuplicatePoolScreenTest(unittest.TestCase):
         """判据 5.3：三档默认宽、切档即时带 ?tier= 重取、档位只在内存；已裁决条目不复活；空池留白。"""
         js = read("plugin.js")
         self.assertIn('var tier = "loose";', js, "默认档位必须是宽")
-        self.assertIn('hostCall("pending.pool_list", { tier: tier })', js, "每次现传档位")
+        self.assertIn('hostCall("pending.pool_list", { tier: tier, limit: POOL_PAGE, offset: offset })',
+                      js, "每次现传档位；分页固定页大小 + 偏移（任务卡「查重列表分页」）")
         self.assertIn('hostCall("pending.pool_get", { pool_id: poolId, tier: tier })', js)
         self.assertIn('if (["strict", "standard", "loose"].indexOf(value) < 0 || value === tier) return;',
                       js, "只认三档名，同档不重取")
