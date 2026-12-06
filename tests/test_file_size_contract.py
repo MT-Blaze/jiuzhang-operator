@@ -17,7 +17,8 @@
 
 ``LEGACY_OVER_CEILING`` 是迁移冻结台账：它只回答「哪些文件算老文件」。老文件不再拦——
 行数随功能调整可涨可落，测试只打印实测行数供看趋势，越过 550 时另记一笔 ``[NOTE]``、
-越过 1000 时打一行 ``[待拆]``（台账存量，不判红）；台账本身必须保留，删了下次就分不清谁新谁老。不在台账里的文件一律按新文件对待：
+越过 1000 时打一行 ``[待拆]``（台账存量，不判红）；已有用户「保留不拆」裁决的条目
+（``KEEP_OVER_1000``）改打 ``[保留]``。台账本身必须保留，删了下次就分不清谁新谁老。不在台账里的文件一律按新文件对待：
 451–550 行只记录（允许存在，不强制拆），551–1000 行记一笔并输出（``[WARN]``，不判红），
 越过 1000 行直接判红，新拆出来的模块也一样。
 
@@ -91,6 +92,11 @@ LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.bank-engine/backend/bank_engine/service.py": 494,
     "plugins/org.jiuzhang.bank-engine/backend/routes.py": 485,
 }
+# 用户裁决「保留不拆」的台账条目（rel → 裁决记录）：越过 1000 行也只打一行 [保留]，不进 [待拆]。
+# 只收台账里已有的键，且必须有裁决记录（.qoder/records/sys/）可查；新增条目要用户明说，不许自己塞。
+KEEP_OVER_1000 = {
+    "plugins/org.jiuzhang.editor/dist/ui_columns.js": "2026-12-06 用户裁决暂不拆",
+}
 
 
 def lines_of(path: Path) -> int:
@@ -134,12 +140,17 @@ class Finding(NamedTuple):
 def verdict(rel: str, count: int) -> Finding | None:
     """新文件四档：≤450 正常；451–550 只记录；551–1000 记一笔（注意，不判红）；>1000 判红。
 
-    台账老文件不判红（存量待拆）：越过 550 打一行 [NOTE] 记趋势，越过 1000 打一行 [待拆]，
-    其余只由 test_04 全量打印。
+    台账老文件不判红（存量待拆）：越过 550 打一行 [NOTE] 记趋势，越过 1000 打一行 [待拆]；
+    其中已有用户「保留不拆」裁决（``KEEP_OVER_1000``）的改打 [保留]，不再催拆。其余只由
+    test_04 全量打印。
     """
     if rel in LEGACY_OVER_CEILING:
         if count > SPLIT_CEILING:
             # 台账存量超 1000：不立即判红（否则逼人往台账里塞豁免），但每次门禁必须亮出来。
+            # 已有用户「保留不拆」裁决的条目改打 [保留]，不再催拆。
+            reason = KEEP_OVER_1000.get(rel)
+            if reason:
+                return Finding(True, f"[保留] {rel}={count} 行（{reason}）")
             return Finding(True, f"[待拆] {rel}={count} 行（存量超 1000，需拆）")
         if count > SOFT_CEILING:
             return Finding(
@@ -242,15 +253,17 @@ def print_size_warnings() -> int:
     record = [w for w in warnings if "451–550" in w]
     over = [w for w in warnings if "451–550" not in w]
     pending = [w for w in warnings if w.startswith("[待拆]")]
+    kept = [w for w in warnings if w.startswith("[保留]")]
     print(f"体积预警：{len(over)} 份文件超过 550 行"
           f"（551–1000 行区间＝注意，记一笔不强制拆；台账老文件只记录）；"
           f"{len(record)} 份处于 451–550 行区间（仅记录）；"
-          f"台账存量超 1000 行待拆 {len(pending)} 份")
+          f"台账存量超 1000 行待拆 {len(pending)} 份、经用户裁决保留 {len(kept)} 份")
     return len(warnings)
 
 
 class CeilingGateProofTest(unittest.TestCase):
-    """证明门禁还拦得住：1001 行新文件判红；551–1000 行只记一笔；台账老文件不判红。"""
+    """证明门禁还拦得住：1001 行新文件判红；551–1000 行只记一笔；台账老文件不判红，
+    其中用户裁决保留的只打 [保留]。"""
 
     @staticmethod
     def scan(rel: str, count: int) -> tuple[list[str], list[str]]:
@@ -323,6 +336,18 @@ class CeilingGateProofTest(unittest.TestCase):
         self.assertEqual(
             warnings,
             ["[待拆] app/core/plugins/registry.py=1034 行（存量超 1000，需拆）"])
+
+    def test_09_user_kept_legacy_file_prints_keep_line(self) -> None:
+        """用户裁决保留的台账条目：只打一行 [保留] 说明不拆，不判红、也不催拆。"""
+        rel = "plugins/org.jiuzhang.editor/dist/ui_columns.js"
+        self.assertIn(rel, LEGACY_OVER_CEILING)
+        self.assertIn(rel, KEEP_OVER_1000)
+        failures, warnings = self.scan(rel, 1034)
+        self.assertEqual(failures, [])
+        self.assertEqual(
+            warnings,
+            ["[保留] plugins/org.jiuzhang.editor/dist/ui_columns.js=1034 行"
+             "（2026-12-06 用户裁决暂不拆）"])
 
 
 class PluginAssetWiringTest(unittest.TestCase):
