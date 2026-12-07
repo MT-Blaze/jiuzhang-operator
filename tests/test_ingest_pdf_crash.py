@@ -207,6 +207,25 @@ class PdfChildRealRunTest(_IsolatedPdf):
         self.assertFalse(health["has_text_layer"])
 
 
+class PdfWorkerNonZeroExitTest(_IsolatedPdf):
+    """真起一个非 0 退出的子进程：走的是真 subprocess，不是打桩 _execute。"""
+
+    def test_real_child_exit_is_caught_and_recorded(self) -> None:
+        if page_render._pdfium is None:
+            self.skipTest("本机没装 pypdfium2")
+        script = Path(self.tmp.name) / "crash_worker.py"
+        script.write_text("import sys\nsys.exit(3)\n", encoding="utf-8")
+        seen = []
+        with mock.patch.object(pdf_isolation, "WORKER_SCRIPT", script):
+            entries, warnings = page_render._pdf_pages_builtin(
+                b"%PDF-1.7", on_crash=seen.append)
+        self.assertEqual(entries, [])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].returncode, 3)
+        self.assertIn("pdfium 崩了", warnings[0])
+        self.assertIn("退出码", warnings[0])
+
+
 class PdfCrashIngestTest(_IsolatedPdf, unittest.IsolatedAsyncioTestCase):
     """一份文件崩了只记 pdf_crash，同一批里后面的文件照常落池。"""
 
