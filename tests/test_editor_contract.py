@@ -1519,7 +1519,10 @@ class EditorBatchTest(unittest.TestCase):
                       "一键剔除弹窗必须挂在画布根下；留在辅助栏根下，画布帧里就是 0×0")
         self.assertNotIn('id="epBatchPurgeModal"', panel_only(html))
         js = read("ui_batches.js")
-        self.assertIn('el("button", "ed-batch-purge", "剔除重复")', js)
+        self.assertIn('var purge = el("button", "ed-batch-purge");', js)
+        self.assertIn('purge.setAttribute("aria-label", "批次 " + card.batch_id + " 一键剔除重复题");',
+                      js)
+        self.assertIn('purge.setAttribute("data-icon", "dedupe");', js)
         self.assertIn('hostCall("pending.batch_duplicates"', js)
         self.assertIn('hostCall("pending.purge_duplicates"', js)
 
@@ -1588,65 +1591,132 @@ class EditorReviewDeskTest(unittest.TestCase):
         self.assertIn('if (panel.selection || panel.view === "list") return;', draft,
                       "迟到的草稿只许补「还没载入」，不许覆盖已回到列表的清空态")
 
-    def test_02_batch_row_format_matches_the_order(self) -> None:
-        """第一行是原文件名（加大加粗），第二行灰字「11-05 12:19 | 批次 #B-001」，右「待审 n / N」数字绿色。"""
+    def test_02_batch_card_is_one_compact_line(self) -> None:
+        """2026-12-07 用户拍板：两行压成一行。
+
+        左边卷名（正常字重）＋ 12px 小字（时间 / 批次号 / 待审 N/M），右边三颗图标按钮；
+        单卡目标高度 ≤48px，实际像素由真机探针量（tests/batch_card_probe.py）。
+        """
         js = read("plugin.js")
         stamp = fn_body(js, "shortBatchStamp")
         self.assertIn('" " + hit[4] + ":" + hit[5]', stamp,
-                      "第二行只报月日与时刻，年份和星期都省给文件名")
+                      "小字只报月日与时刻，年份和星期都省给文件名")
         self.assertNotIn("星期", stamp)
         rows = fn_body(js, "renderBatchList")
-        self.assertIn('var title = String(card.source_name || card.label || ("批次 #" + card.batch_id));',
-                      rows, "卡片第一行必须是原始文件名，老批次才退到批次标签")
-        self.assertIn('el("span", "ed-batch-name", title)', rows)
+        self.assertIn('el("span", "ed-batch-name", batchNameOf(card))', rows,
+                      "卷名仍取原文件名，老批次才退到批次标签")
         self.assertIn('shortBatchStamp(card.created_at) + " | 批次 #" + card.batch_id', rows)
         self.assertIn('el("span", "ed-batch-label", "待审 ")', rows)
         self.assertIn('el("span", "ed-batch-num", String(pending))', rows)
         self.assertIn('el("span", "ed-batch-num ed-batch-total", String(total))', rows)
+        # 待审 N/M 搬进左半边（main），与时间 / 批次号同一行，不再横跨整行。
+        self.assertIn("main.appendChild(right);", rows)
+        self.assertLess(rows.index("main.appendChild(right);"),
+                        rows.index("open.appendChild(main);"),
+                        "待审 N/M 要跟小字同住左边，才叫「全部内容压进一行」")
         css = read("plugin.css")
-        self.assertIn("color: var(--accent)", rule_body(css, ".ed-batch-num"),
-                      "待审数字必须是绿色")
+        row = rule_body(css, ".ed-batch-row")
+        self.assertIn("padding: 6px 10px", row, "上下内边距压到 6px，卡片才进 48px")
+        self.assertIn("gap: 4px", row)
         name = rule_body(css, ".ed-batch-name")
-        self.assertIn("font-weight: 700", name)
-        self.assertGreaterEqual(_px(name, "font-size"), 15, "卷名是全卡最大的一行")
-        self.assertIn("color: var(--ink-soft)", rule_body(css, ".ed-batch-meta"),
-                      "时间与编号退成灰字")
-        self.assertLess(_px(rule_body(css, ".ed-batch-meta"), "font-size"),
-                        _px(name, "font-size"))
-        # 两端对齐住在主按钮里：行本身还要在右端挂【剔除重复】，不能自己 space-between
+        self.assertIn("font-weight: 400", name, "卷名正常字重，不再抢成标题")
+        self.assertIn("font-size: 14px", name)
+        meta = rule_body(css, ".ed-batch-meta")
+        self.assertIn("font-size: 12px", meta, "时间 / 批次号统一 12px")
+        self.assertIn("color: var(--ink-soft)", meta)
+        main = rule_body(css, ".ed-batch-main")
+        self.assertIn("display: flex", main)
+        self.assertIn("flex-direction: row", main, "左半边横排；竖排就又是两行了")
+        self.assertIn("color: var(--accent)", rule_body(css, ".ed-batch-num"),
+                      "待审数字仍是绿色")
         open_rule = rule_body(css, ".ed-batch-open")
-        self.assertIn("justify-content: space-between", open_rule,
-                      "两端对齐：左边卷名、右边计数")
+        self.assertIn("flex: 1 1 0", open_rule,
+                      "主按钮按 0 基准吃满余宽：basis:auto 会把徽标和按钮挤到第二行")
+        self.assertIn("min-width: 0", open_rule, "名字长到爆也不许把三颗钮挤到第二行")
         self.assertIn("text-align: left", open_rule)
-        self.assertIn("flex: 1 1 auto", open_rule, "主按钮吃满整行，剔除钮才贴得住右端")
-        purge = css_rule(css, ".ed-batch-purge")
-        self.assertIn("flex: none", purge, "剔除钮不许被长批次号挤扁")
-        self.assertIn("border: 1px dashed", purge, "剔除是次要动作，虚线弱化")
-        self.assertIn("color: var(--ink-soft)", purge, "剔除按钮不许抢视觉重心")
 
-    def test_03_a_finished_batch_is_grey_sunk_and_unclickable(self) -> None:
-        """未审归零的批次：变灰、沉到最底、不可点——只能看。"""
-        js = read("plugin.js")
+    def test_02b_action_buttons_are_labelled_inline_svg_icons(self) -> None:
+        """三颗动作按钮只留图标：仍是可点元素、aria-label / title 在、SVG 内联、零外部请求。"""
+        js = read("ui_batches.js")
+        for marker in (
+            'document.createElementNS(ICON_NS, "svg")',
+            'svg.setAttribute("class", "ed-batch-icon")',
+            'svg.setAttribute("aria-hidden", "true")',
+            'purge.setAttribute("aria-label", "批次 " + card.batch_id + " 一键剔除重复题")',
+            'purge.setAttribute("data-icon", "dedupe")',
+            'iconizeBatchButton(row.querySelector(".btn-delete-batch"), "trash")',
+            'iconizeBatchButton(row.querySelector(".btn-return-batch"), "return")',
+            "if (label && !button.title) button.title = label;",
+        ):
+            self.assertIn(marker, js)
+        # 图标是手写路径，不引外部图标库 / CDN / 图片。
+        self.assertNotIn("<img", js)
+        self.assertNotIn("fontawesome", js.lower())
+        self.assertNotIn("cdn.", js.lower())
+        css = read("plugin.css")
+        buttons = rule_body(css, ".ed-batch-row .ed-batch-purge")
+        self.assertIn("width: 28px", buttons, "可点区域 28×28（图标 18×18 居中）")
+        self.assertIn("height: 28px", buttons)
+        self.assertIn("border: 0", buttons, "默认不描边，悬停才加深")
+        self.assertIn("opacity: 0.66", buttons)
+        hover = rule_body(css, ".ed-batch-row .ed-batch-purge:hover")
+        self.assertIn("opacity: 1", hover)
+
+    def test_02c_batch_hint_line_is_gone(self) -> None:
+        """标题下那行操作说明整行撤除（2026-12-07 用户拍板）：innerText 里不许再出现。"""
+        js = read("ui_batches.js")
+        self.assertIn('var hint = document.getElementById("edBatchesHint");', js)
+        self.assertIn("hint.parentNode.removeChild(hint);", js)
+        self.assertIn("removeBatchHint();", js, "开机就要撤，别等第一次 refresh")
+        self.assertNotIn("点任意一行进入审核", read("ui_batches.js"))
+
+    def test_03_sort_buttons_and_only_pending_filter(self) -> None:
+        """标题行右端三颗：时间 / 名称（Excel 式升降序）＋「只看未完成」开关。
+
+        排序键、方向、筛选都交宿主草稿代持（插件自己不碰浏览器本地存储）；
+        「只看未完成」把已审完的卡片从渲染列表里剔掉，不是挪到列表末尾。
+        """
+        js = read("ui_batches.js")
+        self.assertIn('var BATCH_VIEW_DRAFT_KEY = "editor:v2:batch_view";', js)
+        self.assertIn('var SORT_DEFAULT_DIR = { time: "desc", name: "asc" };', js)
+        self.assertIn('new window.Intl.Collator("zh-Hans-CN"', js,
+                      "中文卷名按现有拼音排序能力排，不自己造比较函数")
+        self.assertIn('hostCall("draft.save", {', js)
+        self.assertIn('hostCall("draft.load", { key: BATCH_VIEW_DRAFT_KEY })', js)
+        compare = fn_body(js, "compareBatchCards")
+        self.assertIn('var order = batchView.key === "name"', compare)
+        self.assertIn("? compareBatchName(left, right)", compare)
+        self.assertIn('if (batchView.dir === "desc") order = -order;', compare)
+        paint = fn_body(js, "paintBatchView")
+        self.assertIn('batchView.dir === "asc" ? " ▲" : " ▼"', paint, "升降序要有箭头字符")
+        self.assertIn('" is-active"', paint, "当前生效的那颗要高亮")
+        choose = fn_body(js, "chooseBatchSort")
+        self.assertIn('batchView.dir = batchView.dir === "asc" ? "desc" : "asc";', choose,
+                      "同一颗连点：升降翻转")
+        self.assertIn("batchView.dir = SORT_DEFAULT_DIR[key];", choose,
+                      "换一颗：按该列默认方向（时间降序 / 名称升序）")
         rows = fn_body(js, "renderBatchList")
-        self.assertIn("var leftDone = Number(left.pending_count) === 0 && !left.page_only ? 1 : 0;",
-                      rows)
-        self.assertIn("var rightDone = Number(right.pending_count) === 0 && !right.page_only ? 1 : 0;",
-                      rows)
-        self.assertIn("if (leftDone !== rightDone) return leftDone - rightDone;", rows,
-                      "审完的批次必须沉到列表最底；纯图卷还没框选，不许沉")
-        self.assertIn("row.setAttribute(\"data-done\", done ? \"true\" : \"false\");", rows)
-        # 行本身是容器，不可点的是里面那颗主按钮
+        self.assertIn("var cards = all.filter(function (card) {", rows)
+        self.assertIn('return batchView.filter !== "pending" || !batchDone(card);', rows,
+                      "筛掉的卡片不渲染，不是挪到列表末尾")
+        self.assertIn("cards.sort(compareBatchCards);", rows)
+        only = fn_body(js, "toggleOnlyPending")
+        self.assertIn('batchView.filter === "pending" ? "all" : "pending"', only)
+        done = fn_body(js, "batchDone")
+        self.assertIn("=== 0 && !card.page_only", done,
+                      "「审完」＝待审归零且不是纯图卷待框选，与变灰同一判据")
+        # 审完的卡片仍然是变灰、不可点，只是「沉底」改由排序 / 筛选决定。
+        self.assertIn('row.setAttribute("data-done", done ? "true" : "false");', rows)
         self.assertIn("open.disabled = true;", rows)
         self.assertIn('open.setAttribute("aria-disabled", "true");', rows)
-        # 未审为 0 的行不许挂点击：绑定只住在 else 分支里
         self.assertIn('open.addEventListener("click", function () { openBatch(card.batch_id); });', rows)
         self.assertLess(rows.index("if (done) {"),
                         rows.index('open.addEventListener("click"'),
                         "点开的绑定必须在 else 分支：审完的批次只许看")
         css = read("plugin.css")
-        done = rule_body(css, '.ed-batch-row[data-done="true"]')
-        self.assertIn("opacity:", done)
-        self.assertIn("cursor: default", done)
+        done_rule = rule_body(css, '.ed-batch-row[data-done="true"]')
+        self.assertIn("opacity:", done_rule)
+        self.assertIn("cursor: default", done_rule)
 
     def test_04_the_batch_bar_names_the_current_batch(self) -> None:
         js = read("plugin.js")
