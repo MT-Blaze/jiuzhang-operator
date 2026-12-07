@@ -127,7 +127,7 @@ class ModuleDictionaryTest(unittest.TestCase):
         # v22 起这里跟着 SCHEMA_VERSION 走：schema.sql 的版本号就是单源常量。
         body = self.paths.schema_path().read_text(encoding="utf-8")
         self.assertIn(f"PRAGMA user_version = {self.paths.SCHEMA_VERSION};", body)
-        self.assertEqual(24, self.paths.SCHEMA_VERSION)
+        self.assertEqual(25, self.paths.SCHEMA_VERSION)
 
     def test_04_fresh_build_has_ten_modules_and_empty_knowledge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

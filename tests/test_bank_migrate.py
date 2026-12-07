@@ -105,7 +105,7 @@ class MigrateV19Test(unittest.TestCase):
         con = sqlite3.connect(path)
         try:
             columns = _columns(con, "exams")
-            # 结构版本单源在 paths.SCHEMA_VERSION（v24 起是 24）。
+            # 结构版本单源在 paths.SCHEMA_VERSION（v25 起是 25）。
             self.assertEqual(self.modules["paths"].SCHEMA_VERSION, _version(con))
             self.assertEqual(16, len(columns))
             self.assertNotIn("volume_code", columns)
@@ -175,7 +175,7 @@ class MigrateV19Test(unittest.TestCase):
     def test_05_fresh_schema_has_no_volume_code(self) -> None:
         path = self._fresh("schema.db")
         self._verify_v19(path, 1)
-        self.assertEqual(24, self.modules["paths"].SCHEMA_VERSION)
+        self.assertEqual(25, self.modules["paths"].SCHEMA_VERSION)
         exams = self.modules["paths"].schema_path().read_text(encoding="utf-8")
         block = exams.split("CREATE TABLE exams", 1)[1]
         block = block.split(";", 1)[0]

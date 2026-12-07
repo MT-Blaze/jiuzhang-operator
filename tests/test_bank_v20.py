@@ -95,7 +95,7 @@ class SchemaV20Test(unittest.TestCase):
         self.assertIn("ix_knowledge_module_map_knowledge_point", body)
 
     def test_02_engine_guard_knows_the_new_table(self) -> None:
-        self.assertEqual(24, self.paths.SCHEMA_VERSION)
+        self.assertEqual(25, self.paths.SCHEMA_VERSION)
         self.assertEqual(46, len(self.builder.BASE_TABLES))
         self.assertIn("knowledge_module_map", self.builder.BASE_TABLES)
 

@@ -1,7 +1,8 @@
 """整卷送 MinerU（2.27.9 卡）：原卷 PDF 一次送、Markdown 按题号回填、回退单题批送。
 
-全用假传输层与假批次库：``extract_batch`` 只回构造好的 Markdown，绝不真调云端；
-``decide`` 的页数用假 pypdfium2，批库只给 ``source_backup``，不碰真实 ``data/``。
+全用假传输层与假批次库：extract_batch 只回构造好的 Markdown，绝不真调云端；
+decide 的页数桩在子进程取数口（page_pdf.pdf_page_count）上，批库只给
+source_backup，不碰真实 data/。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_mineru_whole``
 """
 
@@ -34,12 +35,6 @@ def _binding() -> SimpleNamespace:
 def _item(question_no: int, page_no: int = 1) -> dict:
     return {"id": "p%d" % question_no, "page_no": page_no,
             "question": {"stem": "本地题干", "source": {"question_no": str(question_no)}}}
-
-
-def _doc(number: int) -> mock.MagicMock:
-    document = mock.MagicMock()
-    document.__len__.return_value = number
-    return document
 
 
 class SplitMarkdownTest(unittest.TestCase):
@@ -115,11 +110,13 @@ class DecideTest(unittest.TestCase):
     """整卷条件：PDF、页数 ≤40、副本读得出；其余回退单题批送。"""
 
     def _decide(self, path: Path, pages: int, backup: str = "原卷.pdf") -> dict:
+        # 页数现在由子进程数（PDFium 不再进主进程）：桩打在 decide_pdf 的取数口上。
         with mock.patch.object(pending_db, "connect", return_value=mock.MagicMock()), \
                 mock.patch.object(batches, "batch_row",
                                   return_value={"source_backup": backup}), \
                 mock.patch.object(assets, "backup_paths", return_value=[path]), \
-                mock.patch("pypdfium2.PdfDocument", return_value=_doc(pages)):
+                mock.patch.object(mineru_whole.page_pdf, "pdf_page_count",
+                                  return_value=(pages, "")):
             return mineru_whole.decide("B-001")
 
     def test_pdf_within_limit_is_whole_ok(self) -> None:

@@ -222,7 +222,7 @@ class CrossPageOrchestrationTest(unittest.TestCase):
         crops = {1: [{"index": 0, "no": 8, "region": dict(entries[0]["regions"][0]),
                       "png": main_png, "width": 60, "height": 20}]}
 
-        def fake_crop(data, synth, dpi=300):
+        def fake_crop(data, synth, dpi=300, on_crash=None):
             made = {}
             for entry in synth:
                 region = entry["regions"][0]
