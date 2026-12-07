@@ -457,6 +457,35 @@ def main() -> int:
                                                        "prefs_before": prefs_before}
                 result["notes"].append("本机 registry 没给版面引擎就绪条目，未做真实切换")
 
+            # 最长引擎名（本机是「千问 Qwen2.5-VL（本地）」）：桌面宽度下选中值不许被裁。
+            rec_opts = result["behavior"]["recognize_initial"]["options"]
+            longest = max(rec_opts, key=lambda item: len(item["text"]))
+            if len(rec_opts) > 1:
+                canvas.locator("#edRecognizeEngine").select_option(longest["value"])
+                page.wait_for_timeout(600)
+                fit = canvas.locator("#edRecognizeEngine").evaluate("""select => {
+                  var option = select.options[select.selectedIndex];
+                  var style = getComputedStyle(select);
+                  var canvas = document.createElement('canvas');
+                  var ctx = canvas.getContext('2d');
+                  ctx.font = style.fontSize + ' ' + style.fontFamily;
+                  var textWidth = +ctx.measureText(option.textContent).width.toFixed(2);
+                  var padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+                  return {text: option.textContent, text_width: textWidth,
+                          padding: padding, select_width: select.clientWidth,
+                          needed: +(textWidth + padding + 12).toFixed(2)};
+                }""")
+                result["behavior"]["longest_name_fit"] = fit
+                canvas.locator(".ed-batches-head").screenshot(
+                    path=str(shots / "09-head-long-name-1920.png"))
+                result["shots"]["09-head-long-name-1920"] = str(
+                    shots / "09-head-long-name-1920.png")
+                check("桌面宽度下最长引擎名的选中值不被截断",
+                      fit["needed"] <= fit["select_width"],
+                      fit)
+                canvas.locator("#edRecognizeEngine").select_option("auto")
+                page.wait_for_timeout(600)
+
             options_after = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)["selects"]
             result["behavior"]["selects_after"] = options_after
             check("切换往返后两个下拉的选项数、选中值均未变",
