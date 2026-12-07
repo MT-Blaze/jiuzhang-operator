@@ -1592,28 +1592,42 @@ class EditorReviewDeskTest(unittest.TestCase):
                       "迟到的草稿只许补「还没载入」，不许覆盖已回到列表的清空态")
 
     def test_02_batch_card_is_one_compact_line(self) -> None:
-        """2026-12-07 用户拍板：两行压成一行。
+        """2026-12-07 用户拍板（第 2 版）：一行只剩卷名、徽标、待审 N/M、日期、三颗图标。
 
-        左边卷名（正常字重）＋ 12px 小字（时间 / 批次号 / 待审 N/M），右边三颗图标按钮；
-        单卡目标高度 ≤48px，实际像素由真机探针量（tests/batch_card_probe.py）。
+        版式：`卷名 ………… [疑重][未切出][待审 3/22]  12-07  [⧉][🗑][↻]`
+
+        - 日期只写到「日」（跨年才带年份），时分不上卡片；批次号与
+          「池内 / 已保存 / 已裁删」三个计数一律撤除，卡片上不再有 `#B-`；
+        - 徽标与待审 N/M 排在日期左边（CSS order），日期是固定一列、所有卡片竖直对齐；
+        - 日期取「开始解析的时刻」（``parse_started_at``），老批次才退到 ``created_at``；
+        - 显示截到日，排序仍按完整时刻（秒级）比；
+        - 单卡目标高度 ≤48px，实际像素由真机探针量（tests/batch_card_probe.py）。
         """
-        js = read("plugin.js")
-        stamp = fn_body(js, "shortBatchStamp")
-        self.assertIn('" " + hit[4] + ":" + hit[5]', stamp,
-                      "小字只报月日与时刻，年份和星期都省给文件名")
-        self.assertNotIn("星期", stamp)
+        js = read("ui_batches.js")
+        label = fn_body(js, "batchDateLabel")
+        self.assertIn(r'/^(\d{4})-(\d{2})-(\d{2})/', label, "日期只取到日，时分不参与")
+        self.assertIn('hit[2] + "-" + hit[3]', label, "今年内只写月-日")
+        self.assertIn('hit[1] + "-" + hit[2] + "-" + hit[3]', label, "跨年才把年份带上")
+        self.assertNotIn('":"', label, "卡片上不许出现时分")
+        sort_time = fn_body(js, "batchSortTime")
+        self.assertIn("card.parse_started_at || card.created_at", sort_time,
+                      "排序按完整时刻（开始解析优先），显示截到日不代表排序也砍精度")
         rows = fn_body(js, "renderBatchList")
         self.assertIn('el("span", "ed-batch-name", batchNameOf(card))', rows,
                       "卷名仍取原文件名，老批次才退到批次标签")
-        self.assertIn('shortBatchStamp(card.created_at) + " | 批次 #" + card.batch_id', rows)
+        self.assertIn('var startedAt = String(card.parse_started_at || card.created_at || "");',
+                      rows, "日期取开始解析时刻，老批次才退回建批次时刻")
+        self.assertIn('el("span", "ed-batch-time", batchDateLabel(startedAt))', rows)
+        for gone in ('"批次 #"', '"池内 "', '"已保存 "', '"已裁删 "', "shortBatchStamp"):
+            self.assertNotIn(gone, rows, "卡片上不许再有 " + gone)
         self.assertIn('el("span", "ed-batch-label", "待审 ")', rows)
         self.assertIn('el("span", "ed-batch-num", String(pending))', rows)
         self.assertIn('el("span", "ed-batch-num ed-batch-total", String(total))', rows)
-        # 待审 N/M 搬进左半边（main），与时间 / 批次号同一行，不再横跨整行。
-        self.assertIn("main.appendChild(right);", rows)
-        self.assertLess(rows.index("main.appendChild(right);"),
-                        rows.index("open.appendChild(main);"),
-                        "待审 N/M 要跟小字同住左边，才叫「全部内容压进一行」")
+        # 待审 N/M 与日期同住右端那一列（不再塞进主按钮里的 main）。
+        self.assertIn("row.appendChild(right);", rows)
+        self.assertLess(rows.index("row.appendChild(right);"),
+                        rows.index("row.appendChild(stamp);"),
+                        "待审 N/M 要排在日期左边，同一列右对齐")
         css = read("plugin.css")
         row = rule_body(css, ".ed-batch-row")
         self.assertIn("padding: 6px 10px", row, "上下内边距压到 6px，卡片才进 48px")
@@ -1621,12 +1635,25 @@ class EditorReviewDeskTest(unittest.TestCase):
         name = rule_body(css, ".ed-batch-name")
         self.assertIn("font-weight: 400", name, "卷名正常字重，不再抢成标题")
         self.assertIn("font-size: 14px", name)
-        meta = rule_body(css, ".ed-batch-meta")
-        self.assertIn("font-size: 12px", meta, "时间 / 批次号统一 12px")
-        self.assertIn("color: var(--ink-soft)", meta)
-        main = rule_body(css, ".ed-batch-main")
-        self.assertIn("display: flex", main)
-        self.assertIn("flex-direction: row", main, "左半边横排；竖排就又是两行了")
+        stamp_rule = rule_body(css, ".ed-batch-time")
+        self.assertIn("font-size: 12px", stamp_rule, "日期与待审 N/M 统一 12px")
+        self.assertIn("color: var(--ink-soft)", stamp_rule)
+        self.assertIn("order: 4", stamp_rule, "日期排在三颗图标左边")
+        self.assertIn("flex: none", stamp_rule, "日期不吃余宽")
+        self.assertIn("width: 68px", stamp_rule,
+                      "日期列宽钉死（容得下跨年的 2025-12-01），整列左右都不动")
+        self.assertIn("text-align: right", stamp_rule, "日期右对齐，一列竖直成线")
+        self.assertIn("font-variant-numeric: tabular-nums", stamp_rule,
+                      "等宽数字，日期宽度不随数字跳动")
+        self.assertIn("order: 3", rule_body(css, ".ed-batch-right"), "待审 N/M 紧贴日期左边")
+        self.assertIn("order: 5", rule_body(css, ".ed-batch-row .ed-batch-purge"),
+                      "三颗图标排在日期右边")
+        actions = rule_body(css, ".ed-batch-actions")
+        self.assertIn("min-width: 92px", actions,
+                      "动作槽固定占三颗 28px 的位子：按钮少的批次不许把日期顶歪")
+        self.assertIn("justify-content: flex-end", actions, "按钮少时靠右站，收尾同一条竖线")
+        self.assertIn("order: 2", rule_body(css, ".ed-batch-row > .ed-batch-dedupe"),
+                      "徽标排在待审 N/M 左边")
         self.assertIn("color: var(--accent)", rule_body(css, ".ed-batch-num"),
                       "待审数字仍是绿色")
         open_rule = rule_body(css, ".ed-batch-open")

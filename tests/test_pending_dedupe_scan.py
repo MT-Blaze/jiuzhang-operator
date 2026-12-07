@@ -62,18 +62,20 @@ PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 PLUGIN_ID = "org.jiuzhang.bank-engine"
 STAMP = "2026-01-15T09:00:00+08:00"
 FAIL_CODE = "dedupe_scan_bank_unavailable"
-# 卡片既有 11 键（app/core/pending/batch/batches.py:67-79），v9 加原卷页图两键，
-# v10 再加扫描批标记，第 15 键才是 dedupe
+# 卡片既有 11 键（app/core/pending/batch/batches.py），v9 加原卷页图两键，
+# v10 再加扫描批标记，之后是 dedupe 与 route；2026-12-07 第 2 版加 parse_started_at
+# （解析开工时刻，卡片上的日期取它）。
 CARD_KEYS = {
     "batch_id", "label", "created_at", "updated_at", "source_backup", "source_name",
     "meta", "approved_count", "total", "pending_count", "done",
-    "page_only", "scan_batch", "page_count",
+    "page_only", "scan_batch", "page_count", "parse_started_at",
 }
 CARD_TYPES = {
     "batch_id": str, "label": str, "created_at": str, "updated_at": str,
     "source_backup": str, "source_name": str, "meta": dict,
     "approved_count": int, "total": int, "pending_count": int, "done": bool,
     "page_only": bool, "scan_batch": bool, "page_count": int,
+    "parse_started_at": str,
 }
 
 STEM_A = "初查口径题甲：已知 $f(x)=x^2-5x+6$，求它的零点个数（　　）。"
@@ -524,7 +526,12 @@ class DegradedTest(DedupeScanCase):
 
 class CardCompatTest(DedupeScanCase):
     def test_05_batch_card_keeps_eleven_keys_and_adds_dedupe(self) -> None:
-        """判据 5 + ⑤ 重写版：两处卡片（列表与 save_draft 回执）14 键零缺失 + dedupe/route 是 dict。"""
+        """判据 5 + ⑤ 重写版：两处卡片（列表与 save_draft 回执）既有键零缺失 + dedupe/route 是 dict。
+
+        除了 dedupe 与 route 两个「整块挂上来」的键，其余键一起钉在这里：
+        ``parse_started_at``（解析开工时刻，卡片上的日期取它）是 2026-12-07 第 2 版新增的，
+        不是偷偷多出来的键；没跑过解析的批次给空串，由前端退回 created_at。
+        """
         saved = self._draft(_doc(STEM_A), source_name="初查模拟.pdf")
         batch_id = saved["batch_id"]
         receipt = saved["batch"]

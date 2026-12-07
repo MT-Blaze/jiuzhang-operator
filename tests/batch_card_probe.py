@@ -9,6 +9,11 @@ after 模式：跑全量判据——单卡高度、三颗内联 SVG 图标按钮
 状态徽标仍在 DOM、三颗排序/筛选钮、排序与筛选的真实顺序、宿主草稿持久化，
 以及三颗动作按钮的真机点击（剔除重复弹窗 / 重新识别打回 / 删除批次确认）。
 
+2026-12-07 第 2 版追加：卡片上只留卷名、徽标、待审 N/M、日期、三颗图标——
+日期只到「日」（跨年才带年份）、竖直对齐、徽标在日期左侧，卡片文本里不许再有
+`#B-` / 池内 / 已保存 / 已裁删。日期取 ``parse_started_at``（开工时刻）。
+真实「一次拖 3 个文件」的开工时刻取证在 tests/batch_time_probe.py。
+
 隔离：editor 与 bank-engine 复制进独立插件目录，另起随机端口与独立 JZO_DATA_DIR，
 不碰本机 data/。批次用 HTTP 接口真入池，created_at 与 route / 未审数用库里补丁摆好，
 全部判据来自真实渲染后的 DOM。
@@ -71,6 +76,11 @@ NAMES = [
 ]
 CREATED = ["2026-12-01T09:00:00", "2026-12-02T09:00:00", "2026-12-03T09:00:00",
            "2026-12-04T09:00:00", "2026-12-05T09:00:00"]
+# 解析开工时刻（卡片上的日期取它）：按天铺开。第 0 批刻意落在去年，
+# 用来验「跨年才带年份」——它仍是最早的一批，排序期望不因此改变。
+STARTED = ["2025-12-01T09:00:00+08:00", "2026-12-02T09:00:00+08:00",
+           "2026-12-03T09:00:00+08:00", "2026-12-04T09:00:00+08:00",
+           "2026-12-05T09:00:00+08:00"]
 
 
 def _doc(stem: str, answer: str = "A") -> dict:
@@ -248,7 +258,10 @@ def main() -> int:
             for index, batch_id in enumerate(ids):
                 con.execute("UPDATE batches SET created_at = ?, updated_at = ? WHERE batch_id = ?",
                             (CREATED[index], CREATED[index], batch_id))
-            failure = {"done": True, "text_layer": True, "failures": [
+                con.execute("UPDATE batches SET route_json = ? WHERE batch_id = ?",
+                            (wire.dumps({"started_at": STARTED[index]}, ensure_ascii=False),
+                             batch_id))
+            failure = {"done": True, "text_layer": True, "started_at": STARTED[1], "failures": [
                 {"file": "北京市2024届高三上学期期末数学试卷.pdf", "step": "自动切题",
                  "reason": "探针摆的一条识别失败", "severity": "error", "page_no": 1}]}
             con.execute("UPDATE batches SET route_json = ? WHERE batch_id = ?",
@@ -304,6 +317,79 @@ def main() -> int:
                       canvas.locator(".ed-batch-row .ed-batch-right").count() == len(ids)
                       and "待审" in canvas.locator(".ed-batch-right").first.inner_text(),
                       {"text": canvas.locator(".ed-batch-right").first.inner_text()})
+
+                # ---------- 日期列：只到日、竖直对齐、徽标在左（2026-12-07 第 2 版） ----------
+                cards_text = canvas.locator("#edBatches").inner_text()
+                for gone in ("#B-", "池内", "已保存", "已裁删"):
+                    check("卡片文本里不再出现「%s」" % gone, gone not in cards_text,
+                          {"hit": gone, "sample": cards_text[:160]})
+                layout = canvas.locator(".ed-batch-row").evaluate_all(
+                    "nodes => nodes.map(n => {"
+                    "  const t = n.querySelector('.ed-batch-time');"
+                    "  const r = n.querySelector('.ed-batch-right');"
+                    "  const edge = (e, side) => e"
+                    "    ? Math.round(e.getBoundingClientRect()[side] * 10) / 10 : null;"
+                    "  const badges = Array.from(n.querySelectorAll("
+                    "    '.ed-batch-dedupe, .ed-batch-failbadge, .ed-batch-fill'));"
+                    "  return {"
+                    "    batch: n.getAttribute('data-batch'),"
+                    "    time: t ? t.textContent.trim() : '',"
+                    "    title: t ? t.getAttribute('title') : '',"
+                    "    timeLeft: edge(t, 'left'), timeRight: edge(t, 'right'),"
+                    "    ledger: r ? r.textContent.trim() : '',"
+                    "    ledgerRight: edge(r, 'right'),"
+                    "    badges: badges.map(b => ({"
+                    "      text: b.textContent.trim(), right: edge(b, 'right')}))};"
+                    "})")
+                result["metrics"]["date_column"] = layout
+                today_year = time.strftime("%Y")
+
+                def _label(iso: str) -> str:
+                    """卡片上该显示的日期：今年内只写月-日，跨年才带年份。"""
+                    return iso[5:10] if iso[:4] == today_year else iso[:10]
+
+                expected = {batch: _label(STARTED[index]) for index, batch in enumerate(ids)}
+                by_batch = {entry["batch"]: entry for entry in layout}
+                check("每张卡都有日期，且只写到「日」（跨年才带年份）",
+                      len(layout) == len(ids)
+                      and all(by_batch.get(batch, {}).get("time") == expected[batch]
+                              for batch in ids),
+                      {"got": {b: by_batch.get(b, {}).get("time") for b in ids},
+                       "expected": expected})
+                def _title(iso: str) -> str:
+                    """title 里那一串完整时刻：日期 + 星期 + 时分秒，与库里 started_at 同值。"""
+                    day = time.strptime(iso[:10], "%Y-%m-%d")
+                    return "开始解析：%s-星期%s-%s" % (
+                        iso[:10], "一二三四五六日"[day.tm_wday], iso[11:19])
+
+                titles = {batch: by_batch.get(batch, {}).get("title") for batch in ids}
+                check("日期的 title 就是库里那一串开工时刻（到秒，不是建批次时刻）",
+                      all(titles[batch] == _title(STARTED[index])
+                          for index, batch in enumerate(ids)),
+                      {"got": titles,
+                       "expected": {b: _title(STARTED[i]) for i, b in enumerate(ids)}})
+                rights = [by_batch[b]["timeRight"] for b in ids if b in by_batch]
+                check("日期右边缘竖直对齐（同一列，误差 ≤1px）",
+                      bool(rights) and max(rights) - min(rights) <= 1,
+                      {"right_edges": rights})
+                ledger_rights = {b: by_batch[b]["ledgerRight"] for b in ids if b in by_batch}
+                check("待审 N/M 与日期同列右对齐，且排在日期左边",
+                      bool(ledger_rights)
+                      and max(ledger_rights.values()) - min(ledger_rights.values()) <= 1
+                      and all(value <= by_batch[b]["timeLeft"]
+                              for b, value in ledger_rights.items()),
+                      {"ledger_right": ledger_rights,
+                       "time_left": {b: by_batch[b]["timeLeft"] for b in ids if b in by_batch}})
+                badge_rows = {b: by_batch[b]["badges"] for b in ids
+                              if b in by_batch and by_batch[b]["badges"]}
+                check("状态徽标都在日期左边（疑重 / 未自动切出）",
+                      len(badge_rows) >= 2
+                      and all(entry["right"] <= by_batch[batch]["timeLeft"]
+                              for batch, entries in badge_rows.items() for entry in entries),
+                      badge_rows)
+                list_shot = shots / "date-column.png"
+                canvas.locator("#edBatches .ed-batch-list").screenshot(path=str(list_shot))
+                result["shots"].append(str(list_shot))
 
                 # ---------- 三颗图标按钮 ----------
                 icons = canvas.locator(".ed-batch-icon")

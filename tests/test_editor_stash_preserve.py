@@ -47,6 +47,9 @@ global.window = {
   setInterval: function () { return 0; },
   clearInterval: function () {},
 };
+// 插件开机要撤掉标题下那行说明（removeBatchHint）：真页面上有 document，
+// 这里给最小替身，让「撤不掉就当没有」这条分支照原样走。
+global.document = { getElementById: function () { return null; } };
 
 function load(name) {
   vm.runInThisContext(
@@ -150,6 +153,7 @@ const dom = {};
   dom[key] = {
     value: "", textContent: "",
     setAttribute: function () {}, addEventListener: function () {},
+    querySelector: function () { return null; },
     classList: { add: function () {}, remove: function () {}, toggle: function () {} },
     style: {},
   };
