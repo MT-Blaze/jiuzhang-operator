@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""版式小刀卡（2026-12-07）：排序 / 筛选钮贴身标题、收集筐可拖宽、重新识别图标。
+"""版式小刀卡（2026-12-07）：排序 / 筛选钮贴身标题、两栏分栏拖动、重新识别图标。
 
-真机口径（拖动、持久化、误触文件框、图标外观）由 tests/layout_tweak_probe.py
-在隔离底座里取证；这里只钉可静态判定的部分。
+真机口径（分栏拖动、上下限、比例持久化、误触文件框、图标外观）由
+tests/layout_tweak_probe.py 在隔离底座里取证；这里只钉可静态判定的部分。
 """
 
 from __future__ import annotations
@@ -50,52 +50,62 @@ class BatchHeadLayoutTest(unittest.TestCase):
         self.assertIn("flex: none", group)
 
 
-class BasketWidthTest(unittest.TestCase):
-    """收集筐：默认半列宽、右侧把手拖动、草稿代持、双击复位。"""
+class BatchSplitTest(unittest.TestCase):
+    """「批次列表 | 收集筐」之间的分栏拖动：两栏互补、比例落草稿、双击复位。"""
 
-    def test_01_markup_has_a_separator_handle_inside_the_basket(self) -> None:
+    def test_01_the_divider_sits_between_the_two_columns(self) -> None:
         html = read("index.html")
-        start = html.index('class="ed-basket" id="edBasket"')
-        end = html.index("</div>", html.index('id="edBasketGrip"'))
-        basket = html[start:end]
-        self.assertIn('id="edBasketGrip"', basket, "把手必须长在收集筐里")
-        self.assertIn('role="separator"', basket)
-        self.assertIn('aria-orientation="vertical"', basket)
-        self.assertIn('tabindex="0"', basket, "把手要能键盘调宽")
-        self.assertIn("双击恢复默认", basket, "双击复位写进 aria-label/title")
+        self.assertIn('id="edBatchesBody"', html)
+        self.assertIn('id="edBatchCol"', html)
+        self.assertIn('id="edBasketCol"', html)
+        self.assertIn('<script src="ui_batch_split.js"></script>', html,
+                      "分栏模块必须真的被加载")
+        self.assertLess(html.index('id="edBatchCol"'), html.index('id="edBatchSplit"'))
+        self.assertLess(html.index('id="edBatchSplit"'), html.index('id="edBasketCol"'),
+                        "分隔条必须夹在两栏之间")
+        split = html[html.index('id="edBatchSplit"'):html.index("</div>", html.index('id="edBatchSplit"'))]
+        self.assertIn('role="separator"', split)
+        self.assertIn('aria-orientation="vertical"', split)
+        self.assertIn('tabindex="0"', split, "分隔条要能键盘调宽")
+        self.assertNotIn("edBasketGrip", html, "筐右缘的旧把手必须退场")
+        self.assertNotIn("ed-basket-grip", html)
 
-    def test_02_width_is_dragged_and_stored_through_the_host_draft(self) -> None:
-        js = read("ui_basket_resize.js")
-        self.assertIn('<script src="ui_basket_resize.js"></script>', read("index.html"),
-                      "把手模块必须真的被加载")
-        self.assertIn('var BASKET_WIDTH_KEY = "editor:v2:basket_width";', js)
-        self.assertIn("var BASKET_MIN_W = 240;", js, "下限 240px，不能拖成一条线")
-        self.assertIn("var BASKET_DEFAULT_RATIO = 0.5;", js, "首开取列宽一半")
-        self.assertIn('hostCall("draft.save", { key: BASKET_WIDTH_KEY,', js,
-                      "与排序选择同一套宿主草稿存取")
-        self.assertIn('hostCall("draft.load", { key: BASKET_WIDTH_KEY })', js)
-        self.assertIn("basketEl.style.width = width + \"px\";", js)
+    def test_02_drag_changes_both_columns_and_stores_the_ratio(self) -> None:
+        js = read("ui_batch_split.js")
+        self.assertIn('var PERSIST_KEY = "editor:v2:batch_split";', js)
+        self.assertIn("var DEFAULT_RATIO = 0.618;", js, "默认回到现有黄金分割")
+        self.assertIn("var MIN_LEFT = 260;", js)
+        self.assertIn("var MIN_RIGHT = 240;", js)
+        self.assertIn('bodyEl.style.gridTemplateColumns = left + "px " + right + "px";', js,
+                      "拖动改的是整条栅格，两栏之和恒等于可用宽度")
+        self.assertIn("var right = total - left;", js, "收集筐永远吃掉右栏剩余宽度")
+        self.assertIn('hostCall("draft.save", { key: PERSIST_KEY, value: { ratio: ratio } })', js,
+                      "存比例而不是像素")
+        self.assertIn('hostCall("draft.load", { key: PERSIST_KEY })', js)
+        self.assertIn("event.clientX - drag.startX", js)
+        self.assertIn('window.addEventListener("resize"', js,
+                      "窗口变化按比例还原")
+        self.assertIn("applyRatio(DEFAULT_RATIO)", js, "双击 / Home 复位")
         self.assertIn("setPointerCapture", js)
-        self.assertIn("event.clientX - drag.startX", js, "横向拖动改宽")
-        intake = read("ui_intake.js")
-        self.assertIn('".ed-basket-x, .ed-basket-go, .ed-basket-grip"', intake,
-                      "点把手不许冒泡成「点筐选文件」")
-        self.assertIn("if (event.target === basketGripEl) return;", intake,
-                      "把手的 Enter / Space 归它自己，不弹文件框")
-        self.assertIn("if (basketResize) basketResize.wire();", intake)
-        self.assertIn("event.key === \"ArrowLeft\"", js)
-        self.assertIn("basketDefaultWidth()", js, "双击 / Home 回到默认宽度")
+        self.assertIn("if (batchSplit) batchSplit.wire();", read("ui_intake.js"))
+        self.assertNotIn("ed-basket-grip", read("ui_intake.js"))
 
-    def test_03_css_defaults_and_limits_do_not_overflow(self) -> None:
+    def test_03_the_basket_fills_the_right_column_and_the_divider_is_thin(self) -> None:
         css = read("layout.css")
+        body = css_rule(css, ".ed-batches-body")
+        self.assertIn("position: relative", body, "分隔条 absolute 在两栏缝隙正中")
+        self.assertIn("grid-template-columns: 1.618fr 1fr", body,
+                      "JS 未介入时的默认比例仍是黄金分割")
         basket = css_rule(css, ".ed-basket")
-        self.assertIn("width: var(--ed-basket-w, 50%)", basket,
-                      "首开半列宽；实际像素由脚本夹在 [240, 列宽] 后写内联")
-        self.assertIn("max-width: 100%", basket, "窗口变窄也不许溢出中栏")
-        grip = css_rule(css, ".ed-basket-grip")
-        self.assertIn("cursor: col-resize", grip, "悬停是横向缩放光标")
-        self.assertIn("touch-action: none", grip, "触屏拖动不带着页面滚")
-        self.assertIn("body.ed-basket-resizing", css)
+        self.assertIn("width: 100%", basket, "筐必须铺满右栏，不再自带定宽")
+        self.assertNotIn("--ed-basket-w", basket)
+        split = css_rule(css, ".ed-batch-split")
+        self.assertIn("cursor: col-resize", split)
+        self.assertIn("top: 0", split, "贯穿整个内容高度")
+        self.assertIn("bottom: 0", split)
+        line = css_rule(css, ".ed-batch-split::before")
+        self.assertIn("width: 1px", line, "默认只留一条 1px 分隔线")
+        self.assertNotIn(".ed-basket-grip", css, "旧把手样式必须退场")
 
 
 class RefreshIconTest(unittest.TestCase):

@@ -139,12 +139,13 @@ GEOMETRY_JS = """() => {
   var group = box(document.querySelector('.ed-batch-sort-group'));
   var actions = box(document.querySelector('.ed-batches-actions'));
   var head = box(document.querySelector('.ed-batches-head'));
+  var bodyNode = document.getElementById('edBatchesBody');
+  var body = box(bodyNode);
+  var left = box(document.getElementById('edBatchCol'));
+  var right = box(document.getElementById('edBasketCol'));
   var basketNode = document.getElementById('edBasket');
   var basket = box(basketNode);
-  var col = box(document.querySelector('.ed-basket-col'));
-  var body = box(document.querySelector('.ed-batches-body'));
-  var grip = box(document.getElementById('edBasketGrip'));
-  var colNode = document.querySelector('.ed-basket-col');
+  var split = box(document.getElementById('edBatchSplit'));
   var titleNode = document.querySelector('.ed-drop-title');
   var titleRects = null;
   if (titleNode) {
@@ -162,6 +163,9 @@ GEOMETRY_JS = """() => {
     titleCenter = {text: +((tr.left + tr.right) / 2).toFixed(2),
                    box: +((br.left + br.right) / 2).toFixed(2)};
   }
+  var total = (left && right) ? +(left.width + right.width).toFixed(2) : null;
+  var gapCenter = (left && right) ? +((left.right + right.left) / 2).toFixed(2) : null;
+  var splitCenter = split ? +((split.left + split.right) / 2).toFixed(2) : null;
   return {
     viewport: {width: window.innerWidth, height: window.innerHeight},
     title: title, group: group, actions: actions, head: head,
@@ -175,10 +179,21 @@ GEOMETRY_JS = """() => {
     actionsRightGap: (head && actions) ? +(head.right - actions.right).toFixed(2) : null,
     actionsTopDelta: (title && actions)
       ? +((actions.top + actions.height / 2) - (title.top + title.height / 2)).toFixed(2) : null,
-    basket: basket, basketCol: col, body: body, grip: grip,
-    basketRatioOfCol: (basket && col) ? +(basket.width / col.width * 100).toFixed(2) : null,
-    basketRatioOfBody: (basket && body) ? +(basket.width / body.width * 100).toFixed(2) : null,
-    colOverflow: colNode ? colNode.scrollWidth - colNode.clientWidth : null,
+    body: body, left: left, right: right, basket: basket, split: split,
+    total: total,
+    leftRatio: total ? +(left.width / total).toFixed(4) : null,
+    rightRatio: total ? +(right.width / total).toFixed(4) : null,
+    basketFillsRight: Boolean(basket && right)
+      && Math.abs(basket.width - right.width) <= 0.5
+      && Math.abs(basket.left - right.left) <= 0.5
+      && Math.abs(basket.right - right.right) <= 0.5,
+    splitCentered: (splitCenter != null && gapCenter != null)
+      ? Math.abs(splitCenter - gapCenter) <= 1 : false,
+    splitFullHeight: Boolean(split && body)
+      && Math.abs(split.top - body.top) <= 0.5
+      && Math.abs(split.bottom - body.bottom) <= 0.5,
+    gridColumns: bodyNode ? getComputedStyle(bodyNode).gridTemplateColumns : '',
+    bodyOverflow: bodyNode ? bodyNode.scrollWidth - bodyNode.clientWidth : null,
     basketOverflow: basketNode ? basketNode.scrollWidth - basketNode.clientWidth : null,
     dropTitleRects: titleRects,
     dropTitleCenter: titleCenter,
@@ -270,9 +285,10 @@ def main() -> int:
             print("geometry " + json.dumps({k: geom[k] for k in (
                 "viewport", "title", "group", "actions", "titleGroupGap",
                 "titleGroupCenterDelta", "groupSameRowAsTitle", "actionsRightGap",
-                "actionsTopDelta", "basket", "basketCol", "basketRatioOfCol",
-                "basketRatioOfBody", "colOverflow", "cardCount", "doneCount",
-                "iconCount")}, ensure_ascii=False))
+                "actionsTopDelta", "body", "left", "right", "basket", "split",
+                "total", "leftRatio", "rightRatio", "splitCentered",
+                "splitFullHeight", "cardCount", "doneCount", "iconCount")},
+                ensure_ascii=False))
             check("三颗与标题同一行", geom["groupSameRowAsTitle"],
                   {"title": geom["title"], "group": geom["group"]})
             check("三颗与标题垂直居中对齐（中心线偏差 ≤1px）",
@@ -317,23 +333,40 @@ def main() -> int:
                   {"all": cards_all, "pending": cards_pending,
                    "restored": cards_restored, "pressed": pressed_filter})
 
-            # ---------- 2. 收集筐：默认宽度 / 点击选文件 / 拖拽 / 持久化 ----------
-            snap(page, "02-basket-default")
-            result["widths"]["default"] = {"px": geom["basket"]["width"],
-                                           "col_px": geom["basketCol"]["width"],
-                                           "ratio_col": geom["basketRatioOfCol"],
-                                           "ratio_body": geom["basketRatioOfBody"]}
-            check("默认宽度约为列宽一半（且不低于最小 240px）",
-                  geom["basket"]["width"] >= 240
-                  and geom["basket"]["width"] <= geom["basketCol"]["width"] + 0.5,
-                  result["widths"]["default"])
-            check("默认不横向溢出（列 scrollWidth == clientWidth）",
-                  geom["colOverflow"] == 0, {"colOverflow": geom["colOverflow"]})
-            centered = geom["dropTitleCenter"]
-            check("筐内文案水平居中且只有一行",
-                  bool(centered) and abs(centered["text"] - centered["box"]) <= 1.5
-                  and len(geom["dropTitleRects"] or []) == 1,
-                  {"center": centered, "rects": geom["dropTitleRects"]})
+            # ---------- 2. 两栏分栏拖动：默认 / 偏左 / 偏右 / 极限 / 复位 / 持久化 ----------
+            snap(page, "02-split-default")
+
+            def metric(g):
+                return {"left_px": g["left"]["width"], "right_px": g["right"]["width"],
+                        "total_px": g["total"], "basket_px": g["basket"]["width"],
+                        "left_ratio": g["leftRatio"], "right_ratio": g["rightRatio"],
+                        "grid": g["gridColumns"]}
+
+            def drag_split(dx):
+                handle = canvas.locator("#edBatchSplit").bounding_box()
+                x = handle["x"] + handle["width"] / 2
+                y = handle["y"] + min(handle["height"] / 2, 180)
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x + dx, y, steps=24)
+                page.mouse.up()
+                page.wait_for_timeout(450)
+                return canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
+
+            base = geom
+            base_total = base["total"]
+            result["widths"]["default"] = metric(base)
+            check("默认比例仍是 1.618:1（左 61.8% / 右 38.2%）",
+                  0.61 <= base["leftRatio"] <= 0.63,
+                  {"left_ratio": base["leftRatio"], "right_ratio": base["rightRatio"]})
+            check("收集筐填满右栏（宽/左/右三边与右栏重合）",
+                  base["basketFillsRight"], {"basket": base["basket"], "right": base["right"]})
+            check("分隔条落在两栏缝隙正中且贯穿整个内容高度",
+                  base["splitCentered"] and base["splitFullHeight"],
+                  {"split": base["split"], "body": base["body"],
+                   "left": base["left"], "right": base["right"]})
+            check("默认无横向溢出", base["bodyOverflow"] == 0 and base["basketOverflow"] == 0,
+                  {"body": base["bodyOverflow"], "basket": base["basketOverflow"]})
 
             # 拖入高亮：dragenter 亮、dragleave 复原（不真的落文件）
             highlight = canvas.locator("#edRoot").evaluate("""() => {
@@ -368,108 +401,126 @@ def main() -> int:
                 page.wait_for_timeout(300)
 
             # 普通点击仍能选文件（filechooser 必须弹一次）
-            before_click = len(choosers)
+            choosers_before_drag = len(choosers)
             canvas.locator(".ed-basket-empty").click(position={"x": 20, "y": 20})
             page.wait_for_timeout(500)
-            check("普通点击收集筐仍会弹出文件选择框", len(choosers) == before_click + 1,
+            check("普通点击收集筐仍会弹出文件选择框", len(choosers) == choosers_before_drag + 1,
                   {"choosers": len(choosers)})
+            choosers_before_drag = len(choosers)
 
-            grip = canvas.locator("#edBasketGrip")
-            has_grip = grip.count() == 1
-            check("收集筐右侧有拖拽把手（role=separator）", has_grip, {"count": grip.count()})
-            result["widths"]["dragged"] = None
-            if has_grip:
-                box = grip.bounding_box()
-                before_drag = canvas.locator("#edBasket").bounding_box()
-                choosers_before_drag = len(choosers)
-                x = box["x"] + box["width"] / 2
-                y = box["y"] + box["height"] / 2
-                page.mouse.move(x, y)
-                page.mouse.down()
-                page.mouse.move(x + 140, y, steps=14)
-                page.mouse.up()
-                page.wait_for_timeout(500)
-                after_drag = canvas.locator("#edBasket").bounding_box()
-                check("拖拽改宽：宽度增加约 140px", after_drag["width"] > before_drag["width"] + 120,
-                      {"before": round(before_drag["width"], 2),
-                       "after": round(after_drag["width"], 2)})
-                check("拖完松手没有弹出文件选择框",
-                      len(choosers) == choosers_before_drag,
-                      {"choosers": len(choosers)})
-                result["widths"]["dragged"] = {
-                    "px": round(after_drag["width"], 2),
-                    "col_px": round(geom["basketCol"]["width"], 2),
-                    "ratio_col": round(after_drag["width"] / geom["basketCol"]["width"] * 100, 2),
-                    "ratio_body": round(after_drag["width"] / geom["body"]["width"] * 100, 2)}
-                snap(page, "03-basket-dragged")
+            # 偏左：分隔条左移 260px → 左栏变窄、右栏变宽
+            shifted_left = drag_split(-260)
+            result["widths"]["shift_left"] = metric(shifted_left)
+            snap(page, "03-split-left")
+            check("分隔条左移：左栏变窄约 260px、右栏等量变宽，总宽不变",
+                  abs(shifted_left["left"]["width"] - (base["left"]["width"] - 260)) <= 2
+                  and abs(shifted_left["right"]["width"] - (base["right"]["width"] + 260)) <= 2
+                  and abs(shifted_left["total"] - base_total) <= 0.5,
+                  result["widths"]["shift_left"])
+            check("偏左时收集筐仍填满右栏", shifted_left["basketFillsRight"],
+                  {"basket": shifted_left["basket"], "right": shifted_left["right"]})
 
-                # 持久化：草稿槽里应当有宽度值
-                slots = page.evaluate("() => Object.keys(localStorage)")
-                basket_slots = {k: page.evaluate("k => localStorage.getItem(k)", k)
-                                for k in slots if "basket" in k or "batch_view" in k}
-                result["persist"] = basket_slots
-                print("persist " + json.dumps(basket_slots, ensure_ascii=False))
-                check("宽度写进宿主草稿槽（draft.save）", any(
-                    "basket" in k for k in basket_slots), list(basket_slots))
+            # 偏右：分隔条右移 500px → 左栏变宽、右栏变窄
+            shifted_right = drag_split(500)
+            result["widths"]["shift_right"] = metric(shifted_right)
+            snap(page, "04-split-right")
+            check("分隔条右移：左栏变宽约 500px、右栏等量变窄，总宽不变",
+                  abs(shifted_right["left"]["width"] - (shifted_left["left"]["width"] + 500)) <= 2
+                  and abs(shifted_right["right"]["width"] - (shifted_left["right"]["width"] - 500)) <= 2
+                  and abs(shifted_right["total"] - base_total) <= 0.5,
+                  result["widths"]["shift_right"])
+            check("偏右时收集筐仍填满右栏", shifted_right["basketFillsRight"],
+                  {"basket": shifted_right["basket"], "right": shifted_right["right"]})
 
-                dragged_width = after_drag["width"]
-                page.reload(wait_until="networkidle")
-                page.locator(".ws-plugin-item", has_text="录题工作台").first.click()
-                expect(canvas.locator("#edRoot")).to_be_visible(timeout=20000)
-                page.wait_for_timeout(1200)
-                reloaded = canvas.locator("#edBasket").bounding_box()
-                result["widths"]["reloaded"] = round(reloaded["width"], 2)
-                check("刷新后宽度仍是拖动后的值",
-                      abs(reloaded["width"] - dragged_width) <= 1.5,
-                      {"before_reload": round(dragged_width, 2),
-                       "after_reload": round(reloaded["width"], 2)})
+            # 极限：拖到最左（左栏 260 下限）
+            min_left = drag_split(-4000)
+            result["widths"]["min_left"] = metric(min_left)
+            check("拖到最左：左栏不小于 260px、右栏不小于 240px，总宽不变",
+                  min_left["left"]["width"] >= 259.5
+                  and min_left["right"]["width"] >= 239.5
+                  and abs(min_left["total"] - base_total) <= 0.5,
+                  result["widths"]["min_left"])
+            check("拖到最左：收集筐仍填满右栏", min_left["basketFillsRight"],
+                  {"basket": min_left["basket"], "right": min_left["right"]})
 
-                # 最小 / 最大限制
-                grip = canvas.locator("#edBasketGrip")
-                box = grip.bounding_box()
-                x = box["x"] + box["width"] / 2
-                y = box["y"] + box["height"] / 2
-                page.mouse.move(x, y)
-                page.mouse.down()
-                page.mouse.move(x - 2000, y, steps=20)
-                page.mouse.up()
-                page.wait_for_timeout(400)
-                min_box = canvas.locator("#edBasket").bounding_box()
-                result["widths"]["min"] = round(min_box["width"], 2)
-                check("拖到最左仍不小于 240px", min_box["width"] >= 239,
-                      {"width": round(min_box["width"], 2)})
-                grip = canvas.locator("#edBasketGrip")
-                box = grip.bounding_box()
-                x = box["x"] + box["width"] / 2
-                y = box["y"] + box["height"] / 2
-                page.mouse.move(x, y)
-                page.mouse.down()
-                page.mouse.move(x + 3000, y, steps=20)
-                page.mouse.up()
-                page.wait_for_timeout(400)
-                max_box = canvas.locator("#edBasket").bounding_box()
-                col_box = canvas.locator(".ed-basket-col").bounding_box()
-                result["widths"]["max"] = {"px": round(max_box["width"], 2),
-                                           "col_px": round(col_box["width"], 2)}
-                check("拖到最右不超过列宽（不出界）",
-                      max_box["width"] <= col_box["width"] + 0.5
-                      and max_box["x"] + max_box["width"] <= col_box["x"] + col_box["width"] + 0.5,
-                      result["widths"]["max"])
+            # 极限：拖到最右（右栏 240 下限）
+            min_right = drag_split(6000)
+            result["widths"]["min_right"] = metric(min_right)
+            check("拖到最右：右栏不小于 240px、左栏不小于 260px，总宽不变",
+                  min_right["right"]["width"] >= 239.5
+                  and min_right["left"]["width"] >= 259.5
+                  and abs(min_right["total"] - base_total) <= 0.5,
+                  result["widths"]["min_right"])
+            check("拖到最右：收集筐仍填满右栏", min_right["basketFillsRight"],
+                  {"basket": min_right["basket"], "right": min_right["right"]})
 
-                # 双击把手恢复默认宽度
-                grip = canvas.locator("#edBasketGrip")
-                box = grip.bounding_box()
-                page.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-                page.wait_for_timeout(500)
-                reset_width = canvas.locator("#edBasket").bounding_box()["width"]
-                result["widths"]["reset"] = round(reset_width, 2)
-                check("双击把手恢复默认宽度（与首开一致）",
-                      abs(reset_width - geom["basket"]["width"]) <= 1.5,
-                      {"default": geom["basket"]["width"],
-                       "reset": round(reset_width, 2)})
-                snap(page, "04-basket-reset")
-                check("双击 / 拖拽全程没有误触文件选择框",
-                      len(choosers) == 1, {"choosers": len(choosers)})
+            # 双击复位默认比例
+            handle = canvas.locator("#edBatchSplit").bounding_box()
+            page.mouse.dblclick(handle["x"] + handle["width"] / 2,
+                                handle["y"] + min(handle["height"] / 2, 180))
+            page.wait_for_timeout(500)
+            reset = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
+            result["widths"]["reset"] = metric(reset)
+            snap(page, "05-split-reset")
+            check("双击分隔条恢复默认比例（与首开同宽）",
+                  abs(reset["left"]["width"] - base["left"]["width"]) <= 1.5
+                  and abs(reset["right"]["width"] - base["right"]["width"]) <= 1.5,
+                  {"default": metric(base), "reset": metric(reset)})
+
+            # 窄窗口：按比例收，收集筐仍填满右栏、不出界
+            page.set_viewport_size({"width": 1200, "height": 800})
+            page.wait_for_timeout(700)
+            narrow = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
+            result["widths"]["narrow"] = metric(narrow)
+            result["widths"]["narrow"]["basket_overflow"] = narrow["basketOverflow"]
+            result["widths"]["narrow"]["body_overflow"] = narrow["bodyOverflow"]
+            check("窄窗口里两栏仍守下限、收集筐仍填满右栏、无横向溢出",
+                  narrow["left"]["width"] >= 259.5
+                  and narrow["right"]["width"] >= 239.5
+                  and narrow["basketFillsRight"] and narrow["basketOverflow"] == 0
+                  and narrow["bodyOverflow"] == 0,
+                  result["widths"]["narrow"])
+            snap(page, "06-narrow")
+            page.set_viewport_size({"width": 1920, "height": 1080})
+            page.wait_for_timeout(700)
+            restored = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
+            result["widths"]["restored_wide"] = metric(restored)
+            check("窗口拉回原宽后回到用户比例（下限夹住不吞掉比例）",
+                  abs(restored["left"]["width"] - base["left"]["width"]) <= 1.5,
+                  {"default": metric(base), "restored": metric(restored)})
+
+            # 比例持久化：拖到 0.73 左右，刷新后按比例还原
+            persisted = drag_split(150)
+            slots = page.evaluate("() => Object.keys(localStorage)")
+            split_slots = {k: page.evaluate("k => localStorage.getItem(k)", k)
+                           for k in slots if "batch_split" in k}
+            result["persist"] = split_slots
+            print("persist " + json.dumps(split_slots, ensure_ascii=False))
+            stored = 0.0
+            for text in split_slots.values():
+                try:
+                    stored = float(json.loads(text).get("value", {}).get("ratio") or 0)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    stored = 0.0
+            check("比例写进宿主草稿槽（存 ratio，不存像素）",
+                  bool(split_slots) and abs(stored - persisted["leftRatio"]) <= 0.01,
+                  {"stored_ratio": stored, "live_ratio": persisted["leftRatio"]})
+            dragged_left = persisted["left"]["width"]
+
+            page.reload(wait_until="networkidle")
+            page.locator(".ws-plugin-item", has_text="录题工作台").first.click()
+            expect(canvas.locator("#edRoot")).to_be_visible(timeout=20000)
+            page.wait_for_timeout(1200)
+            reloaded = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
+            result["widths"]["reloaded"] = metric(reloaded)
+            snap(page, "07-split-reloaded")
+            check("刷新后比例还原（左栏宽与拖动后一致）",
+                  abs(reloaded["left"]["width"] - dragged_left) <= 1.5
+                  and abs(reloaded["leftRatio"] - persisted["leftRatio"]) <= 0.005,
+                  {"before_reload": metric(persisted), "after_reload": metric(reloaded)})
+            check("拖分隔条 / 双击全程没有误触文件选择框",
+                  len(choosers) == choosers_before_drag,
+                  {"choosers": len(choosers)})
 
             # ---------- 3. 图标：三颗仍各自 1 个内联 SVG ----------
             geom2 = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
@@ -489,30 +540,6 @@ def main() -> int:
                   bool(returns) and "A8 8 0 1 1" in returns[0]
                   and returns[0].rstrip().endswith("Z"),
                   {"path": result["icon_return_path"]})
-            page.screenshot(path=str(shots / "05-final-list.png"))
-
-            # ---------- 4. 窄窗口：不溢出、不挤成一条 ----------
-            page.set_viewport_size({"width": 1000, "height": 760})
-            page.wait_for_timeout(600)
-            narrow = canvas.locator("#edRoot").evaluate(GEOMETRY_JS)
-            result["widths"]["narrow"] = {
-                "basket_px": narrow["basket"]["width"],
-                "col_px": narrow["basketCol"]["width"],
-                "ratio_col": narrow["basketRatioOfCol"],
-                "basket_overflow": narrow["basketOverflow"],
-                "right_gap": round(narrow["basketCol"]["right"]
-                                   - narrow["basket"]["right"], 2),
-                "min_allowed": min(240, narrow["basketCol"]["width"]),
-                "title_lines": len(narrow["dropTitleRects"] or []),
-            }
-            check("窄窗口里筐不溢出、宽度不小于 min(240, 列宽)、标题仍一行",
-                  narrow["basketOverflow"] == 0
-                  and narrow["basket"]["right"] <= narrow["basketCol"]["right"] + 0.5
-                  and narrow["basket"]["width"] >= min(240, narrow["basketCol"]["width"]) - 0.5
-                  and narrow["basket"]["width"] <= narrow["basketCol"]["width"] + 0.5
-                  and len(narrow["dropTitleRects"] or []) == 1,
-                  result["widths"]["narrow"])
-            snap(page, "06-narrow")
             browser.close()
 
         failures = [item for item in result["checks"] if not item["ok"]]
