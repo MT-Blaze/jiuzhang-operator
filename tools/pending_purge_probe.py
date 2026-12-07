@@ -236,8 +236,19 @@ def main() -> int:
             expect(row).to_be_visible(timeout=20000)
             purge = row.locator(".ed-batch-purge")
             expect(purge).to_be_visible(timeout=10000)
-            check("批次卡片右侧有「剔除重复」", purge.inner_text().strip() == "剔除重复",
-                  {"label": purge.inner_text().strip()})
+            # 2026-12-07 起卡片上的动作按钮只留图标：文字搬进 aria-label 与 title，
+            # 按可访问名找这颗钮，不再指望按钮里有一串可见文字。
+            purge_aria = purge.get_attribute("aria-label") or ""
+            purge_title = purge.get_attribute("title") or ""
+            purge_text = purge.inner_text().strip()
+            purge_icon = purge.locator("svg.ed-batch-icon").count()
+            check("批次卡片右侧有【剔除重复】图标按钮（文字在 aria-label / title 里）",
+                  "一键剔除重复题" in purge_aria
+                  and purge_title.startswith("剔除重复")
+                  and purge_text == ""
+                  and purge_icon == 1,
+                  {"aria": purge_aria, "title": purge_title,
+                   "text": purge_text, "icon": purge_icon})
 
             purge.click()
             modal = canvas.locator("#epBatchPurgeModal")

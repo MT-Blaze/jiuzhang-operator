@@ -1518,11 +1518,13 @@ class EditorBatchTest(unittest.TestCase):
         self.assertIn('id="epBatchPurgeModal"', canvas_only(html),
                       "一键剔除弹窗必须挂在画布根下；留在辅助栏根下，画布帧里就是 0×0")
         self.assertNotIn('id="epBatchPurgeModal"', panel_only(html))
-        js = read("ui_batches.js")
-        self.assertIn('var purge = el("button", "ed-batch-purge");', js)
+        # 卡片上的那一颗按钮归 ui_batch_view.js（列表渲染）；拉清单与执行剔除仍住 ui_batches.js。
+        view = read("ui_batch_view.js")
+        self.assertIn('var purge = el("button", "ed-batch-purge");', view)
         self.assertIn('purge.setAttribute("aria-label", "批次 " + card.batch_id + " 一键剔除重复题");',
-                      js)
-        self.assertIn('purge.setAttribute("data-icon", "dedupe");', js)
+                      view)
+        self.assertIn('purge.setAttribute("data-icon", "dedupe");', view)
+        js = read("ui_batches.js")
         self.assertIn('hostCall("pending.batch_duplicates"', js)
         self.assertIn('hostCall("pending.purge_duplicates"', js)
 
@@ -1603,7 +1605,8 @@ class EditorReviewDeskTest(unittest.TestCase):
         - 显示截到日，排序仍按完整时刻（秒级）比；
         - 单卡目标高度 ≤48px，实际像素由真机探针量（tests/batch_card_probe.py）。
         """
-        js = read("ui_batches.js")
+        # 2026-12-07 起，卡片渲染与日期 / 排序 / 徽标整块搬去 ui_batch_view.js：判据跟着代码走。
+        js = read("ui_batch_view.js")
         label = fn_body(js, "batchDateLabel")
         self.assertIn(r'/^(\d{4})-(\d{2})-(\d{2})/', label, "日期只取到日，时分不参与")
         self.assertIn('hit[2] + "-" + hit[3]', label, "今年内只写月-日")
@@ -1664,7 +1667,7 @@ class EditorReviewDeskTest(unittest.TestCase):
 
     def test_02b_action_buttons_are_labelled_inline_svg_icons(self) -> None:
         """三颗动作按钮只留图标：仍是可点元素、aria-label / title 在、SVG 内联、零外部请求。"""
-        js = read("ui_batches.js")
+        js = read("ui_batch_view.js")
         for marker in (
             'document.createElementNS(ICON_NS, "svg")',
             'svg.setAttribute("class", "ed-batch-icon")',
@@ -1690,12 +1693,19 @@ class EditorReviewDeskTest(unittest.TestCase):
         self.assertIn("opacity: 1", hover)
 
     def test_02c_batch_hint_line_is_gone(self) -> None:
-        """标题下那行操作说明整行撤除（2026-12-07 用户拍板）：innerText 里不许再出现。"""
-        js = read("ui_batches.js")
-        self.assertIn('var hint = document.getElementById("edBatchesHint");', js)
-        self.assertIn("hint.parentNode.removeChild(hint);", js)
-        self.assertIn("removeBatchHint();", js, "开机就要撤，别等第一次 refresh")
-        self.assertNotIn("点任意一行进入审核", read("ui_batches.js"))
+        """标题下那行操作说明整行撤除（2026-12-07 用户拍板）：源码里就没有，运行时也不必再撤。
+
+        上一版是「源码留着、开机 removeBatchHint() 再删掉」；2026-12-07 收尾把那行 <p>
+        从 index.html 直接删了，撤它的函数与调用随之一起下线——留着一个找不到节点的空函数
+        只会让下一个人以为这行还在。
+        """
+        html = read("index.html")
+        self.assertNotIn("edBatchesHint", html, "那行说明已从源码删掉，不留占位")
+        self.assertNotIn("未审完的批次排在最前", html, "那行说明的整句不许留在源码里")
+        for name in ("ui_batches.js", "ui_batch_view.js"):
+            js = read(name)
+            self.assertNotIn("edBatchesHint", js, name + " 里不许再去找这个节点")
+            self.assertNotIn("removeBatchHint", js, "撤说明的函数随那行说明一起删了")
 
     def test_03_sort_buttons_and_only_pending_filter(self) -> None:
         """标题行右端三颗：时间 / 名称（Excel 式升降序）＋「只看未完成」开关。
@@ -1703,7 +1713,7 @@ class EditorReviewDeskTest(unittest.TestCase):
         排序键、方向、筛选都交宿主草稿代持（插件自己不碰浏览器本地存储）；
         「只看未完成」把已审完的卡片从渲染列表里剔掉，不是挪到列表末尾。
         """
-        js = read("ui_batches.js")
+        js = read("ui_batch_view.js")
         self.assertIn('var BATCH_VIEW_DRAFT_KEY = "editor:v2:batch_view";', js)
         self.assertIn('var SORT_DEFAULT_DIR = { time: "desc", name: "asc" };', js)
         self.assertIn('new window.Intl.Collator("zh-Hans-CN"', js,

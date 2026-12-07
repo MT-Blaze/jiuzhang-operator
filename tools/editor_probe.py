@@ -9,8 +9,9 @@ AI 改写走本机 OpenAI 兼容桩（JZO_AI_BASE_URL 指向 127.0.0.1），
 探针全程不出网，也不依赖本机 .env 里老师的真密钥。
 
 检查项（按军令 #24 的六条铁律逐条落地）：
-- **首屏是批次列表**：整幅画布铺满卡片行，第一行是原文件名，第二行灰字
-  「月-日 时刻 | 批次 #B-xxx」，右边「待审 n / N」（数字绿色），整行悬停有反馈；
+- **首屏是批次列表**：整幅画布铺满卡片行，一张卡只用一行——卷名、状态徽标、
+  「待审 n / N」（数字绿色）、日期列、三颗图标按钮（文字在 aria-label / title 里），
+  整行悬停有反馈；标题行右端三颗排序 / 筛选钮（时间 / 名称 / 只看未完成）；
 - **点行任意位置**（连左内边距那种空白处）直接切入三栏审核，抬头写着当前批次号；
 - **二屏底栏四颗钮**：单题入库 / 全部入库 / 存为待审 / 彻底删除；旧的保存、变式与批量条全撤；
 - **防呆**：停留超 3 分钟静默存回待审核池，只在底部日志留一行灰字，不弹窗；
@@ -18,7 +19,7 @@ AI 改写走本机 OpenAI 兼容桩（JZO_AI_BASE_URL 指向 127.0.0.1），
   三个裁决「覆盖 / 放弃 / 合并为解析二」只住辅助栏（画布里一颗按钮都没有）；
   两边答案不同时两颗写库钮锁死、只留放弃；覆盖不新增题目，合并只增「解法二」；
 - **识别有出入照切不误**：画布上不弹红窗，只有底部日志一行警告；
-- 审完的批次卡片变灰、沉到列表最底下、点不动（待审 0 / N ✅）；
+- 审完的批次卡片变灰、点不动（待审 0 / N ✅），「只看未完成」把它从列表里滤掉；
 - 全流程闭环：后台入池 → 批次列表展现 → 点入审核 → 存草稿 → 审完入库 → 批次清零变灰。
 """
 
@@ -83,9 +84,10 @@ MARK = "探针v3草稿"
 CANVAS = "#wsPanel_plugin_org_jiuzhang_editor .ws-plugin-frame"
 PANEL = "#wsContextSlot .ws-context-frame"
 
-BATCH_STAMP_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2} \| 批次 #B-\d{3,}$")
 # 卡片右侧是「待审 n / N」：n 是这一批在池里的真实行数，N 是录入时累加的总数。
 CARD_COUNT_RE = re.compile(r"待审\s*(?P<pending>\d+)\s*/\s*(?P<total>\d+)")
+# 卡片上的日期列只写到「日」：今年内「12-07」，跨年才带年份「2025-12-07」。
+CARD_DATE_RE = re.compile(r"^(?:\d{4}-)?\d{2}-\d{2}$")
 # 军令 #32 第五步的账：抽走的题另记「池内」，入库的记「已保存」（2026-12-06 前叫「已入库」），
 # 池内【删除】的记「已裁删」，四段合起来才等于总数（ui_batches.js:206-231 卡片、
 # :129-152 ledgerText 抬头同一份算法）。
@@ -826,13 +828,25 @@ def main() -> int:
             result["metrics"]["seed_type"] = seed_doc.get("type")
 
             left_text = seed_row.locator(".ed-batch-name").inner_text()
-            meta_text = seed_row.locator(".ed-batch-meta").inner_text()
-            check("卡片第一行是原文件名",
+            card_text = " ".join(seed_row.inner_text().split())
+            check("卡片左边就是卷名（原文件名）",
                   bool(left_text.strip()),
                   {"name": left_text})
-            check("卡片第二行是「月-日 时刻 | 批次 #B-xxx」",
-                  bool(BATCH_STAMP_RE.match(meta_text.strip())),
-                  {"meta": meta_text})
+            # 2026-12-07 第 2 版：两行卡片（第一行原文件名、第二行「月-日 时刻 | 批次 #B-xxx」）
+            # 并成一行——旧的 .ed-batch-meta 与批次号一起撤除，日期独立成一列。
+            check("卡片是单行：旧的第二行 .ed-batch-meta 与批次号 #B- 都不在",
+                  seed_row.locator(".ed-batch-meta").count() == 0
+                  and "#B-" not in card_text
+                  and seed_row.locator(".ed-batch-time").count() == 1,
+                  {"text": card_text[:120],
+                   "meta": seed_row.locator(".ed-batch-meta").count()})
+            date_text = seed_row.locator(".ed-batch-time").inner_text().strip()
+            date_title = seed_row.locator(".ed-batch-time").get_attribute("title") or ""
+            check("日期列只写到「日」，完整时刻（到秒）留在 title 与读屏标签里",
+                  bool(CARD_DATE_RE.match(date_text))
+                  and date_title.startswith("开始解析：")
+                  and "星期" in date_title,
+                  {"date": date_text, "title": date_title})
             right_text = seed_row.locator(".ed-batch-right").inner_text()
             count = CARD_COUNT_RE.search(right_text)
             aria = seed_row.locator(".ed-batch-open").get_attribute("aria-label") or ""
@@ -848,30 +862,43 @@ def main() -> int:
                 "n => getComputedStyle(n).color")
             check("未审数字是绿色的", num_color == "rgb(47, 107, 79)",
                   {"color": num_color})
-            justify = seed_row.locator(".ed-batch-open").evaluate(
-                "n => getComputedStyle(n).justifyContent")
-            check("卡片的题面与未审数两端对齐（space-between）", justify == "space-between",
-                  {"justify": justify})
+            # 版式（2026-12-07 第 2 版）：卷名按 0 基准吃满余宽，右端依次是
+            # 「待审 N/M（order 3）→ 日期（order 4）→ 三颗图标（order 5）」，
+            # 日期是固定 68px 的一列，日期列左边贴着待审 N/M。
+            open_flex = seed_row.locator(".ed-batch-open").evaluate(
+                "n => getComputedStyle(n).flex")
             row_box = seed_row.bounding_box()
+            check("主按钮按 0 基准吃满余宽，单卡高度 ≤48px",
+                  open_flex.startswith("1 1 0") and row_box["height"] <= 48,
+                  {"flex": open_flex, "height": round(row_box["height"], 2)})
             right_box = seed_row.locator(".ed-batch-right").bounding_box()
-            open_box = seed_row.locator(".ed-batch-open").bounding_box()
-            flush = round((open_box["x"] + open_box["width"])
-                          - (right_box["x"] + right_box["width"]), 2)
-            vertical = round(abs((open_box["y"] + open_box["height"] / 2)
-                                 - (right_box["y"] + right_box["height"] / 2)), 2)
-            check("未审数贴紧题面按钮右缘、垂直居中",
-                  0 <= flush <= 24 and vertical <= 4,
+            stamp_box = seed_row.locator(".ed-batch-time").bounding_box()
+            flush = round(stamp_box["x"] - (right_box["x"] + right_box["width"]), 2)
+            vertical = round(abs((right_box["y"] + right_box["height"] / 2)
+                                 - (stamp_box["y"] + stamp_box["height"] / 2)), 2)
+            check("待审 N/M 紧贴日期列左边、与日期垂直居中",
+                  -1 <= flush <= 12 and vertical <= 4,
                   {"flush": flush, "vertical": vertical})
+            actions_box = seed_row.locator(".ed-batch-actions").bounding_box()
             purge_box = seed_row.locator(".ed-batch-purge").bounding_box()
             delete_box = seed_row.locator(".btn-delete-batch").bounding_box()
             row_gap = round((row_box["x"] + row_box["width"])
                             - (delete_box["x"] + delete_box["width"]), 2)
-            pair_gap = round(delete_box["x"]
-                             - (purge_box["x"] + purge_box["width"]), 2)
-            check("「删除批次」贴紧整行右缘，「剔除重复」紧挨在它左边",
-                  0 <= row_gap <= 24 and 0 <= pair_gap <= 16,
-                  {"row_gap": row_gap, "pair_gap": pair_gap,
-                   "purge_x": purge_box["x"], "delete_x": delete_box["x"]})
+            date_gap = round(purge_box["x"]
+                             - (stamp_box["x"] + stamp_box["width"]), 2)
+            check("三颗图标排在日期右边，「删除批次」贴住整行右缘",
+                  0 <= row_gap <= 16 and date_gap >= 0
+                  and actions_box["width"] >= 92,
+                  {"row_gap": row_gap, "date_gap": date_gap,
+                   "slot_width": round(actions_box["width"], 2)})
+            purge_aria = seed_row.locator(".ed-batch-purge").get_attribute("aria-label") or ""
+            purge_text = seed_row.locator(".ed-batch-purge").inner_text().strip()
+            icon_count = seed_row.locator(".ed-batch-icon").count()
+            check("图标按钮：文字进 aria-label、按钮里是内联 SVG、没有可见文字",
+                  "一键剔除重复题" in purge_aria and purge_text == ""
+                  and seed_row.locator(".ed-batch-purge svg.ed-batch-icon").count() == 1
+                  and icon_count >= 2,
+                  {"aria": purge_aria, "text": purge_text, "icons": icon_count})
             bg_before = seed_row.evaluate("n => getComputedStyle(n).backgroundColor")
             seed_row.hover()
             page.wait_for_timeout(300)
@@ -2087,15 +2114,43 @@ def main() -> int:
                 "n => getComputedStyle(n).color")
             check("审完的卡片数字也褪成灰的", done_num_color == "rgb(109, 99, 85)",
                   {"color": done_num_color})
+            # 2026-12-07 第 2 版：「沉底」改由排序 / 筛选接管，判据跟着换——
+            # 默认时间降序，这一批建得最早，所以落在最后；真行为由「只看未完成」验。
             order = canvas.locator(".ed-batch-row").evaluate_all(
                 "nodes => nodes.map(n => [n.getAttribute('data-batch'),"
                 " n.getAttribute('data-done')])")
             flags = [flag for _batch, flag in order]
             first_done = flags.index("true") if "true" in flags else len(flags)
-            check("审完的批次沉到列表最底下",
+            time_btn = canvas.locator('.ed-batch-sort[data-sort="time"]')
+            name_btn = canvas.locator('.ed-batch-sort[data-sort="name"]')
+            only_btn = canvas.locator(".ed-batch-only-pending")
+            check("标题行右端三颗排序 / 筛选钮：时间默认降序并高亮",
+                  time_btn.count() == 1 and name_btn.count() == 1 and only_btn.count() == 1
+                  and "▼" in time_btn.inner_text()
+                  and "is-active" in (time_btn.get_attribute("class") or ""),
+                  {"time": time_btn.inner_text().strip(),
+                   "name": name_btn.inner_text().strip(),
+                   "only": only_btn.inner_text().strip()})
+            check("默认时间降序：审完的那一批（建得最早）排在最后",
                   bool(order) and order[-1][0] == batch_id
                   and flags[first_done:] == ["true"] * len(flags[first_done:]),
                   {"order": order})
+            only_btn.click()
+            page.wait_for_timeout(250)
+            filtered_rows = canvas.locator(".ed-batch-row").count()
+            check("点「只看未完成」后审完的卡片从 DOM 里消失（不是挪到末尾）",
+                  canvas.locator('.ed-batch-row[data-batch="%s"]' % batch_id).count() == 0
+                  and filtered_rows == len(order) - 1
+                  and "is-active" in (only_btn.get_attribute("class") or "")
+                  and "✓" in only_btn.inner_text(),
+                  {"rows": filtered_rows, "before": len(order),
+                   "label": only_btn.inner_text().strip()})
+            only_btn.click()
+            page.wait_for_timeout(250)
+            check("再点一次「只看未完成」恢复全部",
+                  canvas.locator('.ed-batch-row[data-batch="%s"]' % batch_id).count() == 1
+                  and canvas.locator(".ed-batch-row").count() == len(order),
+                  {"rows": canvas.locator(".ed-batch-row").count()})
             page.screenshot(path=str(shots / "v3-done.png"))
             done_box = done_row.bounding_box()
             page.mouse.click(done_box["x"] + 4, done_box["y"] + done_box["height"] / 2)
@@ -2859,16 +2914,20 @@ def main() -> int:
             def b31a_card_view(batch: str) -> dict:
                 node = b31a_node(batch)
                 if node.count() == 0:
-                    return {"present": False, "status": None, "text": "",
+                    return {"present": False, "status": None, "text": "", "detail": "",
                             "aria_busy": None, "red": False,
                             "row": canvas.locator(
                                 '.ed-batch-row[data-batch="%s"]' % batch).count()}
                 text = node.first.inner_text().strip()
+                # 2026-12-07 第 2 版：卡片只剩一行，徽标压成「疑重 3」/「初查未完成」/「初查中…」，
+                # 完整那句搬进 title 与 aria-label（两处同值）——账面判据改读那一份 detail。
+                detail = (node.first.get_attribute("title") or "").strip()
                 return {"present": True,
                         "status": node.first.get_attribute("data-dedupe-status"),
                         "text": text,
+                        "detail": detail,
                         "aria_busy": node.first.get_attribute("aria-busy"),
-                        "red": "疑似重复" in text,
+                        "red": "疑似重复" in detail,
                         "row": 1}
 
             def b31a_wait_api(batch: str, status: str, timeout: float) -> tuple[dict, float]:
@@ -2916,11 +2975,13 @@ def main() -> int:
             b31a_refresh_list()
             view_pending = b31a_card_view(batch_placeholder)
             view_50 = b31a_card_view(batch50)  # 挂初查的那一批：能撞上 pending 就一起留档
-            check("pending 态口径：data-dedupe-status==pending、不含「疑似重复」字样、aria-busy=true、新文案逐字",
+            check("pending 态口径：data-dedupe-status==pending、短徽标「初查中…」、aria-busy=true、"
+                  "完整文案逐字在 title 里",
                   view_pending["present"] and view_pending["status"] == "pending"
                   and view_pending["red"] is False
                   and view_pending["aria_busy"] == "true"
-                  and view_pending["text"] == "初查结果未出，存入前仍会强校验",
+                  and view_pending["text"] == "初查中…"
+                  and view_pending["detail"] == "初查结果未出，存入前仍会强校验",
                   {"placeholder": view_pending, "hooked50_at_first_refresh": view_50})
             page.screenshot(path=str(shots / "v31a-pending.png"),
                             full_page=False)
@@ -2959,9 +3020,11 @@ def main() -> int:
             secs_visible = round(time.perf_counter() - t31a_ingest, 2)
             red_match = re.search(
                 r"疑似重复 (\d+) 道（批内重复 (\d+) 题 / 主库已有 (\d+) 题）",
-                view_done["text"])
-            check("判据7 · 【返回列表】后卡片自动亮含「疑似重复」的红字，批内/主库两栏拆开，≤15 秒",
+                view_done["detail"])
+            check("判据7 · 【返回列表】后卡片自动亮「疑重 N」红徽标（完整账在 title），"
+                  "批内/主库两栏拆开，≤15 秒",
                   bool(red_match) and secs_visible <= 15
+                  and view_done["text"] == "疑重 %d" % int(api_done.get("redundant", -1))
                   and [int(g) for g in red_match.groups()] ==
                   [int(api_done.get("redundant", -1)),
                    int(api_done.get("batch_redundant", -1)),
@@ -3090,11 +3153,12 @@ def main() -> int:
                     "nodes => nodes.map(n => (n.textContent || '').trim())")
                 no_absolution = not any(("没有重复" in t) or ("无重复" in t)
                                          for t in all_texts)
-                check("判据9 · 主库读不通时卡片逐字是「初查未完成（主库读不通），存入前仍会强校验」，"
+                check("判据9 · 主库读不通时卡片短徽标逐字是「初查未完成」、完整那句在 title，"
                       "且所有卡片都不出现「没有重复」",
                       status_fail == 201 and api_failed.get("status") == "failed"
                       and view_failed["status"] == "failed"
-                      and view_failed["text"] == "初查未完成（主库读不通），存入前仍会强校验"
+                      and view_failed["text"] == "初查未完成"
+                      and view_failed["detail"] == "初查未完成（主库读不通），存入前仍会强校验"
                       and view_failed["red"] is False and no_absolution,
                       {"batch": batch_fail, "wait_seconds": secs_failed,
                        "api_dedupe": api_failed, "card": view_failed,

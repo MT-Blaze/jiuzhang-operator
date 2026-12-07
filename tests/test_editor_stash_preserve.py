@@ -47,9 +47,14 @@ global.window = {
   setInterval: function () { return 0; },
   clearInterval: function () {},
 };
-// 插件开机要撤掉标题下那行说明（removeBatchHint）：真页面上有 document，
-// 这里给最小替身，让「撤不掉就当没有」这条分支照原样走。
-global.document = { getElementById: function () { return null; } };
+// 视图里的内联 SVG 图标走 document.createElementNS，批次列表也认 document：
+// 真页面上有 document，这里给最小替身，让「加载即执行」的那几行照原样走。
+global.document = {
+  getElementById: function () { return null; },
+  createElementNS: function () {
+    return { setAttribute: function () {}, appendChild: function () {} };
+  },
+};
 
 function load(name) {
   vm.runInThisContext(
@@ -58,6 +63,8 @@ function load(name) {
 
 load("core_doc_merge.js");
 load("core_save.js");
+// 首屏批次列表的画是兄弟模块，ui_batches.js 加载时就要取它（先定义后使用）。
+load("ui_batch_view.js");
 load("ui_batches.js");
 
 const parsed = {

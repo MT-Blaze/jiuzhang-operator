@@ -62,7 +62,9 @@ LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.editor/dist/ui_ai_copilot.js": 808,
     "plugins/org.jiuzhang.editor/dist/plugin.js": 844,
     "plugins/org.jiuzhang.editor/dist/layout_canvas.css": 836,
-    "plugins/org.jiuzhang.editor/dist/ui_batches.js": 784,
+    # 2026-12-07：列表渲染 / 排序筛选 / 日期 / 徽标整块拆去同目录 ui_batch_view.js，
+    # 本文件 1109 → 715 行；台账条目留着（只减不增），行数按拆分后实测更新。
+    "plugins/org.jiuzhang.editor/dist/ui_batches.js": 715,
     "plugins/org.jiuzhang.editor/dist/ui_columns.js": 800,
     # #SPLIT-02 原样迁入录题插件：台账随文件走，行数口径不变（旧 app 路径已随搬迁划掉）。
     "plugins/org.jiuzhang.editor/backend/pending/dedupe/engine.py": 776,
