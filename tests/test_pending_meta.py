@@ -528,8 +528,11 @@ class PendingMetaContractTest(unittest.TestCase):
         """
         payload = "data:text/markdown;base64," + base64.b64encode(
             EXAM_ZH_MD.encode("utf-8")).decode("ascii")
+        # 同一个测试类共用一个工作区：本文件前面若已导入过同一份字节，文件级查重会挡下。
+        # 这条用例测的是两段式解析，不是查重，按「仍要导入」放行。
         status, body = self._request("/api/ingest/files", "POST", {
-            "files": [{"name": "两段式.md", "data_url": payload}],
+            "files": [{"name": "两段式.md", "data_url": payload,
+                       "meta": {"force_import": True}}],
         })
         self.assertEqual(status, 201, body)
         self.assertTrue(body["batch_id"], "响应回来时批次就该立起来了")
@@ -1129,8 +1132,10 @@ class PendingMetaContractTest(unittest.TestCase):
         original = "2024三省六校月考数学解析版.md"
         payload = "data:text/markdown;base64," + base64.b64encode(
             EXAM_ZH_MD.encode("utf-8")).decode("ascii")
+        # 与 test_13 同理：同类共用工作区，这条用例只验卷名裁剪，按「仍要导入」放行。
         status, body = self._request("/api/ingest/files", "POST", {
-            "files": [{"name": original, "data_url": payload}],
+            "files": [{"name": original, "data_url": payload,
+                       "meta": {"force_import": True}}],
         })
         self.assertEqual(status, 201, body)
         batch_id = body["batch_id"]
