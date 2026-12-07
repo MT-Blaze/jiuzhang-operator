@@ -1,6 +1,6 @@
 r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无数据库）。
 
-两条口径（2026-12-07 用户拍板）：
+三条口径（2026-12-07 用户拍板）：
 
 1. 分段函数统一 \begin{cases}...\end{cases}。AI 产出的
    \left\{\begin{aligned}...\end{aligned}\right. 家族（含 array / matrix 包装）
@@ -9,6 +9,9 @@ r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无�
 2. 数集统一粗体 \mathbf{R}（R/N/Z/Q/C），把 \mathbb{X} 收敛过去。只认这五个
    大写字母，且要求后面不是字母或数字：\mathbf{v}、\mathbf{A} 等向量/矩阵写法、
    \mathbb{P} 等其它字母一律不动。
+3. 补集 ∁（U+2201）统一 \complement：原卷 OCR 把 ∁ 认成带重音的
+   \check{\partial} / \breve{\partial} / \tilde{\partial}，甚至只剩
+   \partial_{U}。\partial 本体是偏导，绝不全局替换（判定口径见下方补集段）。
 
 只在数学段内动手，与写法字典同一口径；幂等。本模块只做结构判断，不读写库、
 不打印、不联网；分段函数的定界扫描与写法字典共用 math_spans / _protected_spans。
@@ -23,8 +26,12 @@ r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无�
 from __future__ import annotations
 
 import re
+from typing import Any
 
-__all__ = ["normalize", "normalize_with_rules", "normalize_span", "NUMBER_SET_LETTERS"]
+__all__ = [
+    "normalize", "normalize_with_rules", "normalize_span", "normalize_complement",
+    "NUMBER_SET_LETTERS",
+]
 
 # 数集只认这五个字母：R 实数、N 自然数、Z 整数、Q 有理数、C 复数。
 NUMBER_SET_LETTERS = "RNZQC"
@@ -306,8 +313,144 @@ def _number_sets(segment: str) -> tuple[str, bool]:
     return segment, changed
 
 
-def normalize_span(segment: str) -> tuple[str, list[str]]:
-    r"""处理一个已切好的数学段（含 $ 定界符）；返回 (新段, 命中规则名)。"""
+# ---------------------------------------------------------------- 补集 ∁（2026-12-07）
+#
+# 原卷 OCR/识别把补集 ∁（U+2201，教材写法 \complement）认成带重音的
+# \partial：\check{\partial}、\breve{\partial}、\tilde{\partial}，或者重音丢了
+# 只剩 \partial_{U}。\partial 本身是偏导（\dfrac{\partial f}{\partial x}），
+# 绝不全局替换，判定分两档：
+#
+#   ① 带 check / breve / tilde 装饰的 \partial：偏导数不会加这种装饰，直接判补集，
+#      连装饰一起换成 \complement，下标原样搬到 \complement 上；
+#   ② 裸 \partial：必须同时满足「下标是单个大写字母（可套 \mathbf/\mathrm/\mathbb）」
+#      「这一带（段内或前后 40 字）有集合运算上下文」「紧跟一个集合操作数」
+#      三条才改，拿不准的不动。
+#
+# 只替换数学段内、文字组（\text{} 等）之外的符号；输出 \complement_{X}，幂等。
+
+_PARTIAL = re.compile(r"\\partial(?![A-Za-z])")
+# 装饰命令名；\check{\partial} 与 \check\partial 两种连写都认。
+_ACCENT_HEAD = re.compile(r"\\(check|breve|tilde)\s*$")
+# 集合运算上下文：并/交/包含/差/空集/补集/属于，或集合花括号。
+_SET_CONTEXT = re.compile(
+    r"\\cup|\\cap|\\subseteq|\\subsetneqq|\\subset(?![A-Za-z])"
+    r"|\\supseteq|\\supset(?![A-Za-z])|\\setminus|\\varnothing|\\emptyset"
+    r"|\\complement|\\in(?![A-Za-z])|\\notin|\\left\s*\\\{|\\\{",
+)
+# 裸 \partial 的下标：只认单个大写字母，可套一层 \mathbf/\mathrm/\mathbb。
+_SUBSCRIPT_LETTER = re.compile(
+    r"\s*(?:[A-Z]|\\math(?:bf|rm|bb)\s*\{\s*[A-Z]\s*\})\s*\Z",
+)
+# 下标之后要接一个集合操作数：大写集合名、集合花括号，或别的补集记号。
+_SET_OPERAND = re.compile(
+    r"\s*(?:[A-Z]|\\math(?:bf|rm|bb)\s*\{\s*[A-Z]\s*\}"
+    r"|\\left\s*\\\{|\\\{|\\complement)",
+)
+
+
+def _escaped(text: str, index: int) -> bool:
+    r"""text[index] 前面有奇数个反斜杠（即这个字符被转义）时返回 True。"""
+    count = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count % 2 == 1
+
+
+def _read_subscript(text: str, index: int) -> tuple[str, int] | None:
+    r"""读 \partial 之后的 _{...} / _X；没有下标返回 None。"""
+    cursor = _skip_ws(text, index)
+    if cursor >= len(text) or text[cursor] != "_":
+        return None
+    cursor = _skip_ws(text, cursor + 1)
+    if cursor < len(text) and text[cursor] == "{":
+        end = _brace_end(text, cursor)
+        if end is None:
+            return None
+        return text[cursor + 1:end - 1], end
+    if cursor < len(text):
+        return text[cursor], cursor + 1
+    return None
+
+
+def _decorated_partial(text: str, partial_start: int) -> tuple[int, int] | None:
+    r"""\partial 被 \check{...} / \breve{...} / \tilde{...} 包住时返回
+    (装饰起点, 装饰终点)；裸重音前缀（\check\partial）同样认。"""
+    index = partial_start
+    braced = False
+    if index > 0 and text[index - 1] == "{" and not _escaped(text, index - 1):
+        index -= 1
+        braced = True
+    head = _ACCENT_HEAD.search(text[:index])
+    if head is None:
+        return None
+    if not braced:
+        return head.start(), partial_start + len("\\partial")
+    close = _skip_ws(text, partial_start + len("\\partial"))
+    if close >= len(text) or text[close] != "}":
+        # \check{\partial x} 这类组里还有别的记号：不是单纯补集，原样不动。
+        return None
+    return head.start(), close + 1
+
+
+def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
+    r"""数学段内的补集误识 → \complement；偏导 \partial 不动。
+
+    context 是「这一带是不是集合运算语境」的预判（调用方按前后文算好）；
+    裸 \partial 只在段内或附近有集合运算记号时才动，拿不准的原样保留。
+    """
+    if "\\partial" not in segment:
+        return segment, False
+    protected = _protected_spans(segment)
+    context = context or _SET_CONTEXT.search(segment) is not None
+    edits: list[tuple[int, int, str]] = []
+    for match in _PARTIAL.finditer(segment):
+        if _overlaps(match.start(), match.end(), protected):
+            continue
+        decoration = _decorated_partial(segment, match.start())
+        if decoration is not None:
+            start, head_end = decoration
+            if _overlaps(start, head_end, protected):
+                continue
+            subscript = _read_subscript(segment, head_end)
+            if subscript is None:
+                edits.append((start, head_end, "\\complement"))
+            else:
+                content, end = subscript
+                edits.append((start, end, "\\complement_{" + content.strip() + "}"))
+            continue
+        # 裸 \partial：三条同时满足才改，拿不准的原样保留。
+        if not context:
+            continue
+        subscript = _read_subscript(segment, match.end())
+        if subscript is None:
+            continue
+        content, sub_end = subscript
+        if not _SUBSCRIPT_LETTER.match(content):
+            continue
+        if not _SET_OPERAND.match(segment, sub_end):
+            continue
+        edits.append((match.start(), sub_end, "\\complement_{" + content.strip() + "}"))
+    if not edits:
+        return segment, False
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, replacement in edits:
+        if start < cursor:
+            continue
+        pieces.append(segment[cursor:start])
+        pieces.append(replacement)
+        cursor = end
+    pieces.append(segment[cursor:])
+    return "".join(pieces), True
+
+
+def normalize_span(segment: str, context: bool = False) -> tuple[str, list[str]]:
+    r"""处理一个已切好的数学段（含 $ 定界符）；返回 (新段, 命中规则名)。
+
+    context 是调用方按整段文本算出的「集合运算语境」，只在收裸 \partial 时用。
+    """
     rules: list[str] = []
     segment, cases_hit = _cases(segment)
     if cases_hit:
@@ -315,11 +458,21 @@ def normalize_span(segment: str) -> tuple[str, list[str]]:
     segment, set_hit = _number_sets(segment)
     if set_hit:
         rules.append("number_set")
+    segment, complement_hit = _complement(segment, context)
+    if complement_hit:
+        rules.append("complement")
     return segment, rules
 
 
+def _set_context_near(text: str, start: int, end: int, radius: int = 40) -> bool:
+    r"""数学段前后一小段里有没有集合运算记号（跨 $ 段的分隔也认，如
+    「$M \cup$ ( $\partial_{U} N$ )」）。"""
+    window = text[max(0, start - radius):start] + text[end:min(len(text), end + radius)]
+    return _SET_CONTEXT.search(window) is not None
+
+
 def normalize_with_rules(text: str) -> tuple[str, list[str]]:
-    """同 normalize，另交命中规则名（cases / number_set），供清洗口回话术。"""
+    """同 normalize，另交命中规则名（cases / number_set / complement），供清洗口回话术。"""
     if not isinstance(text, str):
         return "", []
     from app.core.content import latex_style_dict as style
@@ -329,7 +482,8 @@ def normalize_with_rules(text: str) -> tuple[str, list[str]]:
     cursor = 0
     for start, end, _unclosed in style.math_spans(text):
         pieces.append(text[cursor:start])
-        segment, hits = normalize_span(text[start:end])
+        segment, hits = normalize_span(
+            text[start:end], _set_context_near(text, start, end))
         pieces.append(segment)
         for name in hits:
             if name not in rules:
@@ -337,6 +491,28 @@ def normalize_with_rules(text: str) -> tuple[str, list[str]]:
         cursor = end
     pieces.append(text[cursor:])
     return "".join(pieces), rules
+
+
+def normalize_complement(text: Any) -> str:
+    """只跑补集 ∁ 收敛（不碰 cases / 数集），供待审池重洗时用。
+
+    生产链路走 normalize（补集是其中一条规则）；重洗历史数据时只想改补集，
+    不该顺带把分段函数、数集一起重排，所以单露这一条。幂等。
+    """
+    if not isinstance(text, str):
+        return ""
+    from app.core.content import latex_style_dict as style
+
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, _unclosed in style.math_spans(text):
+        pieces.append(text[cursor:start])
+        segment, _hit = _complement(
+            text[start:end], _set_context_near(text, start, end))
+        pieces.append(segment)
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
 
 
 def normalize(text: str) -> str:

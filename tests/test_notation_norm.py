@@ -248,6 +248,167 @@ class RealPoolRegressionTest(unittest.TestCase):
         self.assertIn(r"\mathbf{R}", out)
         self.assertNotIn(r"\mathbb{", out)
 
+class ComplementTest(unittest.TestCase):
+    r"""补集 ∁ 的误识收敛：\check/\breve/\tilde{\partial} 与集合语境下的裸 \partial。"""
+
+    CORRECT = r"$\left(\complement_{U} M\right) \cup N$"
+
+    def test_01_user_sample(self) -> None:
+        source = r"$\left(\check{\partial}_{U} M\right) \cup N$"
+        self.assertEqual(notation_norm.normalize(source), self.CORRECT)
+
+    def test_02_decorated_variants_become_complement(self) -> None:
+        r"""check / breve / tilde 的花括号与裸写、带空格、带下标全部收。"""
+        pairs = (
+            (r"$\check\partial_U B$", r"$\complement_{U} B$"),
+            (r"$\breve{\partial}_{U} B$", r"$\complement_{U} B$"),
+            (r"$\breve\partial_{\mathrm{R}} B$",
+             r"$\complement_{\mathrm{R}} B$"),
+            (r"$\tilde{\partial}_{R}B$", r"$\complement_{R}B$"),
+            (r"$\tilde {\partial} _ {\mathbf {R}} B$",
+             r"$\complement_{\mathbf {R}} B$"),
+            (r"$\left(\check{\partial}_{U}M\right)$",
+             r"$\left(\complement_{U}M\right)$"),
+            (r"$\check{\partial}$", r"$\complement$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_03_bare_partial_in_set_context(self) -> None:
+        r"""裸 \partial 只有「单个大写字母下标 + 集合语境 + 接集合操作数」才改。"""
+        pairs = (
+            (r"$A \cap (\partial_{\mathbf{R}} B)$",
+             r"$A \cap (\complement_{\mathbf{R}} B)$"),
+            (r"$x \in \partial_{R} B$", r"$x \in \complement_{R} B$"),
+            (r"$\partial_U B = \{x \mid x > 0\}$",
+             r"$\complement_{U} B = \{x \mid x > 0\}$"),
+            # 集合运算在相邻数学段里也要认：$M \cup$ ( $\partial_{U} N$ )
+            (r"$M \cup$ ( $\partial_{U} N$ )",
+             r"$M \cup$ ( $\complement_{U} N$ )"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_04_counter_examples_are_untouched(self) -> None:
+        r"""偏导数一律不动：拿不准的裸 \partial 也原样保留。"""
+        sources = (
+            r"$\dfrac{\partial f}{\partial x}$",
+            r"$\partial_{x} u$",
+            r"$\frac{\partial y}{\partial x}$",
+            r"$\frac{\partial F}{\partial U}$",
+            r"$\left(\dfrac{\partial f}{\partial x}\right)+\left(\dfrac{\partial F}{\partial U}\right)$",
+            r"$\partial_{T} S$",
+            r"$\partial_{U} N$",
+            r"$\text{\check{\partial}}$",
+            r"$\check{\partial x}$",
+            r"正文 \partial_{U} B 不碰",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_05_idempotent(self) -> None:
+        source = r"$\left(\check{\partial}_{U} M\right) \cup N$"
+        once = notation_norm.normalize(source)
+        self.assertEqual(notation_norm.normalize(once), once)
+        self.assertEqual(notation_norm.normalize_complement(once), once)
+        self.assertNotIn(r"\partial", once)
+
+    def test_06_scoped_entry_only_touches_complement(self) -> None:
+        r"""重洗入口 normalize_complement 不动 cases / 数集。"""
+        source = r"$x\in\mathbb{R}$，$\check{\partial}_{U} B$"
+        self.assertEqual(
+            notation_norm.normalize_complement(source),
+            r"$x\in\mathbb{R}$，$\complement_{U} B$")
+        piecewise = r"$f(x)=\left\{\begin{aligned}a,x>0\\ b,x\le0\end{aligned}\right.$"
+        self.assertEqual(notation_norm.normalize_complement(piecewise), piecewise)
+
+
+class ComplementHostEntryTest(unittest.TestCase):
+    """宿主写库、清洗、查重入口都走同一条补集口径。"""
+
+    SOURCE = (r"已知全集 $U$，集合 $M=\left\{x\mid x\leqslant-1\right\}$，"
+              r"求 $\left(\check{\partial}_{U} M\right) \cup N$。")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name) / "data"
+        self.data.mkdir()
+        self._old = os.environ.get("JZO_DATA_DIR")
+        os.environ["JZO_DATA_DIR"] = str(self.data)
+
+    def tearDown(self) -> None:
+        if self._old is None:
+            os.environ.pop("JZO_DATA_DIR", None)
+        else:
+            os.environ["JZO_DATA_DIR"] = self._old
+        self.tmp.cleanup()
+
+    def test_01_all_entries_converge(self) -> None:
+        expected = (r"已知全集 $U$，集合 $M=\left\{x\mid x\leqslant-1\right\}$，"
+                    r"求 $\left(\complement_{U} M\right) \cup N$。")
+        self.assertEqual(normalize_latex(self.SOURCE), expected)
+        self.assertEqual(clean_dirty_latex(self.SOURCE)["text"], expected)
+        self.assertEqual(latex_norm.clean(self.SOURCE)["text"], expected)
+        # 查重路会收掉空白、\left\right，只断言补集记号本身。
+        compared = latex_compare.normalize_for_compare(self.SOURCE)["text"]
+        self.assertIn(r"\complement_{U}M", compared)
+        self.assertNotIn(r"\check", compared)
+        self.assertNotIn(r"\partial", compared)
+
+    def test_02_rule_is_reported(self) -> None:
+        self.assertIn("complement", latex_norm.clean(self.SOURCE)["rules"])
+        self.assertIn("complement",
+                      latex_compare.normalize_for_compare(self.SOURCE)["rules"])
+
+    def test_03_partial_derivative_survives_every_entry(self) -> None:
+        source = r"设 $z=x^{2}y$，求 $\dfrac{\partial z}{\partial x}$ 与 $\partial_{y} z$。"
+        for entry in (normalize_latex, clean_dirty_latex, latex_norm.clean):
+            out = entry(source)
+            text = out["text"] if isinstance(out, dict) else out
+            self.assertEqual(text, source, entry)
+        # 查重路只改空白与定界，两个 \partial 一个都不许变成 \complement。
+        compared = latex_compare.normalize_for_compare(source)["text"]
+        self.assertEqual(compared.count(r"\partial"), 3)
+        self.assertNotIn(r"\complement", compared)
+
+
+class ComplementRealPoolTest(unittest.TestCase):
+    r"""待审池真题原样搬运（字符串内嵌，不读用户库）：清洗前后对照。"""
+
+    SAMPLES = (
+        (
+            "p_58fee75992c794111042d34c",
+            r"$\left(\check{\partial}_{U} M\right) \cup N$",
+            r"$\left(\complement_{U} M\right) \cup N$",
+        ),
+        (
+            "p_7e99b1e9ce49c1d84d188d55",
+            r"$A \cap (\breve{\partial}_{U} B)$",
+            r"$A \cap (\complement_{U} B)$",
+        ),
+        (
+            "p_6e28299feea61397c1bd7917",
+            r"$A \cap (\partial_{\mathbf{R}} B)$",
+            r"$A \cap (\complement_{\mathbf{R}} B)$",
+        ),
+        (
+            "p_e3c1206212b79b8197419fea",
+            r"$x \in \partial_{R} B$ 是 $x \in \partial_{R} A$ 的充分不必要条件",
+            r"$x \in \complement_{R} B$ 是 $x \in \complement_{R} A$ 的充分不必要条件",
+        ),
+        (
+            "p_85537a31fa9e8e7545bb15e0",
+            r"$M \cup$ ( $\partial_{U} N$ )",
+            r"$M \cup$ ( $\complement_{U} N$ )",
+        ),
+    )
+
+    def test_01_real_pool_samples(self) -> None:
+        for qid, source, expected in self.SAMPLES:
+            with self.subTest(qid=qid):
+                self.assertEqual(normalize_latex(source), expected, qid)
+                self.assertNotIn(r"\partial", normalize_latex(source), qid)
+
 
 if __name__ == "__main__":
     unittest.main()
