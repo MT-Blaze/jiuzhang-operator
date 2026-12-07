@@ -33,21 +33,48 @@ def css_rule(css: str, selector: str) -> str:
 
 
 class BatchHeadLayoutTest(unittest.TestCase):
-    """三颗排序 / 筛选钮紧贴「待审核批次」右侧，配置入口仍钉在行尾。"""
+    """三颗排序 / 筛选钮紧贴「待审核批次」右侧；右端工具组（引擎下拉 + 配置入口）钉在行尾。"""
 
     def test_01_sort_group_is_inserted_between_title_and_actions(self) -> None:
         js = read("ui_batch_view.js")
-        self.assertIn('var actions = head.querySelector(".ed-batches-actions");', js)
-        self.assertIn("if (actions) head.insertBefore(group, actions);", js,
-                      "三颗钮必须插在标题与右侧配置组之间，不能接在配置组后面")
+        self.assertIn('var anchor = head.querySelector(".ed-batches-tools")', js)
+        self.assertIn('|| head.querySelector(".ed-batches-actions");', js)
+        self.assertIn("if (anchor) head.insertBefore(group, anchor);", js,
+                      "三颗钮必须插在标题与右侧工具组之间，不能接在工具组后面")
         self.assertIn("else head.appendChild(group);", js,
-                      "只有找不到配置组时才退回行尾追加")
+                      "只有找不到工具组时才退回行尾追加")
         css = read("layout.css")
         group = css_rule(css, ".ed-batch-sort-group")
         self.assertIn("align-self: center", group, "三颗钮与标题垂直居中")
         self.assertIn("margin-left: 2px", group,
                       "标题行有 12px gap，再补 2px≈14px；不许拉满整行")
         self.assertIn("flex: none", group)
+
+    def test_02_engine_selects_ride_the_head_row_left_of_the_buttons(self) -> None:
+        """2026-12-07：两颗引擎下拉从收集筐上方搬到标题行，排在配置按钮左侧。"""
+        tools = css_rule(read("layout.css"), ".ed-batches-tools")
+        self.assertIn("margin-left: auto", tools, "工具组整组贴右")
+        self.assertIn("justify-content: flex-end", tools,
+                      "窄窗换行后按钮仍靠最右")
+        self.assertIn("gap: 8px", tools, "引擎组与按钮组间距统一 8px")
+        self.assertIn("flex-wrap: wrap", tools, "窄窗允许整组换行，不横向溢出")
+        engines = css_rule(read("layout.css"), ".ed-basket-engines")
+        self.assertIn("gap: 8px", engines, "两个下拉块间距统一 8px")
+        self.assertIn("flex: 0 1 auto", engines, "窄窗可收缩，不撑破标题行")
+        engine = css_rule(read("layout.css"), ".ed-engine")
+        self.assertIn("flex: 1 1 0", engine, "两块等宽，标签与下拉同排不拆开")
+        self.assertIn("min-width: 150px", engine, "极窄时才整块换行")
+        html = read("index.html")
+        head = html[html.index('class="ed-batches-head"'):html.index('class="ed-batches-body"')]
+        self.assertLess(head.index('id="edLayoutEngine"'),
+                        head.index('class="ed-batches-actions"'),
+                        "版面下拉排在配置按钮左侧")
+        self.assertLess(head.index('id="edRecognizeEngine"'),
+                        head.index('class="ed-batches-actions"'),
+                        "识别下拉排在配置按钮左侧")
+        basket = html[html.index('class="ed-basket-col"'):]
+        self.assertNotIn('id="edLayoutEngine"', basket,
+                         "收集筐那一栏不再摆引擎下拉，才能整体上移")
 
 
 class BatchSplitTest(unittest.TestCase):

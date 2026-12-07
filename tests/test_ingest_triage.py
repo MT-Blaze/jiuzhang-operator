@@ -404,18 +404,24 @@ class MineruPerQuestionTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
 
 
 class EngineUiContractTest(unittest.TestCase):
-    def test_01_two_selects_sit_above_the_basket(self) -> None:
-        col = HTML[HTML.index('class="ed-basket-col"'):]
-        col = col[:col.index('class="ed-basket"')]
-        self.assertIn('id="edLayoutEngine"', col)
-        self.assertIn('id="edRecognizeEngine"', col)
-        self.assertLess(col.index('id="edLayoutEngine"'),
-                        col.index('id="edRecognizeEngine"'),
+    def test_01_two_selects_sit_in_the_batch_head_left_of_the_buttons(self) -> None:
+        # 2026-12-07：引擎下拉搬进批次标题行，排在【模型配置 / API 配置】左边。
+        head = HTML[HTML.index('class="ed-batches-head"'):]
+        head = head[:head.index('class="ed-batches-body"')]
+        self.assertIn('id="edLayoutEngine"', head)
+        self.assertIn('id="edRecognizeEngine"', head)
+        self.assertLess(head.index('id="edLayoutEngine"'),
+                        head.index('id="edRecognizeEngine"'),
                         "左版面、右识别")
-        self.assertEqual(col.count("<option"), 2,
+        self.assertLess(head.index('id="edRecognizeEngine"'),
+                        head.index('class="ed-batches-actions"'),
+                        "两个下拉都排在配置按钮左侧")
+        engines = head[head.index('class="ed-basket-engines"'):]
+        engines = engines[:engines.index('class="ed-batches-actions"')]
+        self.assertEqual(engines.count("<option"), 2,
                          "静态只留「自动」；就绪条目由宿主 registry 动态注入")
-        self.assertIn('<option value="auto"', col)
-        self.assertGreaterEqual(col.count("title="), 2,
+        self.assertIn('<option value="auto"', engines)
+        self.assertGreaterEqual(engines.count("title="), 2,
                                 "每个下拉选项都要有原生 title 提示")
         # 单源 registry：配置页取清单灌下拉，ui_intake 不再硬编码引擎名单。
         config_js = (PLUGIN_DIR / "dist" / "ui_model_config.js").read_text(encoding="utf-8")

@@ -164,11 +164,14 @@ class RecognizeGroupingTest(unittest.TestCase):
         self.assertIn("识别已回到自动分流", paint)
 
     def test_static_selects_still_auto_only(self) -> None:
-        col = HTML[HTML.index('class="ed-basket-col"'):]
-        col = col[:col.index('class="ed-basket"')]
-        self.assertIn('id="edLayoutEngine"', col)
-        self.assertIn('id="edRecognizeEngine"', col)
-        self.assertEqual(col.count("<option"), 2,
+        # 2026-12-07：下拉搬进批次标题行，静态契约（两个下拉、只有「自动」）不变。
+        head = HTML[HTML.index('class="ed-batches-head"'):]
+        head = head[:head.index('class="ed-batches-body"')]
+        self.assertIn('id="edLayoutEngine"', head)
+        self.assertIn('id="edRecognizeEngine"', head)
+        engines = head[head.index('class="ed-basket-engines"'):]
+        engines = engines[:engines.index('class="ed-batches-actions"')]
+        self.assertEqual(engines.count("<option"), 2,
                          "静态只留自动；分组与就绪条目由 paintEngineOptions 动态注入")
 
 

@@ -3282,7 +3282,8 @@ class EditorChoicesAdaptiveTest(unittest.TestCase):
         css = read("plugin.css")
         base = css_rule(css, ".ed-choices")
         self.assertIn("--ed-choice-gap: 2em;", base, "选项盒间距写成变量（2 个字符 = 2em）")
-        self.assertIn("--ed-choice-indent: 4em;", base, "选项区悬挂缩进写成变量（4 个字符 = 4em）")
+        self.assertIn("--ed-choice-indent: 2em;", base,
+                      "选项区悬挂缩进写成变量（2 个字符 = 2em，2026-12-07 用户口径）")
         self.assertIn("padding: 0 0 0 var(--ed-choice-indent);", base,
                       "缩进必须吃变量：W_avail = W − indent 靠它算")
         self.assertIn("gap: 2px var(--ed-choice-gap);", base, "列间距只认变量，不写死像素")
@@ -3329,7 +3330,7 @@ class EditorChoicesAdaptiveTest(unittest.TestCase):
         self.assertIn("CHOICES_COLS_MID = 2;", js)
         self.assertIn("CHOICES_COLS_NARROW = 1;", js)
         self.assertIn("CHOICES_GAP_FALLBACK = 28;", js)
-        self.assertIn("CHOICES_INDENT_FALLBACK = 56;", js)
+        self.assertIn("CHOICES_INDENT_FALLBACK = 28;", js)
         decide = fn_body(js, "choiceColumns")
         self.assertIn("Math.max(width - choicesIndent(list), 0)", decide,
                       "可用宽度必须是 W_avail = W − indent")
@@ -3365,7 +3366,7 @@ class EditorChoicesAdaptiveTest(unittest.TestCase):
         self.assertIn("gap: 2px var(--ed-choice-gap)", css_rule(css, ".ed-choices"))
         self.assertIn("padding: 0 0 0 var(--ed-choice-indent)", css_rule(css, ".ed-choices"))
         self.assertIn("CHOICES_GAP_FALLBACK = 28;", js, "2em @14px 的兜底值")
-        self.assertIn("CHOICES_INDENT_FALLBACK = 56;", js, "4em @14px 的兜底值")
+        self.assertIn("CHOICES_INDENT_FALLBACK = 28;", js, "2em @14px 的兜底值")
         self.assertIn('CHOICES_NARROW = "(max-width: 768px)";', js)
         self.assertIn("@media (max-width: 768px)", css)
         self.assertIn("CHOICES_FIT_TOLERANCE = 0.5;", js, "亚像素容差：差半像素不该掉一整档")
