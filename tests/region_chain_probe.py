@@ -3,8 +3,9 @@
 对 `test_papers/` 里每份有文本层的 PDF 逐页调用生产函数
 `regions._question_regions`，分两个口径各跑一遍：
 
-* `head`：`git HEAD` 里的旧实现（修复前）；
-* `both`：工作区现实现（修复后）。
+* `head`：基线提交里的旧实现（默认 `git HEAD`；修复已入库后要用
+  `--baseline <rev>` 指到修复前的那个提交，否则前后两列必然一样）；
+* `after`：工作区现实现（修复后）。
 
 双栏页（`twoup.detect_two_up` 判中）额外比对整块坐标指纹：分栏支路必须一字不变。
 读行、取墨迹都只用 `regions` 自己的函数直接驱动 pypdfium2，**不经过
@@ -12,7 +13,7 @@
 
 用法：
 
-* `.venv/Scripts/python.exe tests/region_chain_probe.py [目录 ...]`  逐页前后对比；
+* `.venv/Scripts/python.exe tests/region_chain_probe.py [--baseline rev] [目录 ...]`  逐页前后对比；
 * `... --first-page <目录>`  扫目录里每份 PDF 的首页题号链（定位问题样本）；
 * `... --heads <pdf> <页码>`  逐行打出该页的题号判定，看清差在哪一行。
 """
@@ -43,14 +44,17 @@ except Exception:  # noqa: BLE001 - 没装渲染器就当没样本可看
 
 PDF_DIR = ROOT / "test_papers"
 _REL = "src/org.jiuzhang.editor/backend/ingest/render/regions.py"
-# 文本层「有字」的下限：与 pdf.text 体检同一口径（少于此按无文本层跳过）。
+# 对比基线：默认 HEAD。修复一旦入库，HEAD 里就已经是修好的版本，此时要指着
+# 修复前的提交复跑（--baseline <rev>），否则前后两列必然一模一样。
+_BASELINE = "HEAD"
+# 文本层「有字」的下限：与 pdf.py 的体检同一口径（少于此按无文本层跳过）。
 _TEXT_FLOOR = 20
 
 
 def _head_source() -> str:
     """`git HEAD` 里的 regions.py 源码（修复前那一份）。"""
     repo = editor_v2_support.plugin_dir().parents[1]
-    done = subprocess.run(["git", "-C", str(repo), "show", "HEAD:" + _REL],
+    done = subprocess.run(["git", "-C", str(repo), "show", _BASELINE + ":" + _REL],
                           capture_output=True, text=True, check=True,
                           encoding="utf-8")
     return done.stdout
@@ -59,7 +63,7 @@ def _head_source() -> str:
 def _load_head_module() -> types.ModuleType:
     module = types.ModuleType("_regions_head")
     module.__package__ = "app.core.ingest.render"
-    module.__file__ = "<git:HEAD:" + _REL + ">"
+    module.__file__ = "<git:" + _BASELINE + ":" + _REL + ">"
     sys.modules["_regions_head"] = module
     exec(compile(_head_source(), module.__file__, "exec"), module.__dict__)
     return module
@@ -253,7 +257,7 @@ def main(dirs=None) -> int:
                 print(prefix + "before=[" + chain_b + "]  unchanged" + suffix)
 
     print()
-    print("================ 汇总 ================")
+    print("================ 汇总（基线=" + _BASELINE + "）================")
     print("PDF 份数=" + str(scanned_docs) + "  页数=" + str(total_pages)
           + "  双栏页=" + str(two_up_pages) + "  题号链有变化的页=" + str(changed_pages))
     print("题号变少的页=" + str(len(shrank_pages)) + "  " + str(shrank_pages))
@@ -262,9 +266,14 @@ def main(dirs=None) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[1] == "--first-page":
-        _find_first_page(Path(sys.argv[2]))
+    _argv = list(sys.argv[1:])
+    if "--baseline" in _argv:
+        _at = _argv.index("--baseline")
+        _BASELINE = _argv[_at + 1]
+        del _argv[_at:_at + 2]
+    if len(_argv) > 1 and _argv[0] == "--first-page":
+        _find_first_page(Path(_argv[1]))
         raise SystemExit(0)
-    if len(sys.argv) > 3 and sys.argv[1] == "--heads":
-        raise SystemExit(_dump_heads(Path(sys.argv[2]), int(sys.argv[3])))
-    raise SystemExit(main(sys.argv[1:] or None))
+    if len(_argv) > 2 and _argv[0] == "--heads":
+        raise SystemExit(_dump_heads(Path(_argv[1]), int(_argv[2])))
+    raise SystemExit(main(_argv or None))

@@ -85,6 +85,9 @@ class Top100ImportTest(unittest.TestCase):
         for row in rows:
             self.assertTrue(row.name.strip() and row.province.strip() and row.city.strip(),
                             "每行都要 name / province / city：" + row.name)
+        self.assertEqual(self.top100.TopSchool("x", "x", "北京", "北京").region_text, "北京")
+        self.assertEqual(self.top100.TopSchool("x", "x", "吉林", "吉林").region_text, "吉林吉林",
+                         "省名与市名同字时仍要写「省+市」，只有直辖市才收成一处")
         print("\n[榜单] 100 所 / 31 省 / 来源", meta["source_url"], meta["fetched_at"])
 
     # ---- 2. 新库与重建库 ----

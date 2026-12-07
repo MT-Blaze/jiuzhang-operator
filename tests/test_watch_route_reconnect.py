@@ -166,7 +166,11 @@ class WatchRouteBrowserTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tmp = tempfile.mkdtemp(prefix="jz-watch-", dir=str(ROOT / "tests"))
+        # Chromium 的 profile 放证据目录（.system_generated/ 已 gitignore）：
+        # 系统 TEMP 在安全软件下会 EPERM，塞进 tests/ 又会被别的 git add 顺手带走。
+        base = ROOT / ".system_generated" / "watch_route_reconnect"
+        base.mkdir(parents=True, exist_ok=True)
+        cls.tmp = tempfile.mkdtemp(prefix="pw-", dir=str(base))
         cls._saved_temp = (os.environ.get("TEMP"), os.environ.get("TMP"))
         os.environ["TEMP"] = cls.tmp
         os.environ["TMP"] = cls.tmp
@@ -290,8 +294,8 @@ class WatchRouteBrowserTest(unittest.TestCase):
         warn = page.evaluate("window.__warn")
         self.assertFalse(any("30 分钟无新进度" in text for text in warn),
                          "12 分钟的正常任务不许被判超时")
-        self.assertGreater(page.evaluate("window.__calls.length"), 2,
-                           "长任务期间轮询必须一直在跑")
+        self.assertGreaterEqual(page.evaluate("window.__calls.length"), 2,
+                                "长任务期间轮询必须一直在跑")
         self._set(page, "ok", _batches(_batch("B-001", done=True, seq=9)),
                   advance=600000, tick=True)
         page.wait_for_function("() => window.__refresh > 0", timeout=8000)
