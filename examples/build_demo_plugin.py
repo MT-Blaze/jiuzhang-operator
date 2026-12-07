@@ -10,12 +10,16 @@
 
 from __future__ import annotations
 
-from app.core import wire  # noqa: E402
 import sys
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# 直接按文档里的命令跑时，sys.path[0] 是 examples/ 而不是仓库根：先补根再 import app。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.core import wire  # noqa: E402
 SOURCE_DIR = ROOT / "examples" / "demo_plugin"
 OUTPUT_ZIP = ROOT / "examples" / "demo_plugin.zip"
 QUESTIONS_PLACEHOLDER = "/*__SEED_QUESTIONS__*/[]"

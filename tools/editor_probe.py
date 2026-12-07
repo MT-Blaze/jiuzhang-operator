@@ -41,6 +41,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -48,6 +49,25 @@ import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+
+def _use_workspace_temp() -> Path:
+    """起 Playwright 之前把 TEMP/TMP 指进工作区。
+
+    Chromium 启动时要先在临时目录里 mkdtemp 建 profile。这台机器的系统 TEMP
+    落在安全软件钉住的目录上，mkdtemp 直接 EPERM；换台机器也未必能预先设好。
+    所以探针自己把临时目录收进工作区的 .system_generated/editor_probe/_tmp：
+    目录不存在就建，tempfile 已缓存的模块级取值一并刷新。
+    """
+    temp_dir = Path(__file__).resolve().parents[1] / ".system_generated" / "editor_probe" / "_tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    for key in ("TEMP", "TMP"):
+        os.environ[key] = str(temp_dir)
+    tempfile.tempdir = str(temp_dir)
+    return temp_dir
+
+
+WORKSPACE_TEMP = _use_workspace_temp()
 
 from playwright.sync_api import expect, sync_playwright
 

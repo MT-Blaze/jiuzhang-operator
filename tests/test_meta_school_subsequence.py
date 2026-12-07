@@ -2,13 +2,14 @@
 
 钉住 2026-12-06 排定的四条：
 - 纯字母、≥3 位的查询，若精确 / 前缀 / 子串全落空，再按**首字母子序列**比一遍：
-  ``hsdfz`` 依次出现在 ``hebsfdxfszx`` 里（不要求连续）→ 认得「哈尔滨师范大学附属中学」；
+  ``hsdfz`` 依次出现在 ``hebsfdxfszx`` 里（不要求连续）→ 认得「哈尔滨师范大学附属中学」，
+  同档也认得「华南师范大学附属中学」（2026-12-07 新库 436 行后两校都在池里）；
 - 这一档永远排在精确 / 前缀 / 子串命中之后（tier 2），档内仍先看频次；
 - 子序列命中最多回 5 条；中文查询不参与这一档（中文由预填的缩略子序列兜底）；
 - 预填端到端：「哈师大附中2022-2023学年高一10月月考试题+答案」要认出 dim_schools 180
   （哈尔滨师范大学附属中学）、地区 66（哈尔滨）、省级 65（黑龙江）。
 
-直接跑 ``rank()`` 与 ``parse_source_name``（不起服务）：前者用真实 347 行字典，
+直接跑 ``rank()`` 与 ``parse_source_name``（不起服务）：前者用真实 436 行字典，
 频次钉死成 0；后者用引擎同一份字典载荷。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_meta_school_subsequence``
@@ -117,7 +118,7 @@ class SubsequenceTierTest(unittest.TestCase):
 
 
 class RealDictionaryTest(unittest.TestCase):
-    """真实 347 行字典：引擎装进本进程，频次一律 0。"""
+    """真实 436 行字典：引擎装进本进程，频次一律 0。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -163,15 +164,22 @@ class RealDictionaryTest(unittest.TestCase):
         return names
 
     def test_10_hsdfz_lands_on_hebsfdxfszx(self) -> None:
-        self.assertEqual(len(self.pool), 347, "出厂字典就是 347 行")
+        self.assertEqual(len(self.pool), 436, "出厂字典 = 347 基线 + 89 所百强中学")
         found = school_catalog.rank(self.pool, "hsdfz", 10)
         print("\n[hsdfz] 命中 →", [
             {key: row.get(key) for key in
              ("engine_id", "full_name", "initials", "short_initials")}
             for row in found])
-        self.assertEqual(found[0]["full_name"], "哈尔滨师范大学附属中学")
-        self.assertEqual(found[0]["initials"], "hebsfdxfszx")
-        self.assertEqual(found[0]["engine_id"], 180)
+        names = [str(row.get("full_name") or "") for row in found]
+        self.assertIn("哈尔滨师范大学附属中学", names,
+                      "hsdfz 必须认得哈师大附中（新库同档还有华南师大附中）")
+        hit = next(row for row in found
+                   if row.get("full_name") == "哈尔滨师范大学附属中学")
+        self.assertEqual(hit["initials"], "hebsfdxfszx")
+        self.assertEqual(hit["engine_id"], 180)
+        # 华南师大附中（hnsfdxfszx）也是 hsdfz 的合法子序列，且全称更短，排在第一；
+        # 这是 436 行字典下的真实歧义，不为了旧断言把它压下去。
+        self.assertEqual(found[0]["full_name"], "华南师范大学附属中学")
         self.assertLessEqual(len(found), 5, "子序列命中最多 5 条")
 
     def test_11_hsz_keeps_the_exact_hits_on_top(self) -> None:
