@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.core.content import dollar_number, latex_style_dict
+from app.core.content import dollar_number, latex_style_dict, notation_norm
 
 __all__ = ["normalize_for_compare"]
 
@@ -37,9 +37,15 @@ def normalize_for_compare(text: Any, aliases: dict | None = None) -> dict[str, A
     if not isinstance(text, str):
         return latex_style_dict.normalize_for_compare(text, aliases)
     unwrapped_text, unwrapped = dollar_number.unwrap_bare_number_dollars(text)
-    comparable = _as_display_fraction(unwrapped_text)
+    structured, family_rules = notation_norm.normalize_with_rules(unwrapped_text)
+    comparable = _as_display_fraction(structured)
     out = latex_style_dict.normalize_for_compare(comparable, aliases)
-    if comparable != unwrapped_text:
+    for name in family_rules:
+        if name not in out["rules"]:
+            out["rules"].append(name)
+    if family_rules:
+        out["changed"] = True
+    if comparable != structured:
         if "cfrac" not in out["rules"]:
             out["rules"].append("cfrac")
         out["changed"] = True

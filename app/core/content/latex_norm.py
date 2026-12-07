@@ -19,6 +19,7 @@ from typing import Any, Iterator
 
 from app.core import toml_io
 from app.core.config import settings
+from app.core.content import notation_norm
 
 SCHEMA_VERSION = 1
 
@@ -425,9 +426,20 @@ def apply_render_report(results: list[dict[str, Any]]) -> int:
     return updated
 
 
+def normalize_notation(text: Any) -> str:
+    r"""结构归一（分段函数 cases、数集粗体 \mathbf{R}）：纯函数，不读写库。
+
+    插件回填链自己拼合并字典、绕开 ``clean`` 的 unknown 登记，但仍要拿同一条
+    口径，所以把这一步单独露出来；``clean`` 内部也先跑它再进命令级改写。
+    """
+    return notation_norm.normalize(text if isinstance(text, str) else "")
+
+
 def clean(text: Any, *, compare: bool = False) -> dict[str, Any]:
     """清洗驱动：闭集＋开集 confirmed 合并（传递闭包保幂等，按库路径＋写代数缓存）交老模块切词改写；写路 unknown 送开集待审不打印不进日志，比对路只归一。"""
     from app.core.content import latex_compare, latex_style_dict as style
+    text, family_rules = notation_norm.normalize_with_rules(
+        text if isinstance(text, str) else "")
     path = str(settings.latex_norm_db_path)
     hit = _CACHE.get(path)
     if hit is not None and hit[0] == _GENERATION[0]:
@@ -444,6 +456,11 @@ def clean(text: Any, *, compare: bool = False) -> dict[str, Any]:
             merged[key] = target
         _CACHE[path] = (_GENERATION[0], merged)
     out = latex_compare.normalize_for_compare(text, merged) if compare else style.clean_for_write(text, merged)
+    for name in family_rules:
+        if name not in out["rules"]:
+            out["rules"].append(name)
+    if family_rules:
+        out["changed"] = True
     if not compare:
         for name in out["unknown"]:
             record_unknown(name)

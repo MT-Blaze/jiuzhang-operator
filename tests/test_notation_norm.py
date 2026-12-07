@@ -1,0 +1,253 @@
+r"""分段函数 cases 与数集粗体的结构归一（2026-12-07 用户拍板）。
+
+覆盖四层：
+
+1. 纯函数 notation_norm：正例、拆不动的反例、幂等、段外不碰；
+2. 数集只认 R/N/Z/Q/C，且后面不是字母/数字——\mathbf{v}、\mathbf{A}、
+   \mathbb{P} 等一律不许误伤；
+3. 宿主入口 normalize_latex / clean_for_write / latex_norm.clean
+   同一个结果（写库、清洗、查重前归一都走这一条）；
+4. 待审池里的真题：3 道分段函数 + 3 道数集，原样输入、断言输出形态。
+
+运行：.venv/Scripts/python.exe -m unittest tests.test_notation_norm
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.content import latex_compare, latex_norm, notation_norm, question_text
+from app.core.content.question_parser import clean_dirty_latex, normalize_latex
+
+
+class NumberSetTest(unittest.TestCase):
+    r"""\mathbb{X} → \mathbf{X}，只认五个数集字母。"""
+
+    def test_01_five_letters_are_converted(self) -> None:
+        for letter in notation_norm.NUMBER_SET_LETTERS:
+            source = r"$x\in\mathbb{%s}$" % letter
+            self.assertEqual(notation_norm.normalize(source),
+                             r"$x\in\mathbf{%s}$" % letter, source)
+
+    def test_02_boundaries_after_the_symbol(self) -> None:
+        r"""数集后面跟幂、下标、集合运算、标点、空白都照样收敛。"""
+        pairs = (
+            (r"$\mathbb{R}^{2}$", r"$\mathbf{R}^{2}$"),
+            (r"$\mathbb{R}_{>0}$", r"$\mathbf{R}_{>0}$"),
+            (r"$\mathbb{R}\setminus\{0\}$", r"$\mathbf{R}\setminus\{0\}$"),
+            (r"$\mathbb{R}$", r"$\mathbf{R}$"),
+            (r"$\mathbb{R}，$", r"$\mathbf{R}，$"),
+            (r"$\mathbb{R}$ 与 $\mathbb{N}$", r"$\mathbf{R}$ 与 $\mathbf{N}$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_03_counter_examples_are_untouched(self) -> None:
+        r"""向量、矩阵、概率字母、并置变量、段外裸命令都不许动。"""
+        sources = (
+            r"$\mathbf{v}$",
+            r"$\mathbf{A}$",
+            r"$\mathbf{x}$",
+            r"$\mathbb{P}$",
+            r"$\mathbb{RR}$",
+            r"$\mathbb{R}x$",
+            r"$\text{\mathbb{R}}$",
+            r"正文 \mathbb{R} 不碰",
+            r"$\mathbf{R}$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_04_idempotent(self) -> None:
+        once = notation_norm.normalize(r"$U=\mathbb{R}\cup\mathbb{Q}$")
+        self.assertEqual(notation_norm.normalize(once), once)
+        self.assertEqual(once, r"$U=\mathbf{R}\cup\mathbf{Q}$")
+
+
+class CasesTest(unittest.TestCase):
+    r"""\left\{\begin{aligned} 家族 → \begin{cases}，拆不动就原样。"""
+
+    def test_01_user_sample(self) -> None:
+        source = (r"$f(x)=\left\{\begin{aligned}2x+1,x\leq2\\ "
+                  r"f(x-1),x>2\end{aligned}\right.$")
+        self.assertEqual(
+            notation_norm.normalize(source),
+            r"$f(x)=\begin{cases}2x+1, & x\leq2 \\ f(x-1), & x>2\end{cases}$",
+        )
+
+    def test_02_real_pool_variants_convert(self) -> None:
+        r"""真实待审池的三种长相连同 \right$ 的坏右定界一起收。"""
+        samples = (
+            (r"$\left\{\begin{aligned}x^{2}+1,x&<1\\ 2x,x&\geqslant1\end{aligned}\right$",
+             r"$\begin{cases}x^{2}+1, & x<1 \\ 2x, & x\geqslant1\end{cases}$"),
+            (r"$\left\{\begin{aligned}-2<2m<1\\ -2<m+1<1\end{aligned}\right.\Rightarrow-1<m<0$",
+             r"$\begin{cases}-2<2m<1 \\ -2<m+1<1\end{cases}\Rightarrow-1<m<0$"),
+            (r"$\left\{ \begin{array}{l}(3x+1)(4x-1) \leqslant 0 \\ 3x+1 \ne 0 \end{array} \right.$",
+             r"$\begin{cases}(3x+1)(4x-1) \leqslant 0 \\ 3x+1 \ne 0\end{cases}$"),
+        )
+        for source, expected in samples:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_03_unconvertible_family_is_kept(self) -> None:
+        r"""拆不干净就不猜：右定界不是 \right.、一行两个 &、嵌套环境、空边。"""
+        sources = (
+            r"$\left\{\begin{aligned}a\\b\end{aligned}\right\}$",
+            r"$\left\{\begin{aligned}a\\b\end{aligned}$",
+            r"$\left\{\begin{aligned}a,&b,&c\end{aligned}\right.$",
+            r"$\left\{\begin{aligned}\begin{matrix}a\end{matrix}\end{aligned}\right.$",
+            r"$\left\{\begin{aligned},x>0\end{aligned}\right.$",
+            r"$\left\{\begin{aligned}a,\end{aligned}\right.$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_04_existing_cases_and_prose_are_untouched(self) -> None:
+        source = r"$\begin{cases}a, & x>0 \\ b, & x\le 0\end{cases}$"
+        self.assertEqual(notation_norm.normalize(source), source)
+        prose = r"正文 \left\{\begin{aligned}a\\b\end{aligned}\right. 不碰"
+        self.assertEqual(notation_norm.normalize(prose), prose)
+
+    def test_04b_coordinate_commas_are_not_split(self) -> None:
+        r"""坐标 (1,2)、区间 [0,1] 里的逗号不是「取值, 条件」分隔符。"""
+        source = r"$\left\{\begin{aligned}(1,2)\\ (3,4)\end{aligned}\right.$"
+        out = notation_norm.normalize(source)
+        self.assertIn("(1,2)", out)
+        self.assertIn("(3,4)", out)
+        self.assertNotIn("(1, & 2)", out)
+
+    def test_04c_text_group_is_untouched(self) -> None:
+        r"""\text{} 里的 cases 家族也不许动：文字组一个字都不改。"""
+        source = r"$\text{\left\{\begin{aligned}a\\b\end{aligned}\right.}$"
+        self.assertEqual(notation_norm.normalize(source), source)
+
+    def test_05_idempotent(self) -> None:
+        source = (r"$f(x)=\left\{\begin{aligned}2x+1,x\leq2\\ "
+                  r"f(x-1),x>2\end{aligned}\right.$")
+        once = notation_norm.normalize(source)
+        self.assertEqual(notation_norm.normalize(once), once)
+        self.assertEqual(notation_norm.normalize(once).count(r"\begin{cases}"), 1)
+
+
+class HostEntryTest(unittest.TestCase):
+    """宿主四个入口同一个结果；整机字典库指到临时目录，不碰开发机真库。"""
+
+    SOURCE = (r"已知 $x\in\mathbb{R}$，且 $f(x)=\left\{\begin{aligned}"
+              r"2x+1,x\leq2\\ f(x-1),x>2\end{aligned}\right.$")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name) / "data"
+        self.data.mkdir()
+        self._old = os.environ.get("JZO_DATA_DIR")
+        os.environ["JZO_DATA_DIR"] = str(self.data)
+
+    def tearDown(self) -> None:
+        if self._old is None:
+            os.environ.pop("JZO_DATA_DIR", None)
+        else:
+            os.environ["JZO_DATA_DIR"] = self._old
+        self.tmp.cleanup()
+
+    def test_01_all_entries_converge(self) -> None:
+        expected = (r"已知 $x\in\mathbf{R}$，且 $f(x)=\begin{cases}"
+                    r"2x+1, & x\leqslant2 \\ f(x-1), & x>2\end{cases}$")
+        self.assertEqual(normalize_latex(self.SOURCE), expected)
+        self.assertEqual(clean_dirty_latex(self.SOURCE)["text"], expected)
+        self.assertEqual(latex_norm.clean(self.SOURCE)["text"], expected)
+        # 真实链路的顺序是 normalize_latex 之后再进识别出口；识别出口只补
+        # 结构（cases/数集），不重复跑命令级别名。
+        self.assertEqual(
+            question_text.clean_recognized_text(normalize_latex(self.SOURCE))["text"],
+            expected)
+
+    def test_02_rules_are_reported(self) -> None:
+        written = latex_norm.clean(self.SOURCE)
+        self.assertIn("cases", written["rules"])
+        self.assertIn("number_set", written["rules"])
+        compared = latex_compare.normalize_for_compare(self.SOURCE)
+        self.assertIn("cases", compared["rules"])
+        self.assertIn("number_set", compared["rules"])
+
+    def test_03_write_keeps_canonical_forms(self) -> None:
+        written = latex_norm.clean(self.SOURCE)["text"]
+        self.assertEqual(latex_norm.clean(written)["text"], written)
+        self.assertNotIn(r"\mathbb{", written)
+        self.assertNotIn(r"\begin{aligned}", written)
+
+    def test_04_compare_collapses_old_and_new_forms(self) -> None:
+        r"""新旧写法撞同一指纹：清零空体/收起 aligned 之后再比。"""
+        new = (r"已知 $x\in\mathbf{R}$，且 $f(x)=\begin{cases}2x+1, & x\leqslant2 \\ "
+               r"f(x-1), & x>2\end{cases}$")
+        self.assertEqual(latex_compare.normalize_for_compare(self.SOURCE)["text"],
+                         latex_compare.normalize_for_compare(new)["text"])
+
+
+class RealPoolRegressionTest(unittest.TestCase):
+    """待审池真题（原样搬运，不读用户库）：3 道分段函数 + 3 道数集。"""
+
+    PIECEWISE = (
+        (
+            "p_27587af09f8d736e6ab48f68",
+            r"已知函数 $f(x)=\left\{\begin{aligned}x^{2}+1,x&<1\\ "
+            r"2x,x&\geqslant1\end{aligned}\right$。 ，若 $f(a)=10$ ，则实数 a 的值是\paren",
+        ),
+        (
+            "p_36db4f1c7a7324d95fd68871",
+            r"由 $\left\{ \begin{array}{l}(3x+1)(4x-1) \leqslant 0 \\ "
+            r"3x+1 \ne 0 \end{array} \right.$ ，可得 $-\dfrac{1}{3} < x \leqslant \dfrac{1}{4}$",
+        ),
+        (
+            "p_ea45c8b7c6ddb7665624d015",
+            r"所以 $\left\{\begin{aligned}-2<2m<1\\ -2<m+1<1\end{aligned}\right."
+            r"\Rightarrow-1<m<0$",
+        ),
+    )
+
+    NUMBER_SETS = (
+        (
+            "p_98eb524645759ccafc5156de",
+            r"若全集 $U = \mathbb{R}$ ，集合 $A = \{0,1,2,3,4,5,6\}$ ，"
+            r"$B = \{x \mid x < 3\}$ ，则图中阴影部分表示的集合为\paren",
+        ),
+        (
+            "p_d0da126b39f65ca12242806a",
+            r"用 $C(A)$ 表示非空集合 $\mathbf{A}$ 中元素的个数，已知 "
+            r"$B=\{x\in\mathbb{R}\mid(x^{2}+ax)(x^{2}+ax+1)=0\}$ ，则结论正确的是\paren",
+        ),
+        (
+            "p_07d0a2729cda49e064bd3f84",
+            r"设命题 $p: \forall x \in \mathbb{R}$ ，不等式 $mx^{2} + mx + "
+            r"\dfrac{1}{2} > 0$ 恒成立",
+        ),
+    )
+
+    def test_01_three_piecewise_questions_become_cases(self) -> None:
+        for qid, source in self.PIECEWISE:
+            with self.subTest(qid=qid):
+                out = normalize_latex(source)
+                self.assertIn(r"\begin{cases}", out, qid)
+                self.assertNotIn(r"\begin{aligned}", out, qid)
+                self.assertNotIn(r"\begin{array}", out, qid)
+                self.assertNotIn(r"\left\{\begin", out, qid)
+
+    def test_02_three_number_set_questions_become_mathbf(self) -> None:
+        for qid, source in self.NUMBER_SETS:
+            with self.subTest(qid=qid):
+                out = normalize_latex(source)
+                self.assertNotIn(r"\mathbb{", out, qid)
+                self.assertIn(r"\mathbf{", out, qid)
+
+    def test_03_vector_in_real_question_is_not_touched(self) -> None:
+        r"""p_d0da 同一题里既有数集 \mathbb{R}，又有向量/集合名 \mathbf{A}。"""
+        _, source = self.NUMBER_SETS[1]
+        out = normalize_latex(source)
+        self.assertIn(r"\mathbf{A}", out)
+        self.assertIn(r"\mathbf{R}", out)
+        self.assertNotIn(r"\mathbb{", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
