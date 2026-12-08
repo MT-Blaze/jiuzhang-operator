@@ -1,0 +1,218 @@
+# -*- coding: utf-8 -*-
+"""卷面大题标题剥离 + 填空题作答位补齐（2026-12-08 回归，B-0xx 十校卷第 11–13 题）。
+
+病根两条，都在「识别结果落库」这条链上，与 MinerU 无关：
+
+1. **大题标题被并进题干**：扫描卷的题块从「三、填空题：本题共 3 小题…」这一行起裁，
+   标题就粘在题干最前面。标题是卷面导航，不是题干；它唯一的信息是题型。
+2. **填空题的作答横线丢了**：原卷的 `______` 被 OCR 甩到下一个题块，题干末尾
+   一根线都不剩，渲染出来就是「…的解集是」后面什么都没有。
+
+修法都收在 `question_text.finalize_answer_slots`：先剥标题（信息落回 type），
+再给「一个作答位都没有」的填空题补一个 `\\fillin`。四条写库入口（整卷回填 /
+单题 AI 识别 / 重切 / 手工保存）本来都经过它，所以不需要第二条写库路。
+
+运行：.venv/Scripts/python.exe -m unittest tests.test_section_head_and_fillin
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from app.core.content import question_text
+
+# 用户现场原文（第 12 题）：标题行 + 题号 + 公式 + 作答横线。
+REPORTED_Q12 = (
+    "三、填空题：本题共 3 小题，每小题 5 分，共 15 分。\n"
+    "12. $(3\\dfrac{1}{3})^{-\\frac{1}{3}} - (\\sqrt{5})^{0}$ = ______"
+)
+# 第 13 题：横线整根丢在下一题块，题干止于「解集是」。
+REPORTED_Q13 = (
+    "三、填空题：本题共 3 小题，每小题 5 分，共 15 分。\n"
+    "13. 若关于 $x$ 的不等式 $ax^{2}+bx+c>0$ 的解集是 $(-2,3)$，"
+    "则关于 $x$ 的不等式 $cx^{2}+bx+a>0$ 的解集是"
+)
+# 池子里真实那一份（B-003）：标题与横线都已经被前面某一步吃掉，只剩公式。
+POOL_Q12 = "$(3\\dfrac{1}{3})^{-\\dfrac{1}{3}}-(\\sqrt{5})^{0}$"
+# B-001 第 13 题：整段只有一条标题，识别什么都没读回来。
+TITLE_ONLY = "三、填空题：本题共4小题，每小题5\u00a0分，共20\u00a0分."
+
+
+def _finalized(stem: str, kind: str = "fill_blank") -> str:
+    document = {"stem": stem, "type": kind}
+    question_text.finalize_answer_slots(document)
+    return document["stem"]
+
+
+class SectionHeadStripTest(unittest.TestCase):
+    """标题剥离：只认串首编号，正文里的「选择题」三个字不碰。"""
+
+    def test_01_reported_q12_title_is_stripped_and_line_kept(self) -> None:
+        stripped = question_text.strip_section_heads(REPORTED_Q12)
+        self.assertTrue(stripped["changed"])
+        self.assertEqual(stripped["kind"], "fill_blank")
+        self.assertEqual(
+            stripped["text"],
+            "12. $(3\\dfrac{1}{3})^{-\\frac{1}{3}} - (\\sqrt{5})^{0}$ = ______")
+        self.assertNotIn("填空题：本题共", stripped["text"])
+        self.assertNotIn("15 分", stripped["text"])
+
+    def test_02_type_comes_from_the_title_without_leaking_text(self) -> None:
+        for head, expected in (("一、选择题", "single_choice"),
+                               ("二、多选题", "multiple_choice"),
+                               ("三、填空题", "fill_blank"),
+                               ("四、解答题", "solution"),
+                               ("五、证明题", "proof")):
+            with self.subTest(head=head):
+                stripped = question_text.strip_section_heads(
+                    head + "：本题共 2 小题，每小题 5 分，共 10 分.\n1. 已知 $x=1$")
+                self.assertEqual(stripped["kind"], expected)
+                self.assertEqual(stripped["text"], "1. 已知 $x=1$")
+                self.assertNotIn(head, stripped["text"])
+
+    def test_03_body_mentioning_choice_is_not_stripped(self) -> None:
+        for stem in ("以下选择题中，正确的是（ ）",
+                     "已知 $x=1$，且这道选择题的答案是 $\\fillin$",
+                     "选择题的四个选项中只有一个正确。",
+                     "一、选择题的解法在本节给出。"):
+            with self.subTest(stem=stem):
+                stripped = question_text.strip_section_heads(stem)
+                self.assertFalse(stripped["changed"], stem)
+                self.assertEqual(stripped["text"], stem)
+
+    def test_04_score_note_and_following_instructions_are_part_of_the_title(self) -> None:
+        stem = ("一、选择题：本题共 8 小题，每小题 5 分，共 40 分.\n"
+                "在每小题给出的四个选项中，只有一项是符合题目要求的。\n"
+                "1. 已知集合 $A=\\{1,2\\}$，则\\paren")
+        stripped = question_text.strip_section_heads(stem)
+        self.assertEqual(stripped["text"], "1. 已知集合 $A=\\{1,2\\}$，则\\paren")
+
+    def test_05_title_only_stem_is_kept_whole(self) -> None:
+        """整段只有标题：剥完是空串，契约不收；原样留着等重新识别，信息别丢。"""
+        stripped = question_text.strip_section_heads(TITLE_ONLY)
+        self.assertFalse(stripped["changed"])
+        self.assertEqual(stripped["text"], TITLE_ONLY)
+        self.assertEqual(stripped["kind"], "fill_blank")
+
+    def test_06_strip_is_idempotent(self) -> None:
+        once = question_text.strip_section_heads(REPORTED_Q12)
+        twice = question_text.strip_section_heads(once["text"])
+        self.assertEqual(twice["text"], once["text"])
+        self.assertFalse(twice["changed"])
+
+    def test_07_title_glued_to_question_number_on_same_line(self) -> None:
+        """B-001 第 13 题的原卷区域文字：标题、题号、正文挤在同一行。"""
+        stem = ("三、填空题：本题共 4 小题，每小题 5 分，共 20 分. "
+                "13. 已知函数 $f(x)=\\ln(x+1)$，则 $f(\\lg x)<f(2)$ 的解集是")
+        stripped = question_text.strip_section_heads(stem)
+        self.assertEqual(stripped["kind"], "fill_blank")
+        self.assertEqual(
+            stripped["text"],
+            "13. 已知函数 $f(x)=\\ln(x+1)$，则 $f(\\lg x)<f(2)$ 的解集是")
+
+    def test_08_clean_recognized_text_reports_the_rule(self) -> None:
+        out = question_text.clean_recognized_text(REPORTED_Q12, "fill_blank", "题干")
+        self.assertIn("section_head", out["rules"])
+        self.assertNotIn("填空题：本题共", out["text"])
+        self.assertTrue(out["text"].startswith("12. "))
+
+
+class FillBlankSlotTest(unittest.TestCase):
+    """填空题补作答位：只补「一个都没有」的填空，别的题型一条都不动。"""
+
+    def test_01_reported_q13_gets_a_fillin(self) -> None:
+        stem = _finalized(REPORTED_Q13)
+        self.assertEqual(
+            stem,
+            "13. 若关于 $x$ 的不等式 $ax^{2}+bx+c>0$ 的解集是 $(-2,3)$，"
+            "则关于 $x$ 的不等式 $cx^{2}+bx+a>0$ 的解集是\\fillin")
+        self.assertNotIn("填空题：本题共", stem)
+
+    def test_02_pool_q12_bare_formula_gets_a_fillin(self) -> None:
+        self.assertEqual(_finalized(POOL_Q12), POOL_Q12 + " \\fillin")
+
+    def test_03_q12_keeps_its_own_blank(self) -> None:
+        stem = _finalized(REPORTED_Q12)
+        self.assertTrue(stem.endswith("= ______"), stem)
+        self.assertNotIn("\\fillin", stem)
+        self.assertNotIn("填空题：本题共", stem)
+
+    def test_04_existing_slot_is_never_doubled(self) -> None:
+        for stem in ("方程的解是\\fillin",
+                     # 粘着正文的 \\fillinA：识别器不认它，但不能再补第二根
+                     "则下列说法正确的是\\fillinA. 函数 $f(x)$ 无最大值",
+                     "则 $m$ 的值是\\paren",
+                     "方程 $x+1=$ ___ ，求 $x$",
+                     "函数 $y=\\underline{\\quad}$ 的图象"):
+            with self.subTest(stem=stem):
+                self.assertEqual(_finalized(stem), stem)
+
+    def test_05_solution_and_proof_are_left_alone(self) -> None:
+        for kind in ("solution", "proof"):
+            with self.subTest(kind=kind):
+                stem = "已知 $a>0$，$b>0$，求证 $a+b\\geqslant 2\\sqrt{ab}$"
+                self.assertEqual(_finalized(stem, kind), stem)
+
+    def test_06_title_only_fill_blank_is_not_given_a_slot(self) -> None:
+        """标题都被识别成题干了，再补一根横线只是把垃圾题装成填空题。"""
+        self.assertEqual(_finalized(TITLE_ONLY), TITLE_ONLY)
+
+    def test_07_idempotent(self) -> None:
+        once = _finalized(REPORTED_Q13)
+        twice = _finalized(once)
+        self.assertEqual(twice, once)
+        document = {"stem": REPORTED_Q13, "type": "fill_blank"}
+        question_text.finalize_answer_slots(document)
+        first = document["stem"]
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(document["stem"], first)
+
+    def test_08_missing_type_is_filled_from_the_title(self) -> None:
+        document = {"stem": "三、填空题：本题共 2 小题，每小题 5 分，共 10 分.\n12. 答案"}
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(document["type"], "fill_blank")
+        self.assertEqual(document["stem"], "12. 答案\\fillin")
+
+
+class _NeedsPlugin(unittest.TestCase):
+    """插件识别出口的题型推断：标题只用来定题型，不留在题干里。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            from tests import editor_v2_support  # noqa: F401
+        except ModuleNotFoundError:
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from tests import editor_v2_support  # noqa: F401
+
+
+class IngestTypeFromTitleTest(_NeedsPlugin):
+    def test_01_fill_blank_title_survives_a_lost_underline(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        document = intake_text._document(REPORTED_Q13, [], "", 0)
+        self.assertEqual(document["type"], "fill_blank")
+        self.assertNotIn("填空题：本题共", document["stem"])
+
+    def test_02_multiple_choice_title_makes_multiple_choice(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        stem = ("二、多选题：本题共 3 小题，每小题 6 分，共 18 分.\n"
+                "9. 下列命题正确的是（ ）")
+        options = [{"key": key, "content": key} for key in ("A", "B", "C", "D")]
+        document = intake_text._document(stem, options, "", 0)
+        self.assertEqual(document["type"], "multiple_choice")
+        self.assertNotIn("多选题：本题共", document["stem"])
+
+    def test_03_plain_stem_stays_solution(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        document = intake_text._document("已知 $x=1$，求 $x^{2}$ 的值", [], "", 0)
+        self.assertEqual(document["type"], "solution")
+        self.assertEqual(document["stem"], "已知 $x=1$，求 $x^{2}$ 的值")
+
+
+if __name__ == "__main__":
+    unittest.main()
