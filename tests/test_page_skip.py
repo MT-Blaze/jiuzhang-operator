@@ -2,12 +2,16 @@
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_page_skip``
 
-只判 ``furniture.skipped_pages`` 这一层：它只认文字层证据，页图由渲染层
+前五个用例只判 ``furniture.skipped_pages`` 这一层：它只认文字层证据，页图由渲染层
 原样保留。钉住四类页与三条保守边界：
 
 - 没有文字层的页（纯图卷）永远不当空白页；
 - 全卷文字不足 100 字时整卷不判（短卷、纯图卷不误伤）；
 - 封面必须有「绝密/启用前/注意事项/考试时间」这类硬标记，普通首页不跳。
+
+后四个用例钉密度闸的分母（2026-12-08 B-014 事故）：分母是「参与切题的页数」
+（总页数扣掉题号链判定的答案/解析页与整页跳过的空白/封面页），不是总页数；
+阈值仍为 1.0，真没切出来的假卷必须照样被拦。
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.core.ingest.recognize import guards  # noqa: E402
 from app.core.ingest.render import furniture  # noqa: E402
 
 
@@ -82,6 +87,87 @@ class SkipPageTest(unittest.TestCase):
         pages = [_CONTENT,
                  _page("（ⅱ）若比赛不限制局数，记“甲赢得比赛”为事件 M，证明：P(M)=2α/(α+β)。")]
         self.assertEqual(self._reasons(pages), [])
+
+
+def _region(no: int) -> dict:
+    return {"no": no, "x": 10.0, "y": 10.0, "w": 100.0, "h": 20.0}
+
+
+def _page_entry(page: int, *nos: int) -> dict:
+    return {"page": page, "width": 600.0, "height": 800.0,
+            "regions": [_region(no) for no in nos]}
+
+
+class DensityDenominatorTest(unittest.TestCase):
+    """密度闸分母＝参与切题的页数（B-014：18 块 / 19 页被误拒，分母应为 11）。"""
+
+    def _b014(self) -> list[dict]:
+        paper = [(1, (2, 3, 4, 5, 6, 7)), (2, (8, 9, 10, 11, 12, 13, 14)),
+                 (3, (15, 16)), (4, ())]
+        answers = [(5, (1, 2, 3)), (6, (4, 5)), (7, (6, 7, 8)), (8, (9, 10)),
+                   (9, (11,)), (10, (12, 13)), (11, (14, 15)), (12, (16,))]
+        tail = [(13, (17,)), (14, (18,)), (15, (19,))]
+        blank = [(16, ()), (17, ()), (18, ()), (19, ())]
+        return [_page_entry(page, *nos) for page, nos in paper + answers + tail + blank]
+
+    def test_06_answer_pages_do_not_dilute_density(self) -> None:
+        entries = self._b014()
+        stats: dict = {}
+        notes = guards.apply_chain_guards(entries, stats=stats)
+        self.assertEqual(notes, [])
+        self.assertEqual(stats["blocks"], 18)
+        self.assertEqual(stats["pages"], 19)
+        self.assertEqual(stats["content_pages"], 11)
+        self.assertEqual(stats["excluded_pages"], [5, 6, 7, 8, 9, 10, 11, 12])
+        self.assertGreaterEqual(18 / stats["content_pages"], guards.MIN_QUESTION_DENSITY)
+        # 旧口径（分母用总页数）正是把这份好卷拒掉的那条：18 / 19 = 0.95。
+        self.assertLess(18 / 19, guards.MIN_QUESTION_DENSITY)
+        alive = [region["no"] for entry in entries for region in entry["regions"]]
+        self.assertEqual(alive, list(range(2, 20)))
+
+    def test_07_fake_two_blocks_over_nineteen_pages_is_still_blocked(self) -> None:
+        entries = [_page_entry(1, 1, 2)] + [_page_entry(page) for page in range(2, 20)]
+        stats: dict = {}
+        notes = guards.apply_chain_guards(entries, stats=stats)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("密度", notes[0])
+        self.assertIn("2 块 / 19 题干页", notes[0])
+        self.assertTrue(all(not entry["regions"] for entry in entries))
+        self.assertEqual(stats["content_pages"], 19)
+
+    def test_08_blank_and_cover_pages_drop_out_of_the_denominator(self) -> None:
+        entries = [_page_entry(1), _page_entry(2), _page_entry(3, 1, 2),
+                   _page_entry(4, 3)]
+        lines = {
+            1: [_line("绝密★启用前"), _line("2027 届高三数学试题"),
+                _line("考试时间 120 分钟，满分 150 分")],
+            2: [_line("12")],
+            3: [_line("1. 已知函数 $f(x)=x^2-5x+6$，求它的零点个数（　　）。"),
+                _line("A. 1 B. 2 C. 3 D. 4")],
+            4: [_line("2. 设集合 $A=\\{1,2,3\\}$，$B=\\{2,3,4\\}$，求 $A\\cap B$ 的子集个数。")],
+        }
+        stats: dict = {}
+        notes = guards.apply_chain_guards(entries, lines_by_page=lines, stats=stats)
+        self.assertEqual(notes, [])
+        self.assertEqual(stats["content_pages"], 2)
+        # 旧口径 3 块 / 4 页 = 0.75 会被拒；扣掉封面与空白页后 3 / 2 = 1.5。
+        self.assertLess(3 / 4, guards.MIN_QUESTION_DENSITY)
+        self.assertEqual([r["no"] for e in entries for r in e["regions"]], [1, 2, 3])
+
+    def test_09_page_with_blocks_is_never_dropped_by_text_classification(self) -> None:
+        """文字像封面但确实切出了题块：留在分母里，不靠分母凑密度。"""
+        entries = [_page_entry(1, 1), _page_entry(2)]
+        lines = {
+            1: [_line("绝密★启用前"), _line("2027 届高三数学试题"),
+                _line("注意事项：1.答题前，考生务必将自己的姓名填写在答题卡上。")],
+            2: [_line("（2）求 f(x)/x 的最小值，并说明取到最小值时 x 的取值。"),
+                _line("本页为解答题续页，没有新的题号，原卷正文见上一页。")],
+        }
+        stats: dict = {}
+        notes = guards.apply_chain_guards(entries, lines_by_page=lines, stats=stats)
+        self.assertEqual(stats["content_pages"], 2)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("1 块 / 2 题干页", notes[0])
 
 
 if __name__ == "__main__":
