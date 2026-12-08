@@ -14,6 +14,9 @@ from app.core.content import (
     blank_slots, cfrac_norm, dollar_number, latex_norm, latex_style_dict,
     notation_norm,
 )
+from app.core.content.section_head import (
+    is_section_head, section_kind, strip_section_heads,  # noqa: F401  门面再导出
+)
 
 # 等价记号的写法字典住在 app/core/content/latex_style_dict.py——全仓唯一一份（军令 #32 · S1）。
 # 这里不再重复规则表：编辑器【清洗当前题 LaTeX】与查重比对共用同一张表。
@@ -231,6 +234,17 @@ FILLIN = blank_slots.FILLIN
 _PAREN_TOKEN = re.compile(blank_slots.PAREN_TOKEN)
 _MULTI_MARK = "（多选）"
 
+# 卷面大题标题的识别与剥离住在同目录兄弟文件 section_head.py（2026-12-08）：
+# 标题只用来定题型，剥掉的文字绝不留在题干里。识别出口与落库收口共用这一份。
+
+
+def _append_fillin(text: str) -> str:
+    r"""题干末尾补一个裸 ``\fillin``：公式/字母收尾留一个空格，中文直接贴着。"""
+    text = text.rstrip()
+    if text and text[-1].isascii() and (text[-1].isalnum() or text[-1] in "$}"):
+        return text + " " + FILLIN
+    return text + FILLIN
+
 # 折行合并：句末标点收尾就不并；新编号/新环境/新选项/（多选）/【】开头也不并。
 _TERMINAL = re.compile(r"[。；：！？…;:!?]\s*$")
 _BLOCK_HEAD = re.compile(
@@ -306,12 +320,39 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
     只动 ``stem``，且只认「末尾连续作答位」——与 ``clean_answer_slot`` 同一份
     ``blank_slots.collapse_trailing_slots``：括号里有内容（``(1,2)``）不是
     作答位、原样保留；已经收敛的题干再跑一次逐字不变。
+
+    另外两种卷面残留也在这里收口（2026-12-08）：
+
+    - 题干开头的**大题标题**（``三、填空题：本题共 3 小题…``）由
+      ``strip_section_heads`` 剥掉，标题信息落回 ``type``，一个字都不留在题干里；
+    - 填空题（``fill_blank``）题干里**一个作答位都没有**时补一个 ``\fillin``
+      （识别常把 ``______`` 甩进下一题块），已有 ``\fillin`` / ``\paren`` /
+      手绘横线的不重复补，解答/证明题一条都不补。
     """
     if not isinstance(document, dict):
         return {}
     stem = document.get("stem")
     if isinstance(stem, str) and stem:
-        cleaned, _slot = blank_slots.collapse_trailing_slots(stem)
+        section = strip_section_heads(stem)
+        cleaned = section["text"]
+        # 整段只有一条大题标题：剥完就是空串，契约不收。原样留着（配图还在），
+        # 等人工重新识别——绝不把题干清空。
+        head_only = is_section_head(cleaned)
+        cleaned, _slot = blank_slots.collapse_trailing_slots(cleaned)
+        kind = str(document.get("type") or "").strip()
+        if not kind and section["kind"]:
+            kind = section["kind"]
+            document["type"] = kind
+        if kind == "fill_blank" and not head_only:
+            # 填空题的作答横线可能整根丢掉（识别把 ______ 甩到下一题块）。
+            # 题干里一个作答位都没有才补一个 \fillin；已有 \fillin / \paren /
+            # 手绘横线的一律不动，解答/证明题一条都不补。
+            # ``\fillinA`` 这种粘着正文的写法也算「已经有横线」：识别器不认它，
+            # 但再补一根只会让题干多出一根重复的横线，宁可不动。
+            if (not _PAREN_TOKEN.search(cleaned)
+                    and "\\fillin" not in cleaned
+                    and not blank_slots.count_blanks(cleaned)):
+                cleaned = _append_fillin(cleaned)
         if cleaned != stem:
             document["stem"] = cleaned
     return document
@@ -426,6 +467,10 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
     original = text
     rules: list[str] = []
     warnings: list[str] = []
+    section = strip_section_heads(text)
+    if section["changed"]:
+        rules.append("section_head")
+        text = section["text"]
     promoted = cfrac_norm.promote(text)
     if promoted != text:
         rules.append("cfrac")
