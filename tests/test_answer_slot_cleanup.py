@@ -78,6 +78,78 @@ class AnswerSlotTest(unittest.TestCase):
             self.assertFalse(out["changed"])
 
 
+class TrailingSlotDedupeTest(unittest.TestCase):
+    r"""原卷手绘空位 ``(\qquad)`` 与补写的 ``\paren`` 是同一个作答位。
+
+    末尾只留一个：已有手绘空位不再补 ``\paren``，重复的收敛成一个；
+    括号里有内容（``(1,2)``）属于题面，不算作答位、原样保留。
+    """
+
+    def test_blank_paren_at_end_is_not_doubled(self) -> None:
+        cases = [
+            (r"则 $m = (\qquad)$", r"则 $m = (\qquad)$"),
+            (r"则 $m = (\qquad)$\paren", r"则 $m = (\qquad)$"),
+            (r"则 $m = (\qquad)(\qquad)$", r"则 $m = (\qquad)$"),
+            (r"则 $m = (\quad)$\paren\paren", r"则 $m = (\quad)$"),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                out = question_text.clean_answer_slot(source, "single_choice")
+                self.assertEqual(out["text"], expected)
+                self.assertNotIn("\\paren", out["text"])
+                again = question_text.clean_answer_slot(out["text"], "single_choice")
+                self.assertEqual(again["text"], out["text"])
+                self.assertFalse(again["changed"])
+
+    def test_duplicate_with_space_between_is_idempotent(self) -> None:
+        out = question_text.clean_answer_slot(
+            r"则 $m = (\qquad)$ \paren", "single_choice")
+        self.assertEqual(out["text"], r"则 $m = (\qquad)$")
+        again = question_text.clean_answer_slot(out["text"], "single_choice")
+        self.assertEqual(again["text"], out["text"])
+        self.assertFalse(again["changed"])
+
+    def test_punctuation_and_leftright_forms_are_recognized(self) -> None:
+        cases = [
+            r"则 $m = (\qquad)$。",
+            r"则 $m = （\qquad）",
+            r"则 $m = \left(\qquad\right)$",
+            r"则 $m = (\hspace{2em})$,",
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                out = question_text.clean_answer_slot(source, "single_choice")
+                self.assertEqual(out["text"], source)
+                self.assertFalse(out["changed"])
+
+    def test_content_paren_is_a_stem_part_not_a_slot(self) -> None:
+        for source in (r"则 $m = (1,2)$", r"则 $m = \left(1,2\right)$",
+                       r"则 $m = (a+b)$。"):
+            with self.subTest(source=source):
+                out = question_text.clean_answer_slot(source, "single_choice")
+                self.assertEqual(out["text"], source)
+                self.assertFalse(out["changed"])
+
+    def test_braces_are_not_answer_slots(self) -> None:
+        source = r"则 $m = \{x\mid x>0\}$"
+        for kind in ("", "fill_blank", "proof", "solution"):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    question_text.clean_answer_slot(source, kind)["text"], source)
+        # 选择题仍按原口径补作答位，但不碰花括号里的题面。
+        out = question_text.clean_answer_slot(source, "single_choice")
+        self.assertEqual(out["text"], source + "\\paren")
+
+    def test_fill_and_solution_keep_old_behavior(self) -> None:
+        self.assertEqual(
+            question_text.clean_answer_slot("方程的解是 ＿＿＿＿＿", "fill_blank")["text"],
+            "方程的解是 \\fillin")
+        stem = "求函数的最小值（ ）"
+        for kind in ("solution", "proof", ""):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    question_text.clean_answer_slot(stem, kind)["text"], stem)
+
 class MergeWrappedLinesTest(unittest.TestCase):
     def test_joins_wrapped_lines(self) -> None:
         text = "已知函数 $f(x)=x^2+2x$\n在区间 $[-1,1]$ 上的最大值。"

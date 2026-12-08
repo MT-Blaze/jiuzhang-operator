@@ -76,12 +76,17 @@ class SplitOptionsTest(unittest.TestCase):
         self.assertEqual([item["text"] for item in result["options"]],
                          ["6", "$3 + 2\\sqrt{2}$", "$2 + 2\\sqrt{3}$", "4"])
 
-    def test_02c_inline_two_or_three_options_stay_in_stem(self) -> None:
-        for text in ("题干 A. 甲 B. 乙", "题干 A. 甲 B. 乙 C. 丙"):
-            with self.subTest(text=text):
-                result = split_options(text)
-                self.assertFalse(result["split"], "行内不足四连号不硬拆")
-                self.assertIn("A. 甲", result["stem"])
+    def test_02c_inline_two_options_stay_in_stem(self) -> None:
+        result = split_options("题干 A. 甲 B. 乙")
+        self.assertFalse(result["split"], "行内不足三连号不硬拆")
+        self.assertIn("A. 甲", result["stem"])
+
+    def test_02l_inline_three_consecutive_options_are_split(self) -> None:
+        result = split_options("题干 A. 甲 B. 乙 C. 丙")
+        self.assertTrue(result["split"], "三连号就要拆，缺项留给体检报告")
+        self.assertEqual([item["label"] for item in result["options"]], ["A", "B", "C"])
+        self.assertEqual(result["stem"], "题干")
+        self.assertTrue(result["option_gap"])
 
     def test_02d_stem_letters_and_letter_lists_are_not_options(self) -> None:
         for text in ("已知集合 A、B、C、D 的关系，求 A 的元素个数",
@@ -185,6 +190,57 @@ class SplitOptionsTest(unittest.TestCase):
         result = split_options(text)
         self.assertTrue(result["split"])
         self.assertIn("折叠过来的补充", result["options"][1]["text"])
+
+
+class TruncatedInlineOptionsTest(unittest.TestCase):
+    """#OPTION-SPLIT-03：A 紧贴题干行尾、只有 A～C 三项的残卷。
+
+    真实形态（第 4 题）：题干一行写到一半，A 直接挂在行尾，B/C 各自独立成行，
+    D 在导入时丢了。旧口径按「行首 A 起」找不到首项、行内又要求四连号，
+    于是整题退回纯文本并被 intake 降级成 solution；现在三连号就拆，
+    缺项只报告，不改题型。
+    """
+
+    STEM = (r"4. 已知函数 $f(x)=x+2$，则 $f(3)=(\quad)$"
+            " A. 3\n\nB. 5\n\nC. 7")
+
+    def test_01_three_tail_options_are_split_off(self) -> None:
+        result = split_options(self.STEM)
+        self.assertTrue(result["split"])
+        self.assertEqual([item["label"] for item in result["options"]], ["A", "B", "C"])
+        self.assertEqual([item["text"] for item in result["options"]], ["3", "5", "7"])
+        self.assertEqual(result["stem"], r"4. 已知函数 $f(x)=x+2$，则 $f(3)=(\quad)$")
+        self.assertTrue(result["option_gap"], "缺第 4 项要留痕")
+        self.assertIn("3 个选项", result["option_note"])
+
+    def test_02_parse_keeps_options_and_reports_gap(self) -> None:
+        parsed = parse_question(self.STEM)
+        self.assertEqual([item["label"] for item in parsed["options"]], ["A", "B", "C"])
+        codes = [item["code"] for item in parsed["issues"]]
+        self.assertEqual(codes.count("option_labels"), 1, "缺项复用既有 option_labels")
+        self.assertIn("3 项", parsed["issues"][0]["message"])
+
+    def test_03_lone_a_in_prose_is_not_an_option(self) -> None:
+        for text in ("因为方案 A. 可行，所以选甲", "方案 A. 可行", "选项 A. 3 之后没有别的标号"):
+            with self.subTest(text=text):
+                result = split_options(text)
+                self.assertFalse(result["split"], "孤立 A. 不是选项")
+                self.assertEqual(result["options"], [])
+
+    def test_04_four_options_have_no_gap_flag(self) -> None:
+        text = "题干 A. 甲 B. 乙 C. 丙 D. 丁"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual(len(result["options"]), 4)
+        self.assertNotIn("option_gap", result)
+        self.assertEqual(parse_question(text)["issues"], [])
+
+    def test_05_three_glued_labels_stay_in_stem(self) -> None:
+        # 卷进公式的标签兜底仍要四连号：三项更像正文里的定义，不硬拆。
+        text = r"题干 $A$. 1 $B$. 2 $C$. 3"
+        result = split_options(text)
+        self.assertFalse(result["split"])
+        self.assertEqual(result["options"], [])
 
 
 class ExtractAnswerTest(unittest.TestCase):

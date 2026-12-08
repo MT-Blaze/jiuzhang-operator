@@ -291,5 +291,36 @@ class IdempotencyTest(unittest.TestCase):
                 self.assertEqual(twice, once)
 
 
+class TruncatedOptionListTest(unittest.TestCase):
+    """#OPTION-SPLIT-03：第 4 题真实形态——A 贴题干行尾、只拆出 A～C。
+
+    旧口径会整题退回纯文本、intake 判成 solution；现在必须仍是单选的 3 个选项，
+    并把「少了一项」作为导入警告如实报告（不静默、不改写原卷内容）。
+    """
+
+    TEXT = ("3. 已知 $a=1$，求 $a+1$ 的值。\n\n"
+            "4. 已知函数 $f(x)=x+2$，则 $f(3)=(\\quad)$ A. 3\n\nB. 5\n\nC. 7\n\n"
+            "5. 计算 $2+2$。\n")
+
+    def test_01_truncated_inline_options_become_single_choice(self) -> None:
+        docs, warnings = build_documents(self.TEXT)
+        self.assertEqual(len(docs), 3)
+        question = docs[1]
+        self.assertEqual(question["type"], "single_choice", "缺 D 项也不许降级成 solution")
+        self.assertEqual([o["key"] for o in question["options"]], ["A", "B", "C"])
+        self.assertEqual([o["content"] for o in question["options"]], ["3", "5", "7"])
+        self.assertNotIn("A. 3", question["stem"], "选项不许留在题干里")
+        self.assertTrue(any("第 4 题" in w and "3 个选项" in w for w in warnings))
+
+    def test_02_four_option_inline_has_no_gap_warning(self) -> None:
+        text = ("3. 已知 $a=1$。\n\n"
+                "4. 下列各数中最大的是（ ）A. 1 B. 2 C. 3 D. 4\n\n"
+                "5. 计算 $2+2$。")
+        docs, warnings = build_documents(text)
+        self.assertEqual(docs[1]["type"], "single_choice")
+        self.assertEqual(len(docs[1]["options"]), 4)
+        self.assertFalse(any("3 个选项" in w for w in warnings))
+
+
 if __name__ == "__main__":
     unittest.main()

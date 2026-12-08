@@ -225,9 +225,10 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
 # \Delta ABC 与 \cosC 这类漏网记号就地收敛。插件经 jzo_plugin_sdk.content.question_text
 # 门面取到同一实现，不许在插件侧再抄一份正则表。
 
-PAREN = "\\paren"
+PAREN = blank_slots.PAREN
 FILLIN = blank_slots.FILLIN
-_PAREN_TOKEN = re.compile(r"\\paren\*?(?:\[[^\]]*\])?")
+# 作答位命令的唯一写法在 ``blank_slots.PAREN_TOKEN``；末尾收敛与本处清洗共用一份。
+_PAREN_TOKEN = re.compile(blank_slots.PAREN_TOKEN)
 _MULTI_MARK = "（多选）"
 
 # 折行合并：句末标点收尾就不并；新编号/新环境/新选项/（多选）/【】开头也不并。
@@ -259,8 +260,22 @@ def _kind_of(kind: Any) -> str:
 
 
 def _choice_slot(text: str, multi: bool) -> str:
-    r"""选择题：空括号删净 → 末尾补一个 ``\paren``；已有 ``\paren`` 留一个、多余删。"""
+    r"""选择题：空括号删净后末尾只留一个作答位。
+
+    末尾已经是「一对括号、里面只有空白」（原卷手绘空位 ``(\qquad)``）时不再补
+    ``\paren``；``(\qquad)\paren``、``(\qquad)(\qquad)`` 这类重复收敛成一个。
+    括号里有内容（``(1,2)``）属于题面、不算作答位，原样保留。
+    """
     text = blank_slots.remove(text, blank_slots.CHOICE_KINDS).rstrip()
+    text, tail = blank_slots.collapse_trailing_slots(text)
+    text = text.rstrip()
+    hand_slot = tail is not None and tail.kind == blank_slots.KIND_SLOT_PAREN
+    # 末尾括号里已经有内容（`(1,2)`）：那是题面，不是作答位，不再往后堆 `\paren`。
+    filled_at = blank_slots.trailing_filled_paren(text)
+    if multi and _MULTI_MARK not in text and "(多选)" not in text:
+        # 多选标记落在作答位之前，与既有「（多选）\paren」排版一致。
+        cut = tail.start if hand_slot else (filled_at if filled_at >= 0 else len(text))
+        text = text[:cut] + _MULTI_MARK + text[cut:]
     kept = [False]
 
     def keep_first(match: re.Match[str]) -> str:
@@ -270,9 +285,7 @@ def _choice_slot(text: str, multi: bool) -> str:
         return match.group(0)
 
     text = _PAREN_TOKEN.sub(keep_first, text)
-    if multi and _MULTI_MARK not in text and "(多选)" not in text:
-        text += _MULTI_MARK
-    if not kept[0]:
+    if not kept[0] and not hand_slot and filled_at < 0:
         text += PAREN
     return text
 

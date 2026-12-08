@@ -48,8 +48,15 @@ _OPTION_LINE = re.compile(
 _OPTION_INLINE = re.compile(
     r"(?:^|[\s；;：:（(）)】\]\}，,、])([A-HＡ-Ｈ])\s*"
     r"(?:[（(](?=\s*[0-9A-Za-z\\])|[.．、:：)）])\s*")
-# 行内选项至少凑齐 A–D 四连号才拆；只写两三个的当正文，不硬拆。
-_INLINE_MIN_OPTIONS = 4
+# 行内选项至少凑齐 A、B、C 三连号才拆：原卷丢了 D 项的残卷也要拆出来，
+# 让老师在界面上看见「少了一项」，不能退回纯文本再被整题降级成解答题。
+_INLINE_MIN_OPTIONS = 3
+# 标签卷进公式（$A$. …）的兜底仍要 A–D 四连号：三个这种写法更像正文里的定义。
+_GLUED_MIN_OPTIONS = 4
+# 四选一的完整选项数：只拆到 3 项时记一条体检说明，仍照常拆、不降级。
+_FULL_CHOICE_OPTIONS = 4
+_OPTION_GAP_MESSAGE = "选项只识别到 3 项（A～C）；若原题是四选一，D 项可能在导入时丢失，请对照原卷补齐"
+_OPTION_GAP_NOTE = "只拆出 3 个选项（A～C），原题若是四选一请补上第 4 项"
 _LONE_LETTER = re.compile(r"^[A-HＡ-Ｈ]$")
 # 标签后紧跟括号（`D(`/`D（`）：拆出来了就给调用方一条说明，不静默。
 _PAREN_BIND = re.compile(r"[A-HＡ-Ｈ]\s*[（(]")
@@ -185,7 +192,7 @@ def _glued_options(text: str) -> dict[str, Any] | None:
     公式片段各自补回 ``$…$`` 并收敛边缘 ``\\quad``/游离 ``$``；内容空或题干空不拆。
     最后一个选项后的【答案】/解析等段落按 ``_INLINE_SECTION`` 切进 ``tail``。"""
     run = next((item for item in _label_runs(list(_GLUED_LABEL.finditer(text)))
-                if len(item) >= _INLINE_MIN_OPTIONS), [])
+                if len(item) >= _GLUED_MIN_OPTIONS), [])
     if not run or not text[: run[0].start()].strip():
         return None
     options: list[dict[str, str]] = []
@@ -276,7 +283,7 @@ def split_options(text: str) -> dict[str, Any]:
         for index, match in enumerate(run):
             end = run[index + 1].start() if index + 1 < len(run) else len(text)
             options.append({"label": _label(match.group(1)),
-                            "text": text[match.end():end].strip(" \t；;，,")})
+                            "text": text[match.end():end].strip(" \t\r\n；;，,")})
         tail = ""
         section = _INLINE_SECTION.search(options[-1]["text"])
         if section:
@@ -288,8 +295,15 @@ def split_options(text: str) -> dict[str, Any]:
         if all(option["text"] for option in options) and not lone_letters:
             stem = text[: run[0].start(1)].strip()
             result = {"stem": stem, "options": options, "split": True, "tail": tail}
+            notes: list[str] = []
             if any(_paren_separator(text[item.start(1):item.end()]) for item in run):
-                result["option_note"] = _PAREN_OPTION_NOTE
+                notes.append(_PAREN_OPTION_NOTE)
+            if len(options) < _FULL_CHOICE_OPTIONS:
+                # 三连号就认，但缺的那一项要留痕：拆出来的选项照常给，不静默降级。
+                result["option_gap"] = True
+                notes.append(_OPTION_GAP_NOTE)
+            if notes:
+                result["option_note"] = "；".join(notes)
             return result
 
     glued = _glued_options(text)
@@ -448,6 +462,9 @@ def parse_question(text: str) -> dict[str, Any]:
     answer = head["answer"] or tail["answer"]
     stem = head["body"].strip()
     issues = sanity_check(stem, split["options"], answer)
+    if split.get("option_gap"):
+        # 复用既有 option_labels：标号看起来不完整，让界面按同一套 code 归类。
+        issues.append(_issue("option_labels", _OPTION_GAP_MESSAGE))
     return {
         "stem": stem,
         "options": split["options"],

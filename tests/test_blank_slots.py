@@ -116,6 +116,30 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(blank_slots.rewrite(r"\fillin", SLOT), (r"\fillin", []))
 
 
+class TrailingSlotTest(unittest.TestCase):
+    """末尾作答位收敛：同一套空白口径，重复的手绘空位/`\\paren` 只留一个。"""
+
+    def test_collapse_keeps_leftmost_and_reports_count(self) -> None:
+        text, slot = blank_slots.collapse_trailing_slots(
+            r"则 $m = (\qquad)$\paren")
+        self.assertEqual(text, r"则 $m = (\qquad)$")
+        self.assertIsNotNone(slot)
+        self.assertEqual(slot.kind, blank_slots.KIND_SLOT_PAREN)
+        self.assertEqual(slot.count, 2)
+        text, slot = blank_slots.collapse_trailing_slots(
+            r"则 $m = (\qquad)(\qquad)$")
+        self.assertEqual(text, r"则 $m = (\qquad)$")
+        self.assertEqual(slot.count, 2)
+        self.assertEqual(blank_slots.collapse_trailing_slots(r"则 $m = (1,2)$"),
+                         (r"则 $m = (1,2)$", None))
+
+    def test_filled_paren_start(self) -> None:
+        source = r"则 $m = (1,2)$"
+        self.assertEqual(blank_slots.trailing_filled_paren(source),
+                         source.index("("))
+        self.assertEqual(blank_slots.trailing_filled_paren(r"则 $m = (\qquad)$"), -1)
+        self.assertEqual(blank_slots.trailing_filled_paren(r"则 $m = $f(x)$"), -1)
+
 class SameSourceTest(unittest.TestCase):
     """数空与清洗同源：改写后 ``\\fillin`` 的个数必须等于数出来的空数。"""
 

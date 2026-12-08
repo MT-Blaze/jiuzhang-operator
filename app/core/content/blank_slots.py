@@ -29,18 +29,28 @@ from app.core.content import latex_style_dict
 
 __all__ = [
     "FILLIN",
+    "PAREN",
+    "PAREN_TOKEN",
     "Blank",
+    "TrailingSlot",
     "ALL_KINDS",
     "CONTEXT_KINDS",
     "SLOT_KINDS",
     "CHOICE_KINDS",
+    "KIND_SLOT_PAREN",
+    "KIND_SLOT_TOKEN",
     "find_blanks",
     "count_blanks",
+    "collapse_trailing_slots",
+    "trailing_filled_paren",
     "remove",
     "rewrite",
 ]
 
 FILLIN = "\\fillin"
+# 选择题的作答位命令；末尾收敛时它与手绘空括号是同一个作答位的两种写法。
+PAREN = "\\paren"
+PAREN_TOKEN = r"\\paren\*?(?:\[[^\]]*\])?"
 
 # 识别出的空位种类。
 KIND_FILLIN = "fillin"
@@ -93,6 +103,19 @@ _FILLIN = (
 _BLANK_CMD = rf"\\blank(?![A-Za-z])(?:\{{{_SP}*\}})?"
 _LEFTRIGHT = rf"\\left{_SP}*\({_SP}*\\right{_SP}*\)"
 _PAREN = rf"[（(]{_SP}*[）)]"
+_SLOT_OPEN = rf"(?:\\left{_SP}*\(|[（(])"
+_SLOT_CLOSE = rf"(?:\\right{_SP}*\)|[）)])"
+# 末尾作答位：一对括号里只有空白（空白口径与 `_BLANK_UNIT` 同一份），允许 \left / \right。
+_TRAILING_SLOT = rf"{_SLOT_OPEN}(?:{_BLANK_UNIT})*{_SLOT_CLOSE}"
+# 作答位之间允许夹空白、句读与公式定界符：句号落在括号后仍算末尾作答位。
+_TAIL_GAP = r"[$ \t\u3000\xa0。．.；;：:！!？?…，,、]+"
+_TAIL_PIECE = re.compile(
+    rf"(?P<slot>{_TRAILING_SLOT})|(?P<token>{PAREN_TOKEN})|(?P<gap>{_TAIL_GAP})")
+# 末尾「带内容的括号」：`(1,2)` 是题面的一部分，不是作答位，但占住了末尾位置。
+_STRIP_TAIL_GAP = re.compile(rf"{_TAIL_GAP}\Z")
+_TAIL_FILLED_PAREN = re.compile(
+    rf"{_SLOT_OPEN}(?P<inner>[^{{}}（）()]*){_SLOT_CLOSE}\Z")
+_BLANK_ONLY = re.compile(rf"(?:{_BLANK_UNIT})*\Z")
 # 裸单下划线：后面允许空格，但空格后不能接标识符/花括号/反斜杠。
 _BARE = rf"(?<![A-Za-z0-9_\\])_(?![ \t\u3000]*[A-Za-z0-9_\\{{])"
 
@@ -180,6 +203,79 @@ def find_blanks(text: object) -> list[Blank]:
 def count_blanks(text: object) -> int:
     """数空：与作答位清洗共用同一个识别器。"""
     return len(find_blanks(text))
+
+
+@dataclass(frozen=True)
+class TrailingSlot:
+    """末尾收敛后留下的那个作答位：``kind`` 是 ``paren`` 或 ``token``。
+
+    ``count`` 是收敛前的作答位个数（用于统计「双括号」），``start`` 是保留片段的起点。
+    """
+
+    kind: str
+    start: int
+    count: int = 1
+
+
+KIND_SLOT_PAREN = "paren"
+KIND_SLOT_TOKEN = "token"
+
+
+def collapse_trailing_slots(text: object) -> tuple[str, TrailingSlot | None]:
+    r"""末尾连续作答位只留最左边一个，返回 ``(新文本, 保留的那个)``。
+
+    ``(\qquad)\paren``、``(\qquad)(\qquad)`` 是同一个作答位被写了两次，渲染出来
+    就是「( ) ( )」。括号里只要有内容（``(1,2)``）就不是作答位，原样不动。句读与
+    公式定界符允许夹在末尾作答位之间（``$m=(\qquad)$。``），否则判不出末尾。
+    """
+    source = str(text or "")
+    if not source:
+        return source, None
+    pieces = list(_TAIL_PIECE.finditer(source))
+    cursor = len(source)
+    tail: list[re.Match[str]] = []
+    for match in reversed(pieces):
+        if match.end() != cursor:
+            break
+        tail.insert(0, match)
+        cursor = match.start()
+    slots = [match for match in tail
+             if match.group("slot") is not None or match.group("token") is not None]
+    if not slots:
+        return source, None
+    keep = slots[0]
+    kind = KIND_SLOT_PAREN if keep.group("slot") is not None else KIND_SLOT_TOKEN
+    if len(slots) == 1:
+        return source, TrailingSlot(kind, keep.start())
+    dropped = {id(match) for match in slots[1:]}
+    out: list[str] = []
+    copied = 0
+    for match in tail:
+        if id(match) in dropped:
+            out.append(source[copied:match.start()])
+            copied = match.end()
+    out.append(source[copied:])
+    return "".join(out), TrailingSlot(kind, keep.start(), len(slots))
+
+
+def trailing_filled_paren(text: object) -> int:
+    r"""末尾「括号里有内容」的括号起点（允许最后跟空白/句读/公式定界符）；没有返回 ``-1``。
+
+    ``(1,2)``、``\left(x\right)`` 是题面的一部分，不是作答位；但末尾位置已经被这对
+    括号占住，选择题不该再往后堆一个 ``\paren``。``$f(x)$`` 里的 ``f(x)`` 是函数记号、
+    不是独立括号：起点前一个字符是标识符时不算。
+    """
+    core = _STRIP_TAIL_GAP.sub("", str(text or ""))
+    match = _TAIL_FILLED_PAREN.search(core)
+    if match is None:
+        return -1
+    if _BLANK_ONLY.match(match.group("inner")):
+        return -1
+    if match.start() > 0:
+        before = core[match.start() - 1]
+        if before.isascii() and (before.isalnum() or before == "_"):
+            return -1
+    return match.start()
 
 
 def _warnings(blanks: list[Blank]) -> list[str]:
