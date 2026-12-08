@@ -2790,10 +2790,16 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         self.assertNotIn("epAnswerInput", html)
         self.assertNotIn("epAnalysisInput", html)
         js = read("ui_columns.js")
-        # 答案里的 $...$ 走 appendRich（与查重栏同一写法）：纯 textContent 会把 \frac 原样吐出来。
-        self.assertIn('el("p", "ed-q-answer")', js, "答案仍由画布渲染")
-        self.assertIn("appendRich(answer, parsed.answer)", js, "答案公式必须走富文本渲染")
-        self.assertIn("appendBody(analysis, parsed.analysis)", js, "解析仍由画布渲染")
+        blocks = read("ui_answer_blocks.js")
+        # 2026-12-08：答案与解析各画一块、各有小标题；空块整块不出现。
+        # 「答案：」前缀那种把解析接在答案后面的写法已退役。
+        self.assertNotIn('createTextNode("答案：")', js, "答案与解析不许再挤成一段")
+        self.assertIn("answerBlocks.append(block, parsed)", js, "答案与解析仍由画布渲染")
+        self.assertIn("global.JzoAnswerBlocks.create({ el: el, appendBody: appendBody })", js,
+                      "画布必须把两块交给 ui_answer_blocks.js")
+        self.assertIn('"答案"', blocks, "答案块的小标题")
+        self.assertIn('"解析"', blocks, "解析块的小标题")
+        self.assertIn("appendBody(block, text)", blocks, "两块正文都走富文本渲染")
 
     def test_04_the_lamp_breathes_on_both_sides(self) -> None:
         """悬停 200ms：画布那道题与辅助栏边缘同时亮莫兰迪冷蓝的呼吸灯。"""
