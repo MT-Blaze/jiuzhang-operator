@@ -295,6 +295,28 @@ def _blank_slot(text: str) -> tuple[str, list[str]]:
     return blank_slots.rewrite(text, blank_slots.SLOT_KINDS)
 
 
+def finalize_answer_slots(document: Any) -> dict[str, Any]:
+    r"""落库前最后一道：题干末尾的作答位只留一个，返回同一份文档（幂等）。
+
+    整卷回填、单题 AI 识别、重切、手工保存四条入口最终都汇合到写库那一步；
+    写库前对每条文档调一次本函数，于是不管前面哪条路径又把 ``\paren`` 追加
+    到手绘空括号后面（``(\quad)\paren``，渲染成「( ) ( )」），落进
+    ``doc_json`` 的都只有一个作答位。
+
+    只动 ``stem``，且只认「末尾连续作答位」——与 ``clean_answer_slot`` 同一份
+    ``blank_slots.collapse_trailing_slots``：括号里有内容（``(1,2)``）不是
+    作答位、原样保留；已经收敛的题干再跑一次逐字不变。
+    """
+    if not isinstance(document, dict):
+        return {}
+    stem = document.get("stem")
+    if isinstance(stem, str) and stem:
+        cleaned, _slot = blank_slots.collapse_trailing_slots(stem)
+        if cleaned != stem:
+            document["stem"] = cleaned
+    return document
+
+
 def clean_answer_slot(text: Any, kind: Any) -> dict[str, Any]:
     r"""按题型统一作答位：选择题 ``\paren``、填空题 ``\fillin``、解答/证明不追加。
 

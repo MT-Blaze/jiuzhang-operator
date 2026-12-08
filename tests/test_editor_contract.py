@@ -571,8 +571,11 @@ class EditorSourceContractTest(unittest.TestCase):
                       "选择题题干里的空括号必须先删净")
         self.assertIn('text.replace(PAREN_TOKEN, function (token) {', js,
                       "已有 \\paren 只保留第一个")
-        self.assertIn(r'if (!kept) text += "\\paren"', js,
-                      "没有作答位时才补 \\paren")
+        # 2026-12-08 回归：末尾手绘空括号（(\quad)/(\qquad)）本身就是作答位，
+        # 旧口径只认「空括号」，于是又补一个 \paren，渲染成「( ) ( )」。
+        self.assertIn("var TAIL_HAND_SLOT =", js, "末尾手绘空括号要单独认出来")
+        self.assertIn(r'if (!kept && !hand) text += "\\paren"', js,
+                      "没有作答位（含末尾手绘空括号）时才补 \\paren")
         self.assertIn('var head = "答案：" + answerLetters(question)', js)
 
     def test_03_multi_choice_hint_and_fillin(self) -> None:
