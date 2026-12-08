@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 from app.core.content import latex_compare, latex_norm, notation_norm, question_text
-from app.core.content.question_parser import clean_dirty_latex, normalize_latex
+from app.core.content.question_parser import clean_dirty_latex, normalize_latex, sanity_check
 
 
 class NumberSetTest(unittest.TestCase):
@@ -408,6 +408,105 @@ class ComplementRealPoolTest(unittest.TestCase):
             with self.subTest(qid=qid):
                 self.assertEqual(normalize_latex(source), expected, qid)
                 self.assertNotIn(r"\partial", normalize_latex(source), qid)
+
+
+class SplitSpanTest(unittest.TestCase):
+    r"""跨段定界符：被 $ 劈开的 $\left\{ … $ 或 $ … \right\}$ 合并回一段（2026-12-08）。
+
+    真题 p_af59066d5c8406ff54b83fc7 的解析第 ③ 行与「综上所述」行各有一处；
+    原样输入、断言修好后的整行原文。
+    """
+
+    BROKEN = r"$\left\{x\mid x>1$ 或 $x<-\dfrac{1}{a}\right\}$"
+    FIXED = r"$\left\{x\mid x>1\text{或}x<-\dfrac{1}{a}\right\}$"
+    BARE_BROKEN = r"${x\mid x>1$ 或 $x<-\dfrac{1}{a}}$"
+    BARE_FIXED = r"$\{x\mid x>1\text{或}x<-\dfrac{1}{a}\}$"
+
+    # 真题解析原文（原样搬运，字符串内嵌，不读用户库）
+    SOLUTION = "\n\n".join((
+        r"$$a x ^ {2} + (1 - a) x + a - 2 <   a - 1 \Rightarrow a x ^ {2} + (1 - a) x - 1 <   0$$",
+        r"当 $a = 0$ 时，不等式可化为 $x < 1$ ，所以不等式的解集为 $\{x \mid x < 1\}$",
+        r"当 a > 0 时， $ax^{2} + (1 - a)x - 1 < 0 \Rightarrow (ax + 1)(x - 1) < 0 "
+        r"\Rightarrow -\dfrac{1}{a} < x < 1$ ，",
+        r"当 $a < 0$ 时， $ax^2 + (1 - a)x - 1 < 0 \Rightarrow (ax + 1)(x - 1) < 0$",
+        r"①当a=-1，解集 $\left\{x\mid x\ne1\right\}$ ，",
+        r"②当-1<a<0，解集为 $\left\{x\mid x<1\text{或}x>\dfrac{1}{a}\right\}$ ，",
+        r"③当 a<-1，解集为 $\left\{x\mid x>1$ 或 $x<-\dfrac{1}{a}\right\}$ .",
+        r"综上所述，",
+        r"当 a<-1，不等式的解集为 ${x\mid x>1$ 或 $x<-\dfrac{1}{a}}$ ，",
+        r"当 a = -1，不等式的解集为 $\left\{x \mid x \ne 1\right\}$ ，",
+        r"当-1<a<0，不等式的解集为 $\left\{x\mid x<1\text{或}x>-\dfrac{1}{a}\right\}$ ，",
+        r"当a=0时，不等式的解集为 $\left\{x\mid x<1\right\}$ ，",
+        r"当a>0时，不等式的解集为 $\left\{x\left|-\dfrac{1}{a}<x<1\right.\right\}$ .",
+    ))
+
+    def test_01_real_solution_two_splits_are_merged(self) -> None:
+        out = normalize_latex(self.SOLUTION)
+        self.assertIn(r"③当 a<-1，解集为 " + self.FIXED + r" .", out)
+        self.assertIn(r"当 a<-1，不等式的解集为 " + self.BARE_FIXED + r" ，", out)
+        self.assertNotIn(r"$x>1$ 或 $x<-", out)
+        self.assertNotIn(r"\text{或}\text{或}", out)
+        # 本来就好的两行一个字都不许动。
+        for line in (self.SOLUTION.split("\n\n")[5], self.SOLUTION.split("\n\n")[10]):
+            self.assertIn(line, out)
+
+    def test_02_counter_examples_are_untouched(self) -> None:
+        r"""配对的、两段各自配对的、单边定界、\text{} 里有 $ 的，一律不动。"""
+        sources = (
+            r"$\left\{x\mid x<1\text{或}x>\dfrac{1}{a}\right\}$",
+            r"$\{x\mid x\geqslant 5\}$ 或 $\{x\mid x\leqslant -2\}$",
+            r"$\left|x\right.$ 与 $\left.y\right|$",
+            r"$\left\{x\right.$ 和 $\left.y\right\}$",
+            r"$\text{价格 $5$ 元}$",
+            r"$\text{a$b}$",
+            r"$\{x\mid x\geqslant 5\text{或}x\leqslant -2\}$",
+            r"正文 $\left\{x\mid x>1$ 不碰段外",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_03_gap_gate_keeps_unrelated_spans_apart(self) -> None:
+        r"""连接词超过 6 字、不是连接词、跨行、跨句的都不合并。"""
+        sources = (
+            r"$\left\{x\mid x>1$ 或者也就是说 $x<-\dfrac{1}{a}\right\}$",
+            r"$\left\{x\mid x>1$ 和集合 $x<-1\right\}$",
+            r"$\left\{x\mid x>1$。第二问 $x<-\dfrac{1}{a}\right\}$",
+            "$\left\{x\\mid x>1$\n或 $x<-\\dfrac{1}{a}\\right\}$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_04_odd_dollars_line_is_left_alone(self) -> None:
+        r"""整行 $ 个数是奇数说明结构坏得更大，不猜。"""
+        source = r"$\left\{x\mid x>1$ 或 $x<-\dfrac{1}{a}\right\}$ 与 $"
+        self.assertEqual(notation_norm.normalize(source), source)
+        self.assertEqual(source.count("$") % 2, 1)
+
+    def test_05_unfixable_stays_and_sanity_reports(self) -> None:
+        r"""合完仍不配对：原样保留，体检照报 unbalanced_left_right。"""
+        source = r"$\left\{x\mid x>1$ 或 $x<-\dfrac{1}{a}$"
+        self.assertEqual(notation_norm.normalize(source), source)
+        codes = [issue["code"] for issue in sanity_check(source)]
+        self.assertIn("unbalanced_left_right", codes)
+        fixed = notation_norm.normalize(self.BROKEN)
+        self.assertNotIn("unbalanced_left_right",
+                         [issue["code"] for issue in sanity_check(fixed)])
+
+    def test_06_host_entries_converge_and_rule_is_reported(self) -> None:
+        self.assertEqual(normalize_latex(self.BROKEN), self.FIXED)
+        self.assertEqual(clean_dirty_latex(self.BROKEN)["text"], self.FIXED)
+        self.assertEqual(latex_norm.clean(self.BROKEN)["text"], self.FIXED)
+        self.assertIn("delimiter_split", latex_norm.clean(self.BROKEN)["rules"])
+        self.assertIn("delimiter_split",
+                      latex_compare.normalize_for_compare(self.BROKEN)["rules"])
+        self.assertEqual(notation_norm.normalize(self.BARE_BROKEN), self.BARE_FIXED)
+
+    def test_07_idempotent(self) -> None:
+        once = normalize_latex(self.SOLUTION)
+        self.assertEqual(normalize_latex(once), once)
+        self.assertEqual(notation_norm.normalize(self.BROKEN), self.FIXED)
+        self.assertEqual(notation_norm.normalize(self.FIXED), self.FIXED)
+        self.assertEqual(notation_norm.normalize_with_rules(self.FIXED)[1], [])
 
 
 if __name__ == "__main__":

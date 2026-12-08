@@ -12,6 +12,10 @@ r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无�
 3. 补集 ∁（U+2201）统一 \complement：原卷 OCR 把 ∁ 认成带重音的
    \check{\partial} / \breve{\partial} / \tilde{\partial}，甚至只剩
    \partial_{U}。\partial 本体是偏导，绝不全局替换（判定口径见下方补集段）。
+4. 跨段定界符（2026-12-08）：MinerU 把 \left\{ … \right\} 用 $ 劈成两段，
+   两段各自缺一半定界符，MathJax 必报错。同一行相邻两段前缺后补、中间只隔短
+   连接词时合并回一段（连接词包成 \text{...}）；合完仍不配对就原样保留，
+   由 sanity_check 报体检（判定口径见下方跨段定界符段）。
 
 只在数学段内动手，与写法字典同一口径；幂等。本模块只做结构判断，不读写库、
 不打印、不联网；分段函数的定界扫描与写法字典共用 math_spans / _protected_spans。
@@ -446,6 +450,216 @@ def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
     return "".join(pieces), True
 
 
+# ------------------------------------------------------- 跨段定界符（2026-12-08）
+#
+# MinerU 会把一对定界符中间的式子用 $ 劈开：
+#
+#     $\left\{x\mid x>1$ 或 $x<-\dfrac{1}{a}\right\}$
+#
+# 两段各自缺一半定界符，MathJax 两边都报错（Extra \left or missing \right /
+# Missing \left or extra \right），渲染层只能退回源码——老师看到的是一坨 LaTeX。
+# 段内归一救不了：坏的是「一段数学被拆成两段」这件事本身。
+#
+# 判定（四条同时满足才动）：
+#   ① 同一行相邻的两个行内数学段（中间没有换行，$$ 块与未闭合段不参与）；
+#   ② 前段缺定界符（\left 多于 \right，或 { 多于 }），后段正好相反；
+#   ③ 两段之间只隔着短连接词（或/且/、/，/；/及/与/和，去空白后不超过 6 字）；
+#   ④ 该行 $ 的个数是偶数（奇数说明整行结构就坏了，不猜）。
+# 只有一种修法：合并成一段，连接词包进 \text{}；接缝处那个裸花括号
+# （OCR 丢了反斜杠的 \{ / \}）补回反斜杠，集合花括号才看得见。
+# 合并后仍不配对就原样保留——缺的 \right 是猜不出来的，留给
+# question_parser.sanity_check 的 unbalanced_left_right / unbalanced_braces 报体检，
+# 不在这儿自创修复。幂等：修好的段两边都配平，再跑不命中。
+
+_LEFT_CMD = re.compile(r"\\left(?![A-Za-z])")
+_RIGHT_CMD = re.compile(r"\\right(?![A-Za-z])")
+# 两段之间允许出现的连接词；连空白一起去掉再比，长度上限另算。
+_JOIN_CHARS = frozenset("或且、，,；;及与和")
+_JOIN_LIMIT = 6
+
+
+def _outside(pattern: re.Pattern[str], segment: str,
+             protected: list[tuple[int, int]]) -> int:
+    r"""数 pattern 的命中数，\text{} 等文字组里的不算。"""
+    return sum(1 for match in pattern.finditer(segment)
+               if not _overlaps(match.start(), match.end(), protected))
+
+
+def _delimiter_tail(segment: str, start: int) -> int:
+    r"""\left / \right 之后那个定界符（\{ \} { } | . 等）的尾后位置。"""
+    cursor = _skip_ws(segment, start)
+    if segment.startswith("\\{", cursor) or segment.startswith("\\}", cursor):
+        return cursor + 2
+    if cursor < len(segment) and segment[cursor] in "{}":
+        return cursor + 1
+    return cursor
+
+
+def _brace_gap(segment: str, protected: list[tuple[int, int]]) -> int:
+    r"""{ 与 } 的差额（裸写的与 \{ \} 都算），文字组里的不算。
+
+    文字组自带配对的花括号，进出相抵，跳过只是省事。
+    """
+    spans = list(protected)
+    opens = 0
+    closes = 0
+    index = 0
+    while index < len(segment):
+        while spans and index >= spans[0][1]:
+            spans.pop(0)
+        if spans and spans[0][0] <= index < spans[0][1]:
+            index = spans[0][1]
+            continue
+        char = segment[index]
+        if char == "\\":
+            name, tail = _read_command(segment, index)
+            if name in ("left", "right"):
+                # \left\{ / \right\} 的花括号是定界符参数，不是一个组，
+                # 不参与配对——否则 \left\{x\right. 这种合法单边定界会被误判成缺括号。
+                index = _delimiter_tail(segment, tail)
+                continue
+            following = segment[index + 1:index + 2]
+            if following == "{":
+                opens += 1
+            elif following == "}":
+                closes += 1
+            index += 2
+            continue
+        if char == "{":
+            opens += 1
+        elif char == "}":
+            closes += 1
+        index += 1
+    return opens - closes
+
+
+def _delimiter_gap(segment: str) -> tuple[int, int]:
+    r"""段内缺多少定界符（不含 $）：(缺的 \right 数, 缺的 } 数)；多出来的记负数。"""
+    protected = _protected_spans(segment)
+    return (_outside(_LEFT_CMD, segment, protected)
+            - _outside(_RIGHT_CMD, segment, protected),
+            _brace_gap(segment, protected))
+
+
+def _mirror(gap: tuple[int, int], other: tuple[int, int]) -> bool:
+    r"""前段缺的正好由后段多出来的补上：本段两项都非负且至少缺一项，
+    后段两项都非正且至少多一项。"""
+    if gap[0] < 0 or gap[1] < 0 or other[0] > 0 or other[1] > 0:
+        return False
+    return bool((gap[0] or gap[1]) and (other[0] or other[1]))
+
+
+def _unmatched_braces(segment: str,
+                      protected: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    r"""没配上对的花括号位置：(缺右括号的左括号, 多出来的右括号)。"""
+    spans = list(protected)
+    stack: list[int] = []
+    extra_closes: list[int] = []
+    index = 0
+    while index < len(segment):
+        while spans and index >= spans[0][1]:
+            spans.pop(0)
+        if spans and spans[0][0] <= index < spans[0][1]:
+            index = spans[0][1]
+            continue
+        char = segment[index]
+        if char == "\\":
+            name, tail = _read_command(segment, index)
+            if name in ("left", "right"):
+                index = _delimiter_tail(segment, tail)
+                continue
+            following = segment[index + 1:index + 2]
+            if following == "{":
+                stack.append(index + 1)
+            elif following == "}":
+                if stack:
+                    stack.pop()
+                else:
+                    extra_closes.append(index + 1)
+            index += 2
+            continue
+        if char == "{":
+            stack.append(index)
+        elif char == "}":
+            if stack:
+                stack.pop()
+            else:
+                extra_closes.append(index)
+        index += 1
+    return stack, extra_closes
+
+
+def _escape_seam(segment: str, positions: list[int]) -> str:
+    r"""接缝处裸写的 { / } 补回反斜杠；已经是 \{ \} 的原样。"""
+    chars = list(segment)
+    for index in positions:
+        if index > 0 and segment[index - 1] == "\\":
+            continue
+        chars[index] = "\\" + chars[index]
+    return "".join(chars)
+
+
+def _repair_pair(head: str, connector: str, tail: str) -> str | None:
+    r"""两段接成一段（不含 $）；接完仍不配对返回 None，原样保留。"""
+    unmatched_opens, _ = _unmatched_braces(head, _protected_spans(head))
+    _, unmatched_closes = _unmatched_braces(tail, _protected_spans(tail))
+    joined = (_escape_seam(head, unmatched_opens)
+              + ("\\text{" + connector + "}" if connector else "")
+              + _escape_seam(tail, unmatched_closes))
+    return joined if _delimiter_gap(joined) == (0, 0) else None
+
+
+def _line_odd_dollars(text: str, index: int) -> bool:
+    r"""index 所在那一行的 $ 是不是奇数个（\$ 不算定界符）。"""
+    start = text.rfind("\n", 0, index) + 1
+    end = text.find("\n", index)
+    line = text[start:len(text) if end < 0 else end]
+    count = 0
+    cursor = 0
+    while cursor < len(line):
+        if line[cursor] == "\\":
+            cursor += 2
+            continue
+        if line[cursor] == "$":
+            count += 1
+        cursor += 1
+    return count % 2 == 1
+
+
+def _merge_split_spans(text: str) -> tuple[str, bool]:
+    r"""同一行被 $ 劈开的数学段合并回一段；返回 (新文本, 有没有动过)。"""
+    from app.core.content import latex_style_dict as style
+
+    changed = False
+    for _round in range(len(text) // 4 + 2):
+        spans = [span for span in style.math_spans(text) if not span[2]]
+        merged = False
+        for index in range(len(spans) - 1):
+            left, right = spans[index], spans[index + 1]
+            head = text[left[0]:left[1]]
+            tail = text[right[0]:right[1]]
+            if head.startswith("$$") or tail.startswith("$$"):
+                continue
+            gap = text[left[1]:right[0]]
+            if "\n" in gap or "\r" in gap or _line_odd_dollars(text, left[0]):
+                continue
+            connector = gap.strip()
+            if (len(connector) > _JOIN_LIMIT
+                    or any(char not in _JOIN_CHARS for char in connector)):
+                continue
+            if not _mirror(_delimiter_gap(head[1:-1]), _delimiter_gap(tail[1:-1])):
+                continue
+            body = _repair_pair(head[1:-1], connector, tail[1:-1])
+            if body is None:
+                continue
+            text = text[:left[0]] + "$" + body + "$" + text[right[1]:]
+            changed = merged = True
+            break
+        if not merged:
+            break
+    return text, changed
+
+
 def normalize_span(segment: str, context: bool = False) -> tuple[str, list[str]]:
     r"""处理一个已切好的数学段（含 $ 定界符）；返回 (新段, 命中规则名)。
 
@@ -472,12 +686,14 @@ def _set_context_near(text: str, start: int, end: int, radius: int = 40) -> bool
 
 
 def normalize_with_rules(text: str) -> tuple[str, list[str]]:
-    """同 normalize，另交命中规则名（cases / number_set / complement），供清洗口回话术。"""
+    """同 normalize，另交命中规则名（delimiter_split / cases / number_set / complement），
+    供清洗口回话术。"""
     if not isinstance(text, str):
         return "", []
     from app.core.content import latex_style_dict as style
 
-    rules: list[str] = []
+    text, merged = _merge_split_spans(text)
+    rules: list[str] = ["delimiter_split"] if merged else []
     pieces: list[str] = []
     cursor = 0
     for start, end, _unclosed in style.math_spans(text):
