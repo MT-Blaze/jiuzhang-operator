@@ -28,6 +28,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "region-usage-contract-token"
 
+try:  # 录题后端在插件仓：把模块名挂回历史路径，结构版本直接取插件里的单源常量
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    sys.path.insert(0, str(ROOT))
+    from tests import editor_v2_support  # noqa: F401
+
+from app.core.pending import db as pending_db  # noqa: E402
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -162,7 +170,8 @@ class RegionUsageApiTest(unittest.TestCase):
             columns = [str(row[1]) for row in con.execute("PRAGMA table_info(region_pick_stats)")]
         finally:
             con.close()
-        self.assertEqual(version, 13)
+        # 结构版本只认插件 pending/db.py 的单源常量：升版时断言自动跟上。
+        self.assertEqual(version, pending_db.SCHEMA_VERSION)
         self.assertEqual(columns, ["region_id", "pick_count", "last_used_at"])
         bank = sqlite3.connect(self._engine_db())
         try:

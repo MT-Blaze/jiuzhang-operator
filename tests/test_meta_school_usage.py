@@ -29,6 +29,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "school-usage-contract-token"
 
+try:  # 录题后端在插件仓：把模块名挂回历史路径，结构版本直接取插件里的单源常量
+    from tests import editor_v2_support  # noqa: F401
+except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
+    sys.path.insert(0, str(ROOT))
+    from tests import editor_v2_support  # noqa: F401
+
+from app.core.pending import db as pending_db  # noqa: E402
+
 # 出厂种子里的两所真实学校：频次只影响排序，必须仍然搜得到。
 DAQING = {"full_name": "大庆实验中学", "short_name": "大庆实验", "code": "sch_a9098c8a17e"}
 
@@ -157,8 +165,8 @@ class SchoolUsageApiTest(unittest.TestCase):
             columns = [str(row[1]) for row in con.execute("PRAGMA table_info(school_pick_stats)")]
         finally:
             con.close()
-        # v12 建的学校频次表；v13 又加了地区频次表，当前结构版本跟着走到 13。
-        self.assertEqual(version, 13)
+        # v12 建的学校频次表，v13 又加了地区频次表；当前结构版本取插件单源常量。
+        self.assertEqual(version, pending_db.SCHEMA_VERSION)
         self.assertEqual(columns, ["code", "pick_count", "last_used_at"])
         found = sorted((self.data_dir / "banks").glob("*.db"))
         self.assertTrue(found, "题库引擎没建库")
