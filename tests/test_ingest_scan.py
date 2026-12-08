@@ -219,7 +219,7 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
             }])
         set_pages.assert_called_once_with("B-001", pages)
         auto_split.assert_called_once_with("模拟1.pdf", b"%PDF", "B-001", pages,
-                                           mock.ANY, mock.ANY)
+                                           mock.ANY, mock.ANY, guard=mock.ANY)
         save.assert_not_called()
 
     async def test_page_skip_notes_reach_the_batch_log(self) -> None:

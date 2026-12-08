@@ -128,7 +128,7 @@ class PlaceholderPurgeTest(_IsolatedDataCase):
         batch_id = self.stage("衡水卷", body)["batch_id"]
 
         def split(_name: str, _data: bytes, batch: str, _pages: Any,
-                  _layout: Any, _ledger: Any) -> list[str]:
+                  _layout: Any, _ledger: Any, guard: Any = None) -> list[str]:
             service.save_draft(
                 [{"question": {"type": "solution", "stem": "真题%d" % number,
                                "difficulty": "L2"}} for number in range(1, 11)],
