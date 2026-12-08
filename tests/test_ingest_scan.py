@@ -267,6 +267,11 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
         save.assert_not_called()
 
     async def test_legacy_scan_placeholder_is_cleaned_after_pages_attach(self) -> None:
+        """P1：页图挂上以后按**整批**清「正在解析」占位行，不再只删作业自带的那一条。
+
+        单删一条会漏掉并行/重跑留下的其他占位行，池子里于是多出一行坏题
+        （2026-12-08 事故：一批 10 题读出 11 行、待审永不归零）。
+        """
         pages = _pages(1)
         with mock.patch.object(
                 ingest, "_items_from_file",
@@ -274,13 +279,14 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(ingest.page_render, "build_pages",
                                   return_value=(pages, [1], [])), \
                 mock.patch.object(service, "set_batch_pages") as set_pages, \
-                mock.patch.object(service, "delete_pending") as delete, \
+                mock.patch.object(ingest, "prune_parse_placeholders",
+                                  return_value=1) as prune, \
                 mock.patch.object(service, "save_draft") as save:
             await ingest.run_ingest_jobs("B-003", [{
                 "pending_id": "p_placeholder02", "name": "老占位.pdf", "data": b"%PDF",
             }])
         set_pages.assert_called_once_with("B-003", pages)
-        delete.assert_called_once_with("p_placeholder02")
+        prune.assert_called_once_with("B-003")
         save.assert_not_called()
 
     async def test_non_scan_documents_are_replaced_in_place(self) -> None:

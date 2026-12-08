@@ -36,7 +36,7 @@ class BeatTextTest(unittest.TestCase):
             {"pipeline": "整题直转座", "recognize_progress": {}},
             "", 0, 17, 42)
         self.assertIn("整题直转座", text)
-        self.assertIn("识别中 0/17", text)
+        self.assertIn("逐题识别：已回 0/17 题", text)
 
     def test_stage_branch_still_names_pipeline_and_stage(self) -> None:
         text = ingest_route._beat_text(
@@ -46,9 +46,11 @@ class BeatTextTest(unittest.TestCase):
         self.assertIn("本地 OCR · OCR 转写", text)
         self.assertIn("已回 3/17", text)
 
-    def test_no_pipeline_no_stage_keeps_old_sentence(self) -> None:
+    def test_no_pipeline_no_stage_speaks_questions(self) -> None:
+        # P3：没有流水线名时也不许回落到「识别中 0/17」——按题报，带秒数。
         self.assertEqual(
-            ingest_route._beat_text({}, "", 0, 17, 42), "识别中 0/17，已用 42 秒")
+            ingest_route._beat_text({}, "", 0, 17, 42),
+            "逐题识别：已回 0/17 题，已用 42 秒")
 
 
 class SaveRouteLoggingTest(unittest.TestCase):

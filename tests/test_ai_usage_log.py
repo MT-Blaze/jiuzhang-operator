@@ -118,10 +118,14 @@ class LineFormatTest(unittest.TestCase):
         self.assertTrue(line.endswith("Mock 未真实调用"), line)
 
     def test_08_all_five_task_slots_have_chinese_labels(self) -> None:
-        for task in ("ocr", "solve", "meta", "tikz", "mineru"):
+        # 解析链路的三种调用（layout / ocr / answer_page）也必须有中文标签，
+        # 且彼此不同——否则日志里三种调用又糊成同一行（P2）。
+        for task in ("ocr", "layout", "answer_page", "solve", "meta", "tikz", "mineru"):
             self.assertIn(task, ai_usage.TASK_LABELS)
             self.assertNotEqual(ai_usage.TASK_LABELS[task], task)
         self.assertEqual(ai_usage.TASK_LABELS["solve"], "解题")
+        self.assertEqual(len({ai_usage.TASK_LABELS[key]
+                              for key in ("ocr", "layout", "answer_page")}), 3)
 
 
 class ProviderRecordTest(unittest.TestCase):
@@ -202,7 +206,8 @@ class ProviderRecordTest(unittest.TestCase):
             ai_usage.clear_sink()
         self.assertEqual(len(seen), 1)
         self.assertEqual(lines, [])
-        self.assertIn("[AI] OCR 识别", seen[0])
+        # P2：逐题识别改叫「单题识别」（版面探块/答案页各有自己的标签）。
+        self.assertIn("[AI] 单题识别", seen[0])
 
     def test_06_account_and_endpoint_ride_every_line(self) -> None:
         """三个座位可能同名：日志末尾必须是「账号 @ 端点」，Mock 也一样。"""
@@ -254,7 +259,7 @@ class RouteChannelTest(unittest.TestCase):
             result = asyncio.run(ai_center_api.recognize(body))
         self.assertTrue(result["ok"])
         self.assertEqual(len(result["ai_log"]), 1)
-        self.assertIn("[AI] OCR 识别", result["ai_log"][0])
+        self.assertIn("[AI] 单题识别", result["ai_log"][0])
 
     def test_02_meta_failure_carries_ai_log_in_detail(self) -> None:
         async def fake_suggest(*_a, **_k):

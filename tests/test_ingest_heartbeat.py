@@ -77,7 +77,8 @@ class HeartbeatRelayTest(unittest.TestCase):
                     "recognize_progress": {"phase": "mineru", "done": 1, "total": 10}}
         self.assertTrue(relay(snapshot))
         entry = ledger["progress"][-1]
-        self.assertEqual(entry["text"], "识别中 1/10，已用 0 秒")
+        # P3：进度按「题」说人话，不再是「识别中 1/10」。
+        self.assertEqual(entry["text"], "逐题识别：已回 1/10 题，已用 0 秒")
         self.assertEqual(entry["kind"], "heartbeat")
         self.assertEqual(entry["phase"], "mineru")
         clock.tick(2.0)
@@ -85,7 +86,8 @@ class HeartbeatRelayTest(unittest.TestCase):
         self.assertEqual(len(ledger["progress"]), 1)
         clock.tick(3.5)
         self.assertTrue(relay(snapshot), "满 5 秒要再证明一次后台还活着")
-        self.assertEqual(ledger["progress"][-1]["text"], "识别中 1/10，已用 6 秒")
+        self.assertEqual(ledger["progress"][-1]["text"],
+                         "逐题识别：已回 1/10 题，已用 6 秒")
 
     def test_count_and_phase_change_emit_immediately(self) -> None:
         relay, clock, ledger = self._relay()
@@ -107,7 +109,8 @@ class HeartbeatRelayTest(unittest.TestCase):
         self.assertTrue(relay({"note": "识别", "recognize_progress":
                                {"phase": "mineru", "done": 10, "total": 10}}),
                         "完成行不受 5 秒节流")
-        self.assertEqual(ledger["progress"][-1]["text"], "识别中 10/10，已用 0 秒")
+        self.assertEqual(ledger["progress"][-1]["text"],
+                         "逐题识别：已回 10/10 题，已用 0 秒")
 
     def test_note_fallback_without_structured_progress(self) -> None:
         relay, _clock, ledger = self._relay()
