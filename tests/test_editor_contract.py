@@ -2794,7 +2794,7 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         # 2026-12-08：答案与解析各画一块、各有小标题；空块整块不出现。
         # 「答案：」前缀那种把解析接在答案后面的写法已退役。
         self.assertNotIn('createTextNode("答案：")', js, "答案与解析不许再挤成一段")
-        self.assertIn("answerBlocks.append(block, parsed)", js, "答案与解析仍由画布渲染")
+        self.assertIn("answerBlocks.append(block, parsed,", js, "答案与解析仍由画布渲染")
         self.assertIn("global.JzoAnswerBlocks.create({ el: el, appendBody: appendBody })", js,
                       "画布必须把两块交给 ui_answer_blocks.js")
         self.assertIn('"答案"', blocks, "答案块的小标题")

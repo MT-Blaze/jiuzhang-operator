@@ -53,7 +53,8 @@ class AnswerSolutionMarkupTest(unittest.TestCase):
 
     def test_02_one_render_entry_only(self) -> None:
         js = read("ui_columns.js")
-        self.assertIn("answerBlocks.append(block, parsed)", js)
+        self.assertIn("answerBlocks.append(block, parsed,", js,
+                      "答案块渲染入口只有一处，来源角标随题目扩展键一起传进去")
         self.assertNotIn('createTextNode("答案：")', js, "答案与解析不许再挤进同一段")
         self.assertNotIn("appendRich(answer, parsed.answer)", js,
                          "答案不再单独拼「答案：」前缀，改由两块各自出标题")
@@ -77,6 +78,18 @@ class AnswerSolutionMarkupTest(unittest.TestCase):
                       "正文最后一行的下边距要收掉，块间距只由块自己给")
         self.assertIn("margin-bottom: 0;", css_rule(
             css, ".ed-q-answer > .ed-line:last-child,\n.ed-q-analysis > .ed-line:last-child"))
+
+    def test_06_ai_result_carries_answer_source_into_the_item(self) -> None:
+        """AI 结果的来源标记必须在画布这一侧并进当前题，否则存池那一步就丢了。"""
+        js = read("ui_ai_copilot.js")
+        self.assertIn("carryAnswerSource(item, result)", js,
+                      "applyResult 必须调用 carryAnswerSource")
+        self.assertIn("answer_from", js, "标记键只认 answer_from")
+        css = read("layout_canvas.css")
+        ai_rule = css_rule(css, '.ed-q-tag[data-from="ai_solved"]')
+        self.assertIn("color: var(--amber)", ai_rule, "AI 角标用暖琥珀")
+        self.assertNotIn("--danger", ai_rule, "AI 角标绝不用重题裁决那支红")
+        self.assertNotIn("red", ai_rule.lower(), "AI 角标绝不用红色字面量")
 
     def test_05_empty_answer_never_swallows_the_solution(self) -> None:
         """解析器口径：`答案：` 后面直接换行 = 空答案，不许把解析首行吞成答案。"""
@@ -243,6 +256,303 @@ class AnswerSolutionBlocksTest(_BrowserCase):
         row = rows[0]
         self.assertEqual(row["labels"], ["答案", "解析"])
         self.assertIn("ed-math-block", row["innerHTML"], "公式仍走 MathJax 通道")
+
+
+class AnswerProvenanceBadgeTest(_BrowserCase):
+    """答案来源角标（2026-12-08 三档）：原件不画、解析抽细字、AI 推算暖琥珀 + 结论句。
+
+    真 Chromium 加载真实 dist 脚本与真实 CSS，读的是渲染出来的 DOM 与计算样式，
+    不是源码字面量：颜色必须落在暖琥珀上（绝不是红），悬停才浮出结论句。
+    """
+
+    NS = "org.jiuzhang.editor"
+
+    def page_with_style(self, *scripts: str):
+        page = self.page_with(*scripts)
+        page.add_style_tag(content=read("layout.css"))
+        page.add_style_tag(content=read("layout_canvas.css"))
+        return page
+
+    def render_badges(self, page, cases: list[dict]) -> list[dict]:
+        return page.evaluate(
+            """(cases) => {
+              const rich = window.JzoEditorRich.create({});
+              const blocks = window.JzoAnswerBlocks.create(
+                {el: rich.el, appendBody: rich.appendBody});
+              return cases.map((item) => {
+                const host = document.createElement('div');
+                document.body.appendChild(host);
+                blocks.append(host, item.parsed || {}, item.extensions);
+                const tag = host.querySelector('.ed-q-tag');
+                const label = host.querySelector('.ed-q-answer .ed-q-label');
+                const after = tag ? getComputedStyle(tag, '::after') : null;
+                const out = {
+                  label: label ? label.textContent : '',
+                  tagText: tag ? tag.textContent : '',
+                  tagFrom: tag ? tag.getAttribute('data-from') : '',
+                  hint: tag ? (tag.getAttribute('data-hint') || '') : '',
+                  color: tag ? getComputedStyle(tag).color : '',
+                  fontWeight: tag ? getComputedStyle(tag).fontWeight : '',
+                  fontSize: tag ? getComputedStyle(tag).fontSize : '',
+                  pseudoDisplay: after ? after.display : '',
+                  pseudoContent: after ? after.content : '',
+                };
+                host.remove();
+                return out;
+              });
+            }""", cases)
+
+    def test_07_badge_only_for_solution_and_ai(self) -> None:
+        cases = [
+            {"parsed": {"answer": "B", "analysis": "由 $3 \\in A$ 得 B 正确。"},
+             "extensions": {self.NS: {"answer_from": "original"}}},
+            {"parsed": {"answer": "C", "analysis": "代入得 $x=1$，故选 C。"},
+             "extensions": {self.NS: {"answer_from": "solution"}}},
+            {"parsed": {"answer": "5", "analysis": "由韦达定理得 $x_1+x_2=5$，故答案为 $5$。"},
+             "extensions": {self.NS: {"answer_from": "ai_solved"}}},
+            {"parsed": {"answer": "A", "analysis": "直接代入。"}},
+            {"parsed": {"answer": "A", "analysis": "直接代入。"},
+             "extensions": {self.NS: {"answer_from": "generated"}}},
+            {"parsed": {"answer": "A", "analysis": "直接代入。"},
+             "extensions": {"org.example.other": {"answer_from": "ai_solved"}}},
+        ]
+        page = self.page_with_style("core_rich.js", "ui_answer_blocks.js")
+        try:
+            rows = self.render_badges(page, cases)
+        finally:
+            page.close()
+        self.assertEqual(rows[0]["tagText"], "", "original 最可信：答案块不许出角标")
+        self.assertEqual(rows[1]["tagText"], "解析抽", "solution 只给一句细字")
+        self.assertEqual(rows[1]["tagFrom"], "solution")
+        self.assertEqual(rows[2]["tagText"], "AI 推算", "ai_solved 要给警示但不刺眼的一句细字")
+        self.assertEqual(rows[2]["tagFrom"], "ai_solved")
+        self.assertEqual(rows[3]["tagText"], "", "无标记＝未知：不画角标")
+        self.assertEqual(rows[4]["tagText"], "", "认不出的取值不当已知来源")
+        self.assertEqual(rows[5]["tagText"], "", "别的插件的扩展键不参与渲染")
+
+    def test_08_ai_badge_is_amber_not_red(self) -> None:
+        cases = [
+            {"parsed": {"answer": "5", "analysis": "故答案为 $5$。"},
+             "extensions": {self.NS: {"answer_from": "ai_solved"}}},
+            {"parsed": {"answer": "C", "analysis": "故选 C。"},
+             "extensions": {self.NS: {"answer_from": "solution"}}},
+        ]
+        page = self.page_with_style("core_rich.js", "ui_answer_blocks.js")
+        try:
+            rows = self.render_badges(page, cases)
+            # --danger 是重题裁决专用的那支红：把它渲染成 rgb 来对照，别比十六进制字符串。
+            danger = page.evaluate(
+                """() => {
+                  const probe = document.createElement('span');
+                  probe.style.color = 'var(--danger)';
+                  document.body.appendChild(probe);
+                  const color = getComputedStyle(probe).color;
+                  probe.remove();
+                  return color;
+                }""")
+        finally:
+            page.close()
+
+        def rgb(text: str) -> tuple:
+            nums = re.findall(r"\d+", text)
+            return tuple(int(value) for value in nums[:3])
+
+        amber = rgb(rows[0]["color"])
+        self.assertEqual(amber, (192, 138, 46), "AI 角标必须用 --amber（#c08a2e）")
+        self.assertNotEqual(rows[0]["color"], danger,
+                            "--danger 是重题裁决的专用红，答案角标一颗都不许用")
+        red, green, blue = amber
+        self.assertGreater(green, red * 0.5, "暖琥珀的三通道：绿分量不许像纯红那样贴地")
+        self.assertGreater(blue, 0, "暖琥珀不是纯红（红 #f00 的蓝分量是 0）")
+        self.assertEqual(rows[0]["fontWeight"], "400", "角标是细字，不许跟标题一起加粗")
+        self.assertEqual(rows[0]["fontSize"], "11px", "角标比标题再小一档")
+        self.assertEqual(rows[1]["fontWeight"], "400", "解析抽同样是细字")
+
+    def test_09_hint_shows_conclusion_only_on_ai_and_only_on_hover(self) -> None:
+        cases = [
+            {"parsed": {"answer": "5", "analysis": "由韦达定理得 $x_1+x_2=5$，故答案为 $5$。"},
+             "extensions": {self.NS: {"answer_from": "ai_solved"}}},
+            {"parsed": {"answer": "5", "analysis": "由题意直接写出。"},
+             "extensions": {self.NS: {"answer_from": "ai_solved"}}},
+            {"parsed": {"answer": "C", "analysis": "故选 C。"},
+             "extensions": {self.NS: {"answer_from": "solution"}}},
+        ]
+        page = self.page_with_style("core_rich.js", "ui_answer_blocks.js")
+        try:
+            rows = self.render_badges(page, cases)
+            page.evaluate(
+                """(payload) => {
+                  const rich = window.JzoEditorRich.create({});
+                  const blocks = window.JzoAnswerBlocks.create(
+                    {el: rich.el, appendBody: rich.appendBody});
+                  const host = document.createElement('div');
+                  host.id = 'probe';
+                  document.body.appendChild(host);
+                  blocks.append(host, payload.parsed, payload.extensions);
+                }""",
+                {"parsed": {"answer": "5",
+                            "analysis": "由韦达定理得 $x_1+x_2=5$，故答案为 $5$。"},
+                 "extensions": {self.NS: {"answer_from": "ai_solved"}}})
+            before = page.evaluate(
+                "() => getComputedStyle(document.querySelector('#probe .ed-q-tag'),"
+                " '::after').display")
+            page.hover("#probe .ed-q-tag")
+            page.wait_for_timeout(120)
+            after = page.evaluate(
+                "() => { const node = document.querySelector('#probe .ed-q-tag');"
+                " return {display: getComputedStyle(node, '::after').display,"
+                " content: getComputedStyle(node, '::after').content}; }")
+        finally:
+            page.close()
+
+        self.assertIn("故答案为", rows[0]["hint"], "AI 推算要给出解析里的结论句")
+        self.assertLessEqual(len(rows[0]["hint"]), 121, "结论句过长要截断")
+        self.assertEqual(rows[1]["hint"], "", "解析里没有结论句：不挂悬停内容")
+        self.assertEqual(rows[2]["hint"], "", "解析抽不需要可核对悬浮")
+        self.assertEqual(rows[1]["pseudoContent"], "none", "没有结论句就什么都不弹")
+        self.assertEqual(before, "none", "不悬停不占位、不显示")
+        self.assertEqual(after["display"], "block", "悬停才浮出结论句")
+        self.assertIn("故答案为", after["content"])
+
+
+class ManualAnswerClearsProvenanceTest(_BrowserCase):
+    """老师手工改过答案 → 来源标记作废（2026-12-08 主公裁，判据不新增字段）。
+
+    真 Chromium 加载真 core_save.js，直接调 questionFromParsed（三条保存链共用的
+    重建函数），读它产出的 extensions：AI 写回保留标记、手工改答案删标记、
+    只改题干不动答案时保留、没标记时什么都不加。
+    """
+
+    NS = "org.jiuzhang.editor"
+    SOURCE = ("\\begin{question}\n下列各数中最小的是\\paren\n\\begin{choices}\n"
+              "  \\item $-3$\n  \\item $-1$\n\\end{choices}\n\\end{question}\n\n"
+              "\\begin{solution}\n答案：B\n负数里绝对值大的更小。\n\\end{solution}\n")
+
+    def build_page(self):
+        page = self.page_with("core_save.js")
+        page.evaluate(
+            """() => {
+              const coreState = {
+                DIFFICULTY_VALUES: ['L1', 'L2', 'L3', 'L4', 'L5'],
+                DRAFT_META_KEY: 'draft',
+                OPTION_KEYS: ['A', 'B', 'C', 'D'],
+                STEM_MAX: 8000,
+                POINT_LIMIT: 32,
+                TYPE_VALUES: ['single_choice', 'multiple_choice', 'fill_blank',
+                              'solution', 'proof'],
+                panel: {}, state: { items: [] },
+              };
+              window.__probeSave = window.JzoEditorSave.create({
+                coreState: coreState,
+                dom: {},
+                keepExtensions: function (raw) {
+                  const out = {};
+                  Object.keys(raw && typeof raw === 'object' ? raw : {}).forEach(function (k) {
+                    out[k] = raw[k];
+                  });
+                  return out;
+                },
+              });
+            }""")
+        return page
+
+    def rebuild(self, page, cases):
+        return page.evaluate(
+            """(cases) => {
+              const api = window.__probeSave;
+              return cases.map((item) => {
+                const parsed = {
+                  type: item.type || 'single_choice',
+                  stem: '下列各数中最小的是',
+                  choices: ['$-3$', '$-1$'],
+                  answer: item.sourceAnswer,
+                  analysis: '负数里绝对值大的更小。',
+                  errors: [],
+                };
+                const meta = item.meta || {
+                  type: parsed.type, difficulty: 'L2', module_code: 'M01',
+                  prompt: '', ordinal: 1, knowledge_point_ids: [], grade: '' };
+                const doc = api.questionFromParsed({
+                  key: 'k1',
+                  source: item.sourceText,
+                  aiSource: item.aiSource,
+                  question: item.question,
+                }, parsed, meta);
+                const own = (doc.extensions || {})['org.jiuzhang.editor'] || {};
+                return {
+                  hasMarker: Object.prototype.hasOwnProperty.call(own, 'answer_from'),
+                  marker: own.answer_from || '',
+                  answer: doc.answer ? (doc.answer.final || doc.answer.content || '') : '',
+                };
+              });
+            }""", cases)
+
+    def item(self, answer_from=None, stored_answer="A", source_answer="B"):
+        question = {"answer": {"kind": "choice", "choice_keys": [stored_answer],
+                               "final": stored_answer}}
+        if answer_from:
+            question["extensions"] = {self.NS: {"answer_from": answer_from}}
+        return question
+
+    def test_01_manual_answer_edit_drops_the_marker(self) -> None:
+        page = self.build_page()
+        try:
+            cases = [
+                # 手工改答案：源码已不是上次 AI 落地的那一份 → 标记作废。
+                {"sourceText": self.SOURCE, "aiSource": self.SOURCE + "%edited%",
+                 "sourceAnswer": "B", "question": self.item("ai_solved", "A")},
+                # 解析抽的答案被手工改过，同样作废。
+                {"sourceText": self.SOURCE, "aiSource": None,
+                 "sourceAnswer": "B", "question": self.item("solution", "A")},
+                # 扩展键里只有 answer_from 这一格（没有 grade/module_code）：
+                # 删完就是空壳，extras 里那份带标记的对象也必须一起摘掉。
+                {"sourceText": self.SOURCE, "aiSource": None,
+                 "sourceAnswer": "B", "question": self.item("ai_solved", "A"),
+                 "meta": {"type": "single_choice", "difficulty": "L2", "module_code": "",
+                          "prompt": "", "ordinal": 1, "knowledge_point_ids": [],
+                          "grade": ""}},
+            ]
+            rows = self.rebuild(page, cases)
+        finally:
+            page.close()
+        for index, row in enumerate(rows):
+            self.assertFalse(row["hasMarker"], "第 %d 组：手工改过答案，标记必须删掉" % index)
+            self.assertEqual(row["answer"], "B")
+
+    def test_02_ai_writeback_keeps_the_marker(self) -> None:
+        page = self.build_page()
+        try:
+            rows = self.rebuild(page, [
+                {"sourceText": self.SOURCE, "aiSource": self.SOURCE,
+                 "sourceAnswer": "B", "question": self.item("ai_solved", "A")},
+            ])
+        finally:
+            page.close()
+        self.assertTrue(rows[0]["hasMarker"], "AI 刚落地的这一份：标记照留")
+        self.assertEqual(rows[0]["marker"], "ai_solved")
+
+    def test_03_editing_elsewhere_keeps_the_answer_marker(self) -> None:
+        page = self.build_page()
+        try:
+            rows = self.rebuild(page, [
+                # 只改了题干/解析：答案没动，来源说法仍然成立。
+                {"sourceText": self.SOURCE, "aiSource": self.SOURCE + "%stem%",
+                 "sourceAnswer": "A", "question": self.item("ai_solved", "A")},
+            ])
+        finally:
+            page.close()
+        self.assertTrue(rows[0]["hasMarker"], "答案没改就不许撤来源")
+
+    def test_04_no_marker_never_invents_one(self) -> None:
+        page = self.build_page()
+        try:
+            rows = self.rebuild(page, [
+                {"sourceText": self.SOURCE, "aiSource": None,
+                 "sourceAnswer": "B", "question": self.item(None, "A")},
+            ])
+        finally:
+            page.close()
+        self.assertFalse(rows[0]["hasMarker"], "无标记＝未知：不许凭空补一个来路")
 
 
 class ParsedFieldsTest(_BrowserCase):
