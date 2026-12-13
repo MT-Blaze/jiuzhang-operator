@@ -580,7 +580,9 @@ class EditorSourceContractTest(unittest.TestCase):
 
     def test_03_multi_choice_hint_and_fillin(self) -> None:
         js = read("plugin.js")
-        self.assertIn('if (multi && text.indexOf("（多选）") < 0) text += "（多选）"', js)
+        self.assertNotIn('text += "（多选）"', js, "题干不再渲染「（多选）」")
+        self.assertIn('.replace(/[（(]\\s*多选\\s*[）)]/g, "")', js,
+                      "存量「（多选）」应从题干删掉")
         self.assertIn('} else if (type === "fill_blank") {', js)
         self.assertIn(r'if (/\\fillin\s*\[[^\]]*\]/.test(result.stem)) {', js)
         self.assertIn('parent.appendChild(el("span", "ed-fillin", hint ? hint[1] : ""))', js)
@@ -928,9 +930,11 @@ class EditorHostCallTest(unittest.TestCase):
         for allowed in ('uri.indexOf("/static/uploads/") === 0', 'uri.indexOf("asset://") === 0'):
             self.assertIn(allowed, js)
         self.assertNotIn("data:image", js[:js.index("function safeAssetUri")])
-        # 认不出的地址只当普通文本，绝不变成 <img src>
+        # 认不出的地址（含未落盘的 images/xxx.jpg）只给占位，绝不变成 <img src>，
+        # 也绝不把相对路径裸打到界面上。
         self.assertIn("if (!path) {", js)
-        self.assertIn("document.createTextNode(raw", js)
+        self.assertIn("（配图未落盘）", js)
+        self.assertNotIn("document.createTextNode(raw", js)
 
 
 class EditorPanelTest(unittest.TestCase):
@@ -2450,7 +2454,6 @@ class EditorLegacyFixtureContractTest(unittest.TestCase):
             stem_env = "\\begin{problem}" if item["type"] == "solution" else "\\begin{question}"
             self.assertTrue(source.startswith(stem_env), f"{item['id']} 题干了环境用错")
             if item["type"] == "multiple_choice":
-                self.assertIn("（多选）", item["stem"])
                 self.assertGreaterEqual(len(item["answer"]["choice_keys"]), 2)
             if item["type"] == "fill_blank":
                 self.assertIn("\\fillin", source)

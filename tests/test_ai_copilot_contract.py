@@ -223,11 +223,12 @@ class PoolRowContractTest(unittest.TestCase):
 class SchemeATest(unittest.TestCase):
     """方案 A：底座套环境，插件只负责整题换上。"""
 
-    def test_01_result_source_is_applied_verbatim(self) -> None:
-        start = JS.index("function applyResult(index, result)")
-        block = JS[start: start + 900]
+    def test_01_result_source_is_applied_by_block(self) -> None:
+        start = JS.index("function applyResult(index, result, task)")
+        block = JS[start: start + 1600]
         self.assertIn("result && result.source", block)
-        self.assertIn("item.aiSource = source;", block)
+        self.assertIn("item.aiSource = merged;", block)
+        self.assertIn("? mergeSolutionSource(item.source, incoming)", block)
         self.assertNotIn("\\begin{question}", block, "插件不许自己拼环境骨架")
 
     def test_02_human_edits_are_detected(self) -> None:

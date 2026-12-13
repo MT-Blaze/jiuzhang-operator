@@ -24,6 +24,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
     _sys.path.insert(0, str(_path.Path(__file__).resolve().parents[1]))
     from tests import editor_v2_support  # noqa: F401
 
+import base64
 import json
 import os
 import sqlite3
@@ -124,6 +125,12 @@ class ExtractFromSolutionTest(unittest.TestCase):
         self.assertEqual(document["answer"]["choice_keys"], ["A"])
         self.assertNotIn("extensions", document)
 
+    def test_04b_suspicious_solution_never_yields_an_answer(self) -> None:
+        """解析本身有分数残片时，「故选：B」也不抽——解析不可信，抽出的答案同样不可信。"""
+        document = _choice("由题设得 x =\n2\n1\n故选：B。")
+        self.assertIsNone(answer_extract.apply(document))
+        self.assertNotIn("answer", document)
+
     def test_05_letter_absent_from_options_is_rejected(self) -> None:
         """抽到的字母必须在选项里：只有 A/B 两个选项时「故选 D」不认。"""
         document = _choice("故选：D。")
@@ -163,6 +170,79 @@ class ExtractFromSolutionTest(unittest.TestCase):
         self.assertEqual(answer_extract.extract(both)["choice_keys"], ["B", "D"])
         single = _choice("故选：BD。", kind="single_choice")
         self.assertIsNone(answer_extract.extract(single))
+
+    def test_11_dollar_wrapped_answer_is_extracted(self) -> None:
+        """math_wrap 把「故选：B」包成「故选：$B$」，匹配前只对副本去 $。"""
+        single = _choice("所以目标式最小值为 $\\dfrac{1}{4}$。故选：$B$")
+        self.assertEqual(answer_extract.extract(single)["choice_keys"], ["B"])
+        multi = _choice("综上，故选：$BC$。", kind="multiple_choice")
+        self.assertEqual(answer_extract.extract(multi)["choice_keys"], ["B", "C"])
+
+    def test_12_mathrm_and_text_wrapped_answer_is_extracted(self) -> None:
+        for solution in ("故选：$\\mathrm{B}$。", "故选：$\\text{BC}$。"):
+            with self.subTest(solution=solution):
+                kind = "multiple_choice" if "BC" in solution else "single_choice"
+                document = _choice(solution, kind=kind)
+                self.assertTrue(answer_extract.extract(document))
+
+
+class ChoiceAnswerGuardTest(unittest.TestCase):
+    """落库前硬校验：单选 1 个、多选 2–8 个、字母必须在选项里。"""
+
+    def _document(self, kind: str, keys: list[str]) -> dict:
+        return {"type": kind, "options": _options(),
+                "answer": {"kind": "choice", "choice_keys": keys,
+                           "final": "".join(keys)}}
+
+    def test_single_with_two_letters_is_rejected_with_warning(self) -> None:
+        document = self._document("single_choice", ["A", "B"])
+        problems = answer_extract.enforce_choice_answer(document)
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("单选题答案必须恰好 1 个" in item for item in problems))
+        self.assertEqual(document["extensions"]["org.jiuzhang.editor"]["answer_guard"],
+                         problems)
+
+    def test_multiple_with_one_letter_is_rejected_with_warning(self) -> None:
+        document = self._document("multiple_choice", ["B"])
+        problems = answer_extract.enforce_choice_answer(document)
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("2–8 个" in item for item in problems))
+
+    def test_multiple_with_two_to_eight_letters_passes(self) -> None:
+        for keys in (["B", "C"], ["A", "B", "C", "D"]):
+            with self.subTest(keys=keys):
+                document = self._document("multiple_choice", keys)
+                self.assertEqual(answer_extract.enforce_choice_answer(document), [])
+                self.assertEqual(document["answer"]["choice_keys"], keys)
+
+    def test_single_with_one_letter_passes(self) -> None:
+        document = self._document("single_choice", ["C"])
+        self.assertEqual(answer_extract.enforce_choice_answer(document), [])
+        self.assertEqual(document["answer"]["final"], "C")
+
+    def test_letter_outside_options_is_rejected(self) -> None:
+        document = self._document("multiple_choice", ["B", "C"])
+        document["options"] = _options(2)
+        problems = answer_extract.enforce_choice_answer(document)
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("C 不在选项里" in item for item in problems))
+
+    def test_solution_candidate_with_invalid_count_warns_instead_of_silence(self) -> None:
+        """故选兜底：解析写着 BD 但题型是单选 → 不写答案，挂 warning 留待审。"""
+        document = _choice("综上，故选：BD。", kind="single_choice")
+        self.assertIsNone(answer_extract.apply(document))
+        self.assertNotIn("answer", document)
+        guard = document["extensions"]["org.jiuzhang.editor"]["answer_guard"]
+        self.assertTrue(any("单选题答案必须恰好 1 个" in item for item in guard), guard)
+
+    def test_solution_candidate_with_missing_option_still_warns(self) -> None:
+        """第 11 题场景：选项只拆出 A/B，解析答案 BC → 拒绝写入并留 warning。"""
+        document = _choice("综上，故选：BC。", kind="multiple_choice")
+        document["options"] = document["options"][:2]
+        self.assertIsNone(answer_extract.apply(document))
+        self.assertNotIn("answer", document)
+        guard = document["extensions"]["org.jiuzhang.editor"]["answer_guard"]
+        self.assertTrue(any("C 不在选项里" in item for item in guard), guard)
 
 
 class SaveGateTest(unittest.TestCase):
@@ -443,6 +523,38 @@ class PendingSaveIntegrationTest(unittest.TestCase):
         stored = self._stored(saved["saved_ids"][0])
         self.assertNotIn("answer", stored, "证明题不许被抽出答案")
         self.assertTrue(stored["solution"])
+
+    def test_04_solution_asset_placeholder_gets_a_real_uri(self) -> None:
+        """解析里的 ``asset://<id>`` 落盘后必须换成 /static/pending/，且文件真在。"""
+        raw = b"\x89PNG\r\n\x1a\n" + b"solution-image"
+        document = _proof("![](asset://img_sol_4_0)由已知可得。")
+        document["images"] = [{"id": "img_sol_4_0", "role": "solution", "uri": ""}]
+        payload = [{
+            "question": document,
+            "assets": [{"id": "img_sol_4_0",
+                        "data_url": "data:image/png;base64,"
+                                    + base64.b64encode(raw).decode("ascii")}],
+        }]
+        saved = self.service.save_draft(payload, source_name="解析配图用例.docx")
+        self._settle_dedupe_threads()
+        stored = self._stored(saved["saved_ids"][0])
+        uri = stored["images"][0]["uri"]
+        self.assertTrue(uri.startswith("/static/pending/pimg_"), uri)
+        self.assertEqual(stored["solution"], "![](%s)由已知可得。" % uri)
+        name = uri[len("/static/pending/"):]
+        path = Path(self.tmp.name) / "pending_assets" / name
+        self.assertTrue(path.is_file(), "配图没有真正落盘：" + str(path))
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_05_invalid_choice_answer_is_removed_before_pooling(self) -> None:
+        """落库前收口：单选带两个字母的答案不写池子，只留 answer_guard 警告。"""
+        document = _choice("解析略。", answer={
+            "kind": "choice", "choice_keys": ["A", "B"], "final": "AB"})
+        saved = self._save(document)
+        stored = self._stored(saved["saved_ids"][0])
+        self.assertNotIn("answer", stored)
+        guard = stored["extensions"]["org.jiuzhang.editor"]["answer_guard"]
+        self.assertTrue(any("单选题答案必须恰好 1 个" in item for item in guard), guard)
 
 
 if __name__ == "__main__":

@@ -64,7 +64,7 @@ class ExamSourceTest(unittest.TestCase):
             "type": "multiple_choice", "stem": "下列正确的是（  ）（ ）", "answer": "AB",
             "options": [{"key": "A", "content": "a"}, {"key": "B", "content": "b"}],
         })
-        self.assertIn("（多选）", source)
+        self.assertNotIn("（多选）", source)
         self.assertEqual(source.count("\\paren"), 1)
 
     def test_solution_uses_problem_env(self) -> None:
@@ -409,8 +409,9 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["usage"], {"prompt_tokens": 220, "completion_tokens": 890})
         self.assertEqual(calls[0]["max_tokens"], 8000)
         self.assertEqual(calls[1]["max_tokens"], 8000)
-        self.assertIn("只输出答案，解析省略到 300 字以内", calls[1]["user_message"])
-        self.assertNotIn("只输出答案", calls[0]["user_message"])
+        self.assertIn("这次只输出一个 JSON 对象：solution 省略到 300 字以内",
+                      calls[1]["user_message"])
+        self.assertNotIn("上一轮输出被截断", calls[0]["user_message"])
 
     def test_10_truncated_twice_fails_loudly_instead_of_saving_half(self) -> None:
         context = {"type": "solution", "stem": "求证 $a=b$。", "options": []}
@@ -436,7 +437,7 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["type_source"], "answer_letters")
         self.assertTrue(result["type_conflict"])
         self.assertEqual(result["question"]["answer"], "AC")
-        self.assertIn("（多选）", result["source"])
+        self.assertNotIn("（多选）", result["source"])
 
     def test_12_title_beats_answer_letter_count(self) -> None:
         """判据一优先：标题写「多选」，答案只有 1 个字母也按多选，并记冲突。"""
@@ -509,9 +510,10 @@ class PromptTranscriptOnlyTest(unittest.TestCase):
     def test_solve_prompt_still_answers_for_manual_button(self) -> None:
         self.assertIn("只负责补答案与解析", ai_recognize.SOLVE_SYSTEM_PROMPT)
 
-    def test_solve_prompt_asks_for_a_final_answer_line(self) -> None:
+    def test_solve_prompt_asks_for_json_and_a_final_answer_line(self) -> None:
         prompt = ai_recognize.SOLVE_SYSTEM_PROMPT
-        for token in ("只输出解析正文", "单独一行", "答案：<答案>", "多选写连续字母如 AD"):
+        for token in ("只输出一个 JSON 对象", "只负责补答案与解析", "figures",
+                      "单独一行", "答案：<答案>", "多选写连续字母如 AD"):
             self.assertIn(token, prompt)
 
     def test_local_vlm_prompt_forbids_solving(self) -> None:

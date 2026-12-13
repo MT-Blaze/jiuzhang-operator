@@ -22,7 +22,9 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
     from tests import editor_v2_support  # noqa: F401
 
 import hashlib
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -96,6 +98,283 @@ class WholeBlockDocumentTest(unittest.TestCase):
     def test_question_number_is_stripped_from_stem(self) -> None:
         document = whole_anchor.document_of(Q15_BLOCK, 15)
         self.assertFalse(document["stem"].startswith("15"))
+
+
+class OptionImageTest(unittest.TestCase):
+    """选项图：图片引用写在选项里时，按 A–D 挂回 image_ids 与 assets。"""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"option-image"
+    BLOCK = ("4. 函数 $f(x)$ 的大致图象是\n"
+             "A. ![](images/a.png)\n"
+             "B. ![](images/b.png)\n"
+             "C. ![](images/c.png)\n"
+             "D. ![](images/d.png)")
+
+    def test_document_keeps_option_image_refs(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(self.BLOCK, 4)
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        for option in document["options"]:
+            self.assertEqual(option["content"], "")
+        self.assertEqual(refs["A"], ["images/a.png"])
+        self.assertEqual(refs["D"], ["images/d.png"])
+
+    def test_attach_option_images_builds_contract_and_assets(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(self.BLOCK, 4)
+        package = {refs[key][0]: self.PNG for key in "ABCD"}
+        assets = whole_anchor.attach_option_images(document, refs, package)
+        self.assertEqual(len(document["images"]), 4)
+        self.assertEqual(len(assets), 4)
+        for option in document["options"]:
+            self.assertEqual(len(option["image_ids"]), 1)
+            image = next(item for item in document["images"]
+                         if item["id"] == option["image_ids"][0])
+            self.assertEqual(image["role"], "option")
+            self.assertEqual(image["option_key"], option["key"])
+            self.assertEqual(image["uri"], "")
+        self.assertTrue(all(asset["data_url"].startswith("data:image/png;base64,")
+                            for asset in assets))
+
+    def test_missing_or_non_image_bytes_are_skipped(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(self.BLOCK, 4)
+        assets = whole_anchor.attach_option_images(
+            document, refs, {"images/a.png": b"not-an-image"})
+        self.assertEqual(assets, [])
+        self.assertEqual(document.get("images"), [])
+
+
+class Q4OptionImageFallbackTest(unittest.TestCase):
+    """B-001 第 4 题：四幅图选项丢了 A/B 标签、图另起一行。
+
+    原卷「大致图象为（）」+ 四幅图；MinerU 输出两行裸图 + C./D. 标签分行图。
+    修完要求：补成 A–D 四选项、四张选项图绑定、题型选择题；混入正文时不动。
+    """
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"q4-image"
+    BLOCK = ("4. 函数 $f(x) = \\frac{\\mathrm{e}^x - \\mathrm{e}^{-x}}{x^2 + 1}$"
+             " 在 $[-3, 3]$ 上的大致图象为（）\n\n"
+             "![](images/a.jpg)\n\n![](images/b.jpg)\n\n"
+             "C.  \n![](images/c.jpg)\n\nD.\n\n![](images/d.jpg)")
+
+    def test_01_canonicalize_fills_missing_ab_and_binds_every_image(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(self.BLOCK, 4)
+        self.assertEqual(document["type"], "single_choice")
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(refs["A"], ["images/a.jpg"])
+        self.assertEqual(refs["B"], ["images/b.jpg"])
+        self.assertEqual(refs["C"], ["images/c.jpg"])
+        self.assertEqual(refs["D"], ["images/d.jpg"])
+        packaged = {ref: self.PNG for items in refs.values() for ref in items}
+        assets = whole_anchor.attach_option_images(document, refs, packaged)
+        self.assertEqual(len(assets), 4)
+        for option in document["options"]:
+            self.assertEqual(len(option["image_ids"]), 1)
+            image = next(item for item in document["images"]
+                         if item["id"] == option["image_ids"][0])
+            self.assertEqual(image["role"], "option")
+            self.assertEqual(image["option_key"], option["key"])
+
+    def test_02_ambiguous_leading_count_is_not_guessed(self) -> None:
+        block = ("4. 大致图象为（）\n\n![](images/b.jpg)\n\n"
+                 "C.\n![](images/c.jpg)\n\nD.\n![](images/d.jpg)")
+        document, refs = whole_anchor.document_of_with_images(block, 4)
+        # 首标签 C 前只有 1 张图：分不清是 A 缺图还是 B 丢标签，整块不动。
+        self.assertEqual(document.get("options") or [], [])
+        self.assertEqual(refs, {})
+        self.assertEqual(document["type"], "single_choice")
+
+    def test_03_plain_text_in_option_area_blocks_canonicalization(self) -> None:
+        block = self.BLOCK + "\n\n这是一段不属于选项的解析正文。"
+        document, refs = whole_anchor.document_of_with_images(block, 4)
+        # 混入正文就整块不动：宁可选项缺失，也不把解析正文搬成选项。
+        self.assertEqual(document.get("options") or [], [])
+
+    def test_04_labels_without_images_still_are_choice(self) -> None:
+        document = whole_anchor.document_of("4. 大致图象为（）\n\nC.\n\nD.", 4)
+        self.assertEqual(document["type"], "single_choice")
+        self.assertEqual(document.get("options") or [], [])
+
+    def test_05_single_option_mark_does_not_flip_fill_blank(self) -> None:
+        document = whole_anchor.document_of("4. 已知 $a>0$，填 ____。\n\nA.", 4)
+        self.assertEqual(document["type"], "fill_blank")
+
+    def test_06_unlabelled_option_figures_bind_in_order(self) -> None:
+        block = ("4. 函数的大致图象为（）\n\n![](images/a.jpg)\n\n"
+                 "![](images/b.jpg)\n\n![](images/c.jpg)\n\n![](images/d.jpg)")
+        document, refs = whole_anchor.document_of_with_images(block, 4)
+        self.assertEqual(document["type"], "single_choice")
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(refs["A"], ["images/a.jpg"])
+        self.assertEqual(refs["D"], ["images/d.jpg"])
+
+    def test_07_two_figures_without_answer_slot_are_not_options(self) -> None:
+        block = "4. 观察下列两幅图，说明理由。\n\n![](images/a.jpg)\n\n![](images/b.jpg)"
+        document, refs = whole_anchor.document_of_with_images(block, 4)
+        self.assertEqual(document.get("options") or [], [])
+        self.assertEqual(refs, {})
+
+
+class StemImageTest(unittest.TestCase):
+    """B-001 第 2 题：MinerU 题干里同时回了韦恩图与右侧水印，只挂韦恩图。"""
+
+    VENN = "images/3fc89cd040487e2357b1b0e960bf252138348cb23e7e9f872e115eb65c2453ca.jpg"
+    WATERMARK = "images/5ed5266bd56f5380694a21e87260caf96de28699482c357d4aaf64059cb99bb1.jpg"
+    VENN_PNG = b"\x89PNG\r\n\x1a\nvenn-figure"
+    WATERMARK_PNG = b"\x89PNG\r\n\x1a\nwatermark-figure"
+    # 与批次 route_json.whole_markdown 里第 2 题原块逐字一致（含两张图的位置）。
+    BLOCK = (
+        r"2. 已知全集 $U = \mathbf{R}$ ，集合 $A = \{x \mid x \geq 5 \text{ 或 } x \leq 0\}$ ， "
+        r"$B = \{x \mid x > 2 \text{ 或 } x \notin -2\}$ ，则图中阴影部分表示的集合为（）"
+        "\n\n![](%s)\n\n![](%s)\n\n"
+        r"A. $(-2,0]$ B. $(2,5)$ C. $[-2,0] \cup (2,5)$ D. $(-2,0] \cup (2,5)$"
+        % (VENN, WATERMARK))
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _blacklist(self, *raws: bytes) -> None:
+        rows = []
+        for raw in raws:
+            rows.append('[images."%s"]\nadded_at = "2026-12-13T00:00:00+08:00"\n'
+                        'uri = "/static/pending/watermark.png"\nnote = "水印"\n'
+                        % hashlib.sha256(raw).hexdigest())
+        (self.root / "image_blacklist.toml").write_text(
+            "\n".join(rows), encoding="utf-8")
+
+    def _layout(self) -> list[dict]:
+        # 韦恩图在正文左侧，水印在页面右缘（中心 x≈0.91）。
+        return [
+            {"path": self.VENN, "page_idx": 0, "bbox": [0.05, 0.32, 0.45, 0.66]},
+            {"path": self.WATERMARK, "page_idx": 0, "bbox": [0.86, 0.40, 0.96, 0.60]},
+        ]
+
+    def test_01_default_mode_still_returns_two_tuple_and_strips_stem_images(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(self.BLOCK, 2)
+        self.assertEqual(refs, {})
+        self.assertNotIn("@@JZOIMG", document["stem"])
+        self.assertNotIn("images/", document["stem"])
+
+    def test_02_include_stem_keeps_placeholders_and_refs(self) -> None:
+        document, refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        self.assertEqual(refs, {})
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual([stem_refs[index] for index in sorted(stem_refs)],
+                         [self.VENN, self.WATERMARK])
+        self.assertIn("@@JZOIMG0@@", document["stem"])
+        self.assertIn("@@JZOIMG1@@", document["stem"])
+
+    def test_03_layout_attaches_venn_only_and_skips_right_margin_watermark(self) -> None:
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
+            layout=self._layout(), page_no=1, blacklist_root=self.root)
+        self.assertEqual(len(assets), 1)
+        image = document["images"][0]
+        self.assertEqual(image["role"], "stem")
+        self.assertEqual(image["id"], assets[0]["id"])
+        self.assertTrue(image["id"].startswith("img_fig_"),
+                        "题干图 id 要以 img_fig_ 开头，前端才不会在顶部重复显示")
+        self.assertEqual(document["stem"].count("![](asset://"), 1)
+        self.assertIn("![](asset://%s)" % image["id"], document["stem"])
+        self.assertNotIn("@@JZOIMG", document["stem"])
+        self.assertNotIn("watermark", document["stem"])
+
+    def test_04_without_layout_falls_back_to_first_image_only(self) -> None:
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
+            blacklist_root=self.root)
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(document["images"][0]["id"], assets[0]["id"])
+        self.assertNotIn("@@JZOIMG", document["stem"])
+
+    def test_05_blacklisted_watermark_is_not_attached(self) -> None:
+        self._blacklist(self.WATERMARK_PNG)
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
+            blacklist_root=self.root)
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(len(document["images"]), 1)
+        self.assertEqual(document["images"][0]["role"], "stem")
+        self.assertNotIn("@@JZOIMG", document["stem"])
+
+    def test_06_all_candidates_blacklisted_leaves_no_placeholder(self) -> None:
+        self._blacklist(self.VENN_PNG, self.WATERMARK_PNG)
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
+            blacklist_root=self.root)
+        self.assertEqual(assets, [])
+        self.assertEqual(document.get("images") or [], [])
+        self.assertNotIn("@@JZOIMG", document["stem"])
+
+    def test_07_partial_layout_falls_back_to_first_image(self) -> None:
+        # 清单只覆盖水印、没覆盖韦恩图：不能信这条不完整的版面，只挂第一张。
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
+            layout=[{"path": self.WATERMARK, "page_idx": 0,
+                     "bbox": [0.86, 0.40, 0.96, 0.60]}],
+            page_no=1, blacklist_root=self.root)
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(document["images"][0]["id"], assets[0]["id"])
+        self.assertNotIn("@@JZOIMG", document["stem"])
+
+
+class SolutionImageTest(unittest.TestCase):
+    """解析里的 Markdown 图片：能取到字节就挂资产，取不到就留引用给渲染层占位。"""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"solution-image"
+    REF = "images/solution.jpg"
+
+    def _document(self) -> dict:
+        return {"source": {"question_no": "4"},
+                "solution": "![](%s)由函数的奇偶性，可排除 $B$；" % self.REF,
+                "images": []}
+
+    def test_01_solution_image_becomes_asset_placeholder(self) -> None:
+        document = self._document()
+        assets = whole_anchor.attach_solution_images(document, {self.REF: self.PNG})
+        self.assertEqual(document["solution"],
+                         "![](asset://img_sol_4_0)由函数的奇偶性，可排除 $B$；")
+        self.assertEqual(document["images"],
+                         [{"id": "img_sol_4_0", "role": "solution", "uri": ""}])
+        self.assertEqual(len(assets), 1)
+        self.assertTrue(assets[0]["data_url"].startswith("data:image/png;base64,"))
+
+    def test_02_missing_bytes_keep_reference_untouched(self) -> None:
+        document = self._document()
+        self.assertEqual(whole_anchor.attach_solution_images(document, {}), [])
+        self.assertIn(self.REF, document["solution"])
+        self.assertEqual(document["images"], [])
+
+    def test_03_already_addressed_refs_are_not_rewritten(self) -> None:
+        document = {"solution": "![](/static/pending/pimg_1.png)与"
+                                "![](asset://img_sol_4_0)",
+                    "images": []}
+        self.assertEqual(whole_anchor.attach_solution_images(
+            document, {"/static/pending/pimg_1.png": self.PNG}), [])
+        self.assertEqual(document["solution"],
+                         "![](/static/pending/pimg_1.png)与![](asset://img_sol_4_0)")
 
 
 class StashTest(unittest.TestCase):
@@ -256,7 +535,7 @@ class WholeRunStashTest(unittest.IsolatedAsyncioTestCase):
         markdown = _markdown(Q15_BLOCK, "16. 已知 $a>0$，$b>0$.")
         saved: list[str] = []
 
-        def save(item, _document, _batch_id, origin, _failure=None) -> bool:
+        def save(item, _document, _batch_id, origin, _failure=None, **_kwargs) -> bool:
             saved.append(origin)
             return True
 

@@ -690,6 +690,17 @@ class PoolActionsTest(PoolCase):
             self.pool.act(pool_id, "merge_metadata")
         self.assertEqual(caught.exception.code, "answer_mismatch")
 
+    def test_20e_source_edit_refuses_invalid_choice_count(self) -> None:
+        """源码区也是答案写入口：单选收到两个字母整次拒绝，池内文档不动。"""
+        pool_id = self._prepare_pool(_doc())[1]
+        original = self.pool.get_entry(pool_id)["incoming"]
+        with self.assertRaises(self.service.PendingError) as caught:
+            self.pool.update_document(pool_id, {
+                "answer": {"kind": "choice", "choice_keys": ["A", "B"], "final": "AB"},
+            })
+        self.assertIn("单选题答案必须恰好 1 个", str(caught.exception))
+        self.assertEqual(self.pool.get_entry(pool_id)["incoming"], original)
+
     def test_20_unknown_action_is_refused(self) -> None:
         """池里只有四个动作：【覆盖】【放弃】与任何别的名字都不认。"""
         pool_id = self._prepare_pool(_doc())[1]

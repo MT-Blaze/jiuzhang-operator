@@ -255,6 +255,7 @@ class BatchMockTest(unittest.TestCase):
                               zip_text={0: "# 单题"})
         outcomes = self._run(1, server)
         self.assertEqual(outcomes, [{"ok": True, "markdown": "# 单题",
+                                     "images": {}, "layout": [],
                                      "detail": "MinerU 已识别"}])
 
     def test_09_empty_input_returns_empty(self) -> None:

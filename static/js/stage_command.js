@@ -32,6 +32,8 @@
     "bank.dashboard_stats", "bank.dashboard_heatmap",
     "basket.list", "basket.add", "basket.active_add", "basket.remove", "basket.clear",
     "asset.upload",
+    // 图片黑名单（按 sha256）：只有托管配图地址能进，写令牌由宿主代取。
+    "asset.blacklist",
     // 切图要有真像素：插件在沙箱里，宿主原点的图片画进 Canvas 会污染画布，
     // toDataURL 直接抛 SecurityError。宿主把托管配图读成 data URL 递过去。
     "asset.read",

@@ -23,10 +23,11 @@ from app.core.content.section_head import (
 
 
 def normalize_latex(text: str) -> str:
-    """定界符与等价记号归一；不动正文里的中文与人名，也不改写公式内容本身。
+    """定界符与等价记号归一；不动正文里的中文与人名，不改公式语义。
 
-    记号归一的规则表在 ``app/core/content/latex_style_dict.SYMBOL_ALIASES``，本函数的
-    输出口径保持不变——查重指纹（``app/core/bank/engine/dedupe.py``）直接复用它。
+    记号归一由记号标准字典驱动：命令别名与关系符号都收敛到该组当前默认变体，
+    库不可用时回落 ``latex_style_dict`` 的冻结静态表。查重指纹
+    （``app/core/bank/engine/dedupe.py``）直接复用它。
     """
     if not isinstance(text, str):
         return ""
@@ -47,7 +48,7 @@ def normalize_latex(text: str) -> str:
     # 先按「取值, 条件」切好再洗 \le→\leqslant；与 latex_norm.clean、
     # latex_compare.normalize_for_compare 用的是同一条口径。
     text = notation_norm.normalize(text)
-    text = latex_style_dict.rewrite_alias_spans(text)
+    text = latex_norm.rewrite_text_aliases(text)
 
     lines = [line.rstrip() for line in text.split("\n")]
     text = "\n".join(lines)
@@ -232,7 +233,7 @@ PAREN = blank_slots.PAREN
 FILLIN = blank_slots.FILLIN
 # 作答位命令的唯一写法在 ``blank_slots.PAREN_TOKEN``；末尾收敛与本处清洗共用一份。
 _PAREN_TOKEN = re.compile(blank_slots.PAREN_TOKEN)
-_MULTI_MARK = "（多选）"
+_MULTI_MARK_RE = re.compile(r"[（(]\s*多选\s*[）)]")
 
 # 卷面大题标题的识别与剥离住在同目录兄弟文件 section_head.py（2026-12-08）：
 # 标题只用来定题型，剥掉的文字绝不留在题干里。识别出口与落库收口共用这一份。
@@ -276,20 +277,20 @@ def _kind_of(kind: Any) -> str:
 def _choice_slot(text: str, multi: bool) -> str:
     r"""选择题：空括号删净后末尾只留一个作答位。
 
+    题干不再渲染「（多选）」：题型标签已经写明多选题，卷面文字里残留的
+    ``（多选）`` / ``(多选)`` 一并删掉，避免题干与题型标签重复。
     末尾已经是「一对括号、里面只有空白」（原卷手绘空位 ``(\qquad)``）时不再补
     ``\paren``；``(\qquad)\paren``、``(\qquad)(\qquad)`` 这类重复收敛成一个。
     括号里有内容（``(1,2)``）属于题面、不算作答位，原样保留。
     """
+    del multi  # 入参保留给调用方兼容；多选标记不再写进题干。
+    text = _MULTI_MARK_RE.sub("", text)
     text = blank_slots.remove(text, blank_slots.CHOICE_KINDS).rstrip()
     text, tail = blank_slots.collapse_trailing_slots(text)
     text = text.rstrip()
     hand_slot = tail is not None and tail.kind == blank_slots.KIND_SLOT_PAREN
     # 末尾括号里已经有内容（`(1,2)`）：那是题面，不是作答位，不再往后堆 `\paren`。
     filled_at = blank_slots.trailing_filled_paren(text)
-    if multi and _MULTI_MARK not in text and "(多选)" not in text:
-        # 多选标记落在作答位之前，与既有「（多选）\paren」排版一致。
-        cut = tail.start if hand_slot else (filled_at if filled_at >= 0 else len(text))
-        text = text[:cut] + _MULTI_MARK + text[cut:]
     kept = [False]
 
     def keep_first(match: re.Match[str]) -> str:
@@ -457,6 +458,55 @@ def normalize_math_symbols(text: Any) -> dict[str, Any]:
             "rules": ["symbols"] if out != text else []}
 
 
+def break_solution_sentences(text: Any) -> dict[str, Any]:
+    r"""解析正文按句读断行：``。`` / ``；`` 后换行，「综上」前另起一行。
+
+    只在解析（``label`` 含「解析」）走这一步。公式段 ``$...$``、``$$...$$``
+    与 LaTeX 花括号组内部不插入换行，避免把公式或 ``\text{...}`` 拆坏；
+    已经有换行的位置不重复插；空行与行首尾空白收敛成单换行。重复调用逐字不变。
+    """
+    if not isinstance(text, str) or not text:
+        return {"text": "", "changed": False, "rules": []}
+    protected = [False] * len(text)
+    for start, end, _unclosed in latex_style_dict.math_spans(text):
+        for index in range(max(0, start), min(len(text), end)):
+            protected[index] = True
+    pieces: list[str] = []
+    brace_depth = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if protected[index]:
+            pieces.append(char)
+            index += 1
+            continue
+        escaped = index > 0 and text[index - 1] == "\\"
+        if char == "{" and not escaped:
+            brace_depth += 1
+        elif char == "}" and not escaped and brace_depth > 0:
+            brace_depth -= 1
+        if brace_depth == 0 and char in ("。", "；"):
+            pieces.append(char)
+            index += 1
+            if index < len(text) and text[index] != "\n":
+                pieces.append("\n")
+                while index < len(text) and text[index] in " \t":
+                    index += 1
+            continue
+        if (brace_depth == 0 and text.startswith("综上", index)
+                and pieces and pieces[-1] != "\n"
+                and not pieces[-1].endswith((" ", "\t"))):
+            pieces.append("\n")
+        pieces.append(char)
+        index += 1
+    out = "".join(pieces)
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    out = re.sub(r"\n[ \t]+", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return {"text": out, "changed": out != text,
+            "rules": ["solution_break"] if out != text else []}
+
+
 def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[str, Any]:
     """识别回填的统一出口：记号 → 折行 → 作答位，一次交代改了哪几类。
 
@@ -487,6 +537,10 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
     warnings.extend(merged["warnings"])
     if merged["changed"]:
         rules.append("line_wrap")
+    if "解析" in str(label):
+        broken = break_solution_sentences(text)
+        text = broken["text"]
+        rules.extend(broken["rules"])
     slot = clean_answer_slot(text, kind)
     text = slot["text"]
     rules.extend(slot["rules"])

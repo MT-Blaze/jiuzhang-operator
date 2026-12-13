@@ -27,6 +27,7 @@ from typing import Any
 
 __all__ = [
     "SYMBOL_ALIASES",
+    "SYMBOL_GLYPHS",
     "MINUS_VARIANTS",
     "MAX_UNKNOWN",
     "math_spans",
@@ -54,6 +55,23 @@ SYMBOL_ALIASES: dict[str, str] = {
     "geq": "geqslant",
     "neq": "ne",
     "emptyset": "varnothing",
+}
+
+# 关系不等号的字符写法 → 目标命令名（不带反斜杠）。目标默认值随记号标准字典
+# 当前选中变体走；这张静态表只作字典库未初始化时的兜底，且与出厂默认同向。
+# ``>=`` / ``<=`` 在匹配时按长度优先，避免被拆成 ``\gt=``；渲染等义但写法不同。
+SYMBOL_GLYPHS: dict[str, str] = {
+    ">=": "geqslant",
+    "<=": "leqslant",
+    ">": "gt",
+    "<": "lt",
+    "≥": "geqslant",
+    "⩾": "geqslant",
+    "≧": "geqslant",
+    "≤": "leqslant",
+    "⩽": "leqslant",
+    "≦": "leqslant",
+    "≠": "ne",
 }
 
 # 三种长相互异的减号：U+2212 数学减号／U+FF0D 全角连字符-减号／U+2010 连字符 → 半角 -。
@@ -95,7 +113,7 @@ _KNOWN_COMMANDS = frozenset({
     "chi", "psi", "omega", "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi",
     "Sigma", "Upsilon", "Phi", "Psi", "Omega",
     # 运算符与关系符
-    "pm", "mp", "cdot", "times", "div", "ast", "star", "circ", "bullet",
+    "pm", "mp", "cdot", "cdots", "dots", "times", "div", "ast", "star", "circ", "bullet",
     "oplus", "ominus", "otimes", "odot", "oslash", "surd", "infty", "partial",
     "nabla", "equiv", "sim", "simeq", "approx", "cong", "ne", "le", "lt", "ge",
     "gt", "ll", "gg", "prec", "succ", "subset", "subseteq", "subsetneq", "triangle",
@@ -103,13 +121,13 @@ _KNOWN_COMMANDS = frozenset({
     "setminus", "emptyset", "varnothing", "forall", "exists", "nexists", "neg",
     "land", "lor", "wedge", "vee", "to", "gets", "rightarrow", "leftarrow",
     "Rightarrow", "Leftarrow", "leftrightarrow", "Leftrightarrow", "mapsto",
-    "implies", "iff", "uparrow", "downarrow",
+    "implies", "iff", "Longleftrightarrow", "Longrightarrow", "uparrow", "downarrow",
     # 结构、定界与字体
     "frac", "cfrac", "binom", "dbinom", "sqrt", "root", "atop", "over", "choose",
     "stackrel", "overset", "underset", "hat", "check", "acute", "grave",
     "dot", "ddot", "tilde", "widehat", "widetilde", "bar", "overline",
     "underline", "overrightarrow", "overleftarrow", "complement", "bigcap", "bigcup", "hspace", "phantom", "vphantom", "hphantom", "vec", "mathbb", "mathbf", "mathit", "mathrm", "mathsf",
-    "mathtt", "mathcal", "boldsymbol", "left", "right", "bigl", "bigr",
+    "mathtt", "mathcal", "boldsymbol", "left", "right", "lfloor", "rfloor", "bigl", "bigr",
     "Bigl", "Bigr", "bigm", "Bigm", "big", "Big", "bigg", "Bigg", "middle",
     "braket", "abs", "norm",
     # 环境与排版
@@ -174,40 +192,50 @@ def contains_alias(text: str) -> bool:
     return bool(_ALIAS_PATTERN.search(text))
 
 
-def rewrite_alias_spans(text: str) -> str:
-    """只在数学段内把等价写法收敛到统一写法；段外原样。
+def rewrite_alias_spans(text: str, aliases: dict | None = None,
+                        symbols: dict | None = None) -> str:
+    """只在数学段内把等价写法收敛到当前写法；段外原样。
 
-    这是 ``normalize_latex`` 沿用的旧口径，逐字保持不变——查重指纹链（
-    ``app/core/bank/engine/dedupe.py``）直接依赖它的输出。
+    命令别名与关系符号共用同一套切词/保护规则：``\\text{}``、环境名与
+    不认识的命令一个字都不动。``normalize_latex`` 与查重指纹链都走这里。
     """
     if not isinstance(text, str):
         return ""
+    command_aliases = SYMBOL_ALIASES if aliases is None else aliases
+    glyph_aliases = SYMBOL_GLYPHS if symbols is None else symbols
     pieces: list[str] = []
     cursor = 0
     for start, end, _unclosed in math_spans(text):
         pieces.append(text[cursor:start])
-        pieces.append(_ALIAS_PATTERN.sub(
-            lambda m: "\\" + SYMBOL_ALIASES[m.group(1)], text[start:end]))
+        segment, _hits, _unknown = _rewrite_span(
+            text[start:end], compare=False, aliases=command_aliases,
+            symbols=glyph_aliases, cosmetics=False)
+        pieces.append(segment)
         cursor = end
     pieces.append(text[cursor:])
     return "".join(pieces)
 
 
-def clean_for_write(text: Any, aliases: dict | None = None) -> dict[str, Any]:
-    """写库清洗：改正文，保守——不碰 ``\\left``/``\\right``，不动间距与空格。
+def clean_for_write(text: Any, aliases: dict | None = None,
+                    symbols: dict | None = None) -> dict[str, Any]:
+    """写库清洗：改正文，保守——不碰 ``\\left``/``\\right``，原有间距与空格不动。
 
+    关系符号换成命令后紧跟 ASCII 字母时补一个词边界空格（``a>b`` → ``a\\gt b``），
+    否则命令名会把后面的字母吃掉。
     返回 ``{"text", "changed", "rules", "unknown"}``；``rules`` 是命中的规则名，
     ``unknown`` 是没认得的命令名（原样保留，只回给调用方）。
     """
-    return _rewrite(text, compare=False, aliases=aliases)
+    return _rewrite(text, compare=False, aliases=aliases, symbols=symbols)
 
 
-def normalize_for_compare(text: Any, aliases: dict | None = None) -> dict[str, Any]:
+def normalize_for_compare(text: Any, aliases: dict | None = None,
+                          symbols: dict | None = None) -> dict[str, Any]:
     """比对归一：只供算指纹。排版命令与段内空白视为透明，返回**副本**不改原文。"""
-    return _rewrite(text, compare=True, aliases=aliases)
+    return _rewrite(text, compare=True, aliases=aliases, symbols=symbols)
 
 
-def _rewrite(text: Any, *, compare: bool, aliases: dict | None = None) -> dict[str, Any]:
+def _rewrite(text: Any, *, compare: bool, aliases: dict | None = None,
+             symbols: dict | None = None) -> dict[str, Any]:
     if not isinstance(text, str):
         return {"text": "", "changed": False, "rules": [], "unknown": []}
     pieces: list[str] = []
@@ -218,7 +246,10 @@ def _rewrite(text: Any, *, compare: bool, aliases: dict | None = None) -> dict[s
     for start, end, _unclosed in spans:
         pieces.append(_collapse_prose_whitespace(text[cursor:start]) if compare
                       else text[cursor:start])
-        segment, hits, missing = _rewrite_span(text[start:end], compare, aliases if aliases is not None else SYMBOL_ALIASES)
+        segment, hits, missing = _rewrite_span(
+            text[start:end], compare,
+            aliases if aliases is not None else SYMBOL_ALIASES,
+            symbols if symbols is not None else SYMBOL_GLYPHS)
         if not compare:
             segment, spaced = _thin_space_scripts(segment)
             if spaced:
@@ -246,12 +277,37 @@ def _note(items: list[str], name: str) -> None:
         items.append(name)
 
 
-def _rewrite_span(segment: str, compare: bool, aliases: dict) -> tuple[str, list[str], list[str]]:
+def _symbol_at(text: str, index: int, symbols: dict) -> tuple[str, str] | None:
+    """匹配当前位置的字符写法；``>=`` / ``<=`` 这类长写法优先于单字符。
+
+    ``->`` / ``=>`` / ``<>`` 不是不等号，原样保留；普通 ``x>-2`` 仍按大于号处理。
+    """
+    for token in sorted(symbols, key=len, reverse=True):
+        if not text.startswith(token, index):
+            continue
+        if token in (">", "<"):
+            previous = text[index - 1] if index else ""
+            following = text[index + 1] if index + 1 < len(text) else ""
+            if previous in "-<>=" or following in "=<>":
+                continue
+        elif token in (">=", "<="):
+            previous = text[index - 1] if index else ""
+            if previous in "-<>=":
+                continue
+        return token, symbols[token]
+    return None
+
+
+def _rewrite_span(segment: str, compare: bool, aliases: dict,
+                  symbols: dict, cosmetics: bool = True) -> tuple[str, list[str], list[str]]:
     """在一个数学段内按命令切词改写；段外的正文由调用方原样搬运。
 
     ``compare`` 态丢空白时会在「字母命令 + 紧随的字母或数字」之间补回一个空格——
     否则 ``\\le x`` 会被粘成 ``\\lex``，把词边界吃掉。同一处无论原文有没有空格，
     归一结果都相同，幂等且不受原始间距影响。
+
+    ``cosmetics=False`` 只做等价写法/关系符号收敛，不补上标花括号、不改减号；
+    供 ``normalize_latex`` 与 ``rewrite_alias_spans`` 使用。
     """
     out: list[str] = []
     rules: list[str] = []
@@ -292,7 +348,7 @@ def _rewrite_span(segment: str, compare: bool, aliases: dict) -> tuple[str, list
                 _note(rules, "symbols")
                 # 别名改写后立刻按统一写法继续补显式参数，否则 \dfrac12 要两轮才收敛。
                 parsed = _read_args(segment, tail, _GROUP_ARG_COMMANDS.get(alias, 0)) \
-                    if alias in _GROUP_ARG_COMMANDS else None
+                    if cosmetics and alias in _GROUP_ARG_COMMANDS else None
                 if parsed is not None:
                     args, end, added = parsed
                     if added:
@@ -304,7 +360,7 @@ def _rewrite_span(segment: str, compare: bool, aliases: dict) -> tuple[str, list
                     i = tail
                 after_command = True
                 continue
-            arity = _GROUP_ARG_COMMANDS.get(name)
+            arity = _GROUP_ARG_COMMANDS.get(name) if cosmetics else None
             if arity is not None:
                 parsed = _read_args(segment, tail, arity)
                 if parsed is not None:
@@ -321,7 +377,19 @@ def _rewrite_span(segment: str, compare: bool, aliases: dict) -> tuple[str, list
             after_command = True
             i = tail
             continue
-        if char in "^_":
+        symbol = _symbol_at(segment, i, symbols)
+        if symbol is not None:
+            token, target = symbol
+            _note(rules, "symbols")
+            tail = i + len(token)
+            out.append("\\" + target)
+            # 命令名只吃 ASCII 字母：a>b 必须写成 a\gt b，不能粘成 \gtb。
+            if tail < len(segment) and segment[tail].isascii() and segment[tail].isalpha():
+                out.append(" ")
+            after_command = True
+            i = tail
+            continue
+        if char in "^_" and cosmetics:
             probe = _skip_spaces(segment, i + 1) if compare else i + 1
             atom = _single_atom(segment, probe)
             if atom is not None:
@@ -334,7 +402,7 @@ def _rewrite_span(segment: str, compare: bool, aliases: dict) -> tuple[str, list
             after_command = False
             i += 1
             continue
-        if char in MINUS_VARIANTS:
+        if char in MINUS_VARIANTS and cosmetics:
             _note(rules, "minus")
             out.append("-")
             after_command = False

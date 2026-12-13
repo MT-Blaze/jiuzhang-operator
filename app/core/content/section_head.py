@@ -23,19 +23,30 @@ __all__ = [
 ]
 
 # 标题词 → 契约题型；「解答题」按解答收，「证明题」按证明收。
+# 短写法（不带「题」）与全角空格在扫描卷/Word 里都常见，同一张表收口。
 SECTION_KINDS = {
-    "单项选择题": "single_choice", "多项选择题": "multiple_choice",
-    "不定项选择题": "multiple_choice", "单选题": "single_choice",
-    "多选题": "multiple_choice", "选择题": "single_choice",
-    "填空题": "fill_blank", "解答题": "solution", "证明题": "proof",
+    "单项选择题": "single_choice", "单项选择": "single_choice",
+    "多项选择题": "multiple_choice", "多项选择": "multiple_choice",
+    "不定项选择题": "multiple_choice", "不定项选择": "multiple_choice",
+    "单选题": "single_choice", "单选": "single_choice",
+    "多选题": "multiple_choice", "多选": "multiple_choice",
+    "选择题": "single_choice", "选择": "single_choice",
+    "填空题": "fill_blank", "填空": "fill_blank",
+    "解答题": "solution", "解答": "solution",
+    "证明题": "proof", "证明": "proof",
 }
+# 行首与标题词之间的空白：半角、全角、不换行空格都算。
+_SPACE = r"[ \t\u3000\u00a0]*"
 # 标题词后面紧跟汉字的是正文（「一、选择题的解法…」），不是标题，整段不动。
+# 长词在前，避免「单项选择题」被「单项选择」抢先只吃一半。
 _SECTION_HEAD = re.compile(
-    r"^[ \t]*(?:#{1,6}[ \t]*)?[一二三四五六七八九十]{1,2}[ \t]*[、.．][ \t]*"
-    r"(?P<kind>单项选择题|多项选择题|不定项选择题|单选题|多选题|选择题"
-    r"|填空题|解答题|证明题)(?![\u4e00-\u9fff])")
+    r"^" + _SPACE + r"(?:#{1,6}" + _SPACE + r")?"
+    r"[一二三四五六七八九十]{1,2}" + _SPACE + r"[、.．]" + _SPACE +
+    r"(?P<kind>单项选择题|单项选择|多项选择题|多项选择|不定项选择题|不定项选择"
+    r"|单选题|单选|多选题|多选|选择题|选择|填空题|填空|解答题|解答|证明题|证明)"
+    r"(?![\u4e00-\u9fff])")
 # 标题后的分值说明一直吃到第一个句末标点：后面跟题号、正文或行尾都算说明结束。
-_SECTION_TAIL = re.compile(r"[ \t]*[：:]?[ \t]*[^\n]*?[.。；;]")
+_SECTION_TAIL = re.compile(_SPACE + r"[：:]?" + _SPACE + r"[^\n]*?[.。；;]")
 # 标题下面另起一行的作答说明：同属标题，不属题干。
 _SECTION_NOTE = re.compile(
     r"^[ \t]*(?:在每小题给出的|只有一项|有多项符合|全部选对|部分选对|有选错|"
@@ -54,6 +65,8 @@ def _strip_section_line(text: str) -> tuple[str, str]:
         return text, ""
     kind = SECTION_KINDS[match.group("kind")]
     rest = text[match.end():]
+    # 标题词与冒号之间可能隔着全角/半角空格（「单项选择题　：本题共…」）。
+    rest = rest.lstrip(" \t\u3000\u00a0")
     if rest[:1] in ("：", ":"):
         tail = _SECTION_TAIL.match(rest)
         if tail is not None:

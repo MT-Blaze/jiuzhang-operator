@@ -54,6 +54,14 @@ class OcrPreprocessTest(unittest.TestCase):
         self.assertTrue(fixed_up[1]["text"].startswith("17. "))
         self.assertEqual(fixed_up[3]["text"], "5 随便一行")
 
+    def test_06_dotless_head_without_space_is_repaired(self):
+        """B-009 第 10 题：OCR 读成「10已知」没有点也没有空格，前后邻号在链上才补。"""
+        up = [_up("9. 下列结论", 40, 1100), _up("10已知a>0", 40, 900),
+              _up("11. 已知函数", 40, 700)]
+        fixed_up, fixed = ocr._repair_dotless(up)
+        self.assertEqual(fixed, [10])
+        self.assertTrue(fixed_up[1]["text"].startswith("10. "))
+
     def test_04_unrotate_round_trips_both_directions(self):
         box = (100.0, 200.0, 300.0, 400.0)
         for k in (1, 3):
@@ -254,6 +262,23 @@ class CrossPageOrchestrationTest(unittest.TestCase):
         extra, trace, notes = crosspage.stitch_cross_questions(
             "卷.pdf", b"", entries, {}, {1: 2, 2: 2}, crops)
         self.assertEqual((extra, trace, notes), ({}, {}, []))
+
+    def test_17_answer_page_is_not_stitched_into_last_question(self):
+        # B-001 第 5 页第 22 题曾被拼到第 6 页答案区：答案页已被题号链门禁
+        # 判成不产题，不能当续页，否则题干尾部混进答案卷头。
+        entries = [{"page": 1, "width": 3000, "height": 4739,
+                    "regions": [{"no": 22, "x": 30, "y": 3980, "w": 2900, "h": 315}]},
+                   {"page": 2, "width": 3000, "height": 4739, "regions": []}]
+        lines = {1: [{"text": "22. 最后一题", "left": 40, "top": 4000,
+                      "right": 2900, "bottom": 4285}],
+                 2: [{"text": "一、单项选择题", "left": 40, "top": 150,
+                      "right": 500, "bottom": 230}]}
+        crops = {1: [{"index": 0, "no": 22, "region": dict(entries[0]["regions"][0]),
+                      "png": self._png(60, 20), "width": 60, "height": 20}]}
+        extra, trace, notes = crosspage.stitch_cross_questions(
+            "卷.pdf", b"", entries, lines, {}, crops, excluded_pages={2})
+        self.assertEqual((extra, trace, notes), ({}, {}, []))
+        self.assertEqual(crops[1][0]["height"], 20)  # 主题图没被替换
 
 
 class RegionWhitelistTest(unittest.TestCase):

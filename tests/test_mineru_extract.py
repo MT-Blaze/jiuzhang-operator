@@ -23,6 +23,7 @@ from pathlib import Path as _path
 _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 import io
+import json
 import threading
 import unittest
 import urllib.request
@@ -31,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from app.core import wire
-from app.core.ingest.recognize import mineru_extract
+from app.core.ingest.recognize import mineru_download, mineru_extract
 
 SIGNED_QUERY = "Expires=1795171953&OSSAccessKeyId=TESTKEY&Signature=abc%2Fdef%3D"
 UPLOAD_PATH = "/upload/obj.png?" + SIGNED_QUERY
@@ -185,6 +186,84 @@ class UploadWireTest(unittest.TestCase):
         self.assertIn("403", outcome["detail"])
         self.assertNotIn("Signature", outcome["detail"])
         self.assertNotIn(SIGNED_QUERY, outcome["detail"])
+
+
+class ResultPackImagesTest(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 16
+
+    def _zip(self) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("full.md", "4. 题干\nA. ![](images/a.png)")
+            archive.writestr("images/a.png", self.PNG)
+            archive.writestr("images/note.txt", "not an image")
+        return buffer.getvalue()
+
+    def test_package_returns_markdown_and_images(self) -> None:
+        markdown, images = mineru_download.pick_package(self._zip())
+        self.assertIn("4. 题干", markdown)
+        self.assertEqual(images, {"images/a.png": self.PNG})
+
+    def test_download_outcome_carries_images(self) -> None:
+        outcome = mineru_download.download_markdown(
+            "https://m/zip", sleep=lambda _s: None,
+            fetch=lambda *_args: self._zip())
+        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(outcome["images"], {"images/a.png": self.PNG})
+
+    def test_content_list_keeps_image_page_and_normalized_bbox(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("full.md", "2. 题干 ![](images/a.png)")
+            archive.writestr("images/a.png", self.PNG)
+            archive.writestr("content_list.json", json.dumps([
+                {"type": "image", "img_path": "images/a.png",
+                 "page_idx": 0, "bbox": [10, 20, 300, 400]},
+                {"type": "image", "img_path": "images/a.png",
+                 "page_idx": 0, "bbox": [10, 20, 300, 400]},
+                {"type": "text", "text": "正文", "page_idx": 0},
+            ]))
+        markdown, images, layout = mineru_download.pick_package_full(
+            buffer.getvalue())
+        self.assertIn("2. 题干", markdown)
+        self.assertEqual(images, {"images/a.png": self.PNG})
+        self.assertEqual(layout, [{"path": "images/a.png", "page_idx": 0,
+                                   "bbox": [0.01, 0.02, 0.3, 0.4]}])
+        # 旧二元组口径不变。
+        self.assertEqual(mineru_download.pick_package(buffer.getvalue())[1],
+                         {"images/a.png": self.PNG})
+
+    def test_bad_content_list_falls_back_to_middle_json(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("full.md", "1. 题干")
+            archive.writestr("content_list.json", "not json")
+            archive.writestr("middle.json", json.dumps({
+                "pdf_info": [{"page_idx": 1, "layout_dets": [
+                    {"bbox": [0.1, 0.2, 0.4, 0.6], "img_path": "images/b.jpg"},
+                ]}],
+            }))
+        _markdown, _images, layout = mineru_download.pick_package_full(
+            buffer.getvalue())
+        self.assertEqual(layout, [{"path": "images/b.jpg", "page_idx": 1,
+                                   "bbox": [0.1, 0.2, 0.4, 0.6]}])
+
+    def test_download_outcome_carries_layout(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("full.md", "1. 题干")
+            archive.writestr("images/a.png", self.PNG)
+            archive.writestr("content_list.json", json.dumps([
+                {"img_path": "images/a.png", "page_idx": 0,
+                 "bbox": [0.1, 0.2, 0.4, 0.6]},
+            ]))
+        outcome = mineru_download.download_markdown(
+            "https://m/zip", sleep=lambda _s: None,
+            fetch=lambda *_args: buffer.getvalue())
+        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(outcome["layout"], [{"path": "images/a.png",
+                                              "page_idx": 0,
+                                              "bbox": [0.1, 0.2, 0.4, 0.6]}])
 
 
 class ResultDownloadRetryTest(unittest.TestCase):

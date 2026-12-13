@@ -279,6 +279,18 @@ class AssetDedupeCase(unittest.TestCase):
         self.assertFalse(moved.exists(), "回滚只删本次搬进来的那一份")
         self.assertTrue((uploads / base).is_file())
 
+    def test_09_rewrite_asset_uris_reaches_solution_text(self) -> None:
+        """入库换地址时，解析正文里的 Markdown 图引用也要跟着换。"""
+        old_uri = "/static/pending/pimg_aaaaaaaaaaaaaaaa.png"
+        new_uri = "/static/uploads/img_aaaaaaaaaaaaaaaa.png"
+        document = {
+            "images": [{"id": "img_sol", "role": "solution", "uri": old_uri}],
+            "solution": "![](%s)由题意可得。" % old_uri,
+        }
+        self.assets.rewrite_asset_uris(document, {old_uri: new_uri})
+        self.assertEqual(document["images"][0]["uri"], new_uri)
+        self.assertEqual(document["solution"], "![](%s)由题意可得。" % new_uri)
+
 
 if __name__ == "__main__":
     unittest.main()

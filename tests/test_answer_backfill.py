@@ -1,6 +1,8 @@
-"""答案区整本回填（2.27.10）：速查表/逐题块解析、只填空、扫描路回填。
+"""答案区解析与落地（2.27.10 起；本地扫描兜底已取消）：速查表/逐题块解析、只填空、拆题尾。
 
-全用纯函数与假 items：不连云端、不碰真实 ``data/``；池子读写一律 mock。
+扫描路答案页的本地规则回填兜底已取消，答案页一律走 AI 整页识别；本文件保留仍被
+MinerU 整卷路与文字/Word 拆题路使用的解析、落地与拆题测试。
+全用纯函数与假 items：不连云端、不碰真实 ``data/``。
 运行：``.venv/Scripts/python.exe -m unittest tests.test_answer_backfill``
 """
 
@@ -14,15 +16,11 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
     from tests import editor_v2_support  # noqa: F401
 
 import unittest
-from unittest import mock
 
 from app.core.content import question_parser
-from app.core.ingest import answer_backfill
-from app.core.ingest import route as ingest_route
 from app.core.ingest.intake import solutions
 from app.core.ingest.intake import text as intake_text
 from app.core.ingest.recognize import mineru_whole
-from app.core.pending import service as pending_service
 
 
 class QuickTableTest(unittest.TestCase):
@@ -119,12 +117,49 @@ class DetailedBlockTest(unittest.TestCase):
         self.assertEqual(entries[1].answer, "C")
         self.assertTrue(any("不一致" in note for note in conflicts))
 
+    def test_analysis_section_restarts_numbering_from_one(self) -> None:
+        """B-005 答案册：速查表之后「【解析】」从 1 重排逐题详解，须盖过速查表块。"""
+        text = ("1. A\n2. B\n22. 解：略\n【解析】\n"
+                "1. 【分析】第一题分析\n【解答】过程一\n"
+                "2. 【分析】第二题分析\n【解答】过程二\n")
+        entries = solutions.parse(text)
+        self.assertEqual(entries[1].answer, "A")
+        self.assertIn("过程一", entries[1].solution)
+        self.assertIn("过程二", entries[2].solution)
+        self.assertNotIn("第一题分析", entries[22].solution)
+
+    def test_analysis_block_without_markers_is_a_solution(self) -> None:
+        text = ("1. A\n22. 解：略\n【解析】\n"
+                "1. 【分析】第一题\n2. 本题考查第二题，分两种情况.\n(1)过程\n")
+        entries = solutions.parse(text)
+        self.assertIn("本题考查第二题", entries[2].solution)
+        self.assertEqual(entries[2].kind, "solution")
+
     def test_section_heading_is_not_a_new_question(self) -> None:
         text = ("1．题干甲\n【分析】第一段\n二．多选题：本题共 3 小题\n"
                 "2．题干乙\n【答案】B")
         entries = solutions.parse(text)
         self.assertIn(1, entries)
         self.assertEqual(entries[2].answer, "B")
+
+    def test_decimal_line_is_not_a_block_head(self) -> None:
+        """B-009：解析里的「1.25×1013」「0.1」不是题号，不许凭空多出 0/1 题。"""
+        text = "0.1\n1.25×1013\n1. 题干\n【答案】A\n【分析】x"
+        entries = solutions.parse(text)
+        self.assertNotIn(0, entries)
+        self.assertEqual(entries[1].answer, "A")
+        self.assertEqual(entries[1].solution, "x")
+
+    def test_missing_head_is_claimed_by_first_marker(self) -> None:
+        """B-009 第 1 题：题号被 OCR 吞掉，首个【答案】按上一号 +1 认领无主题干。"""
+        text = ("一、单项选择题（本题共8小题）\n"
+                "的定义域和值域相同的是（)\n【答案】D\n【解析】第一题解析\n"
+                "2. 题干乙\n【答案】A\n【解析】第二题解析")
+        entries = solutions.parse(text)
+        self.assertEqual(entries[1].answer, "D")
+        self.assertIn("第一题解析", entries[1].solution)
+        self.assertEqual(entries[2].answer, "A")
+        self.assertNotIn(0, entries)
 
 
 class ApplyEntryTest(unittest.TestCase):
@@ -135,13 +170,35 @@ class ApplyEntryTest(unittest.TestCase):
         return {"stem": "题干", "type": "single_choice",
                 "options": [{"key": key, "content": key.lower()} for key in keys]}
 
-    def test_fills_empty_choice_and_marks_multiple(self) -> None:
+    def test_single_choice_with_two_letters_is_not_silently_retyped(self) -> None:
         document = self._choice("A", "B", "C", "D")
         warnings: list[str] = []
         intake_text.apply_entry(document, solutions.AnswerEntry(1, "AC"), warnings)
+        self.assertEqual(document["type"], "single_choice")
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("单选题答案必须恰好 1 个" in note for note in warnings))
+        self.assertTrue(any("未写入" in note for note in warnings))
+
+    def test_multiple_choice_with_one_letter_is_rejected(self) -> None:
+        document = dict(self._choice("A", "B", "C", "D"), type="multiple_choice")
+        warnings: list[str] = []
+        intake_text.apply_entry(document, solutions.AnswerEntry(1, "B"), warnings)
         self.assertEqual(document["type"], "multiple_choice")
-        self.assertEqual(document["answer"]["choice_keys"], ["A", "C"])
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("2–8 个" in note for note in warnings))
+
+    def test_multiple_choice_with_two_letters_is_accepted(self) -> None:
+        document = dict(self._choice("A", "B", "C", "D"), type="multiple_choice")
+        warnings: list[str] = []
+        intake_text.apply_entry(document, solutions.AnswerEntry(1, "AC"), warnings)
         self.assertEqual(document["answer"]["final"], "AC")
+        self.assertEqual(warnings, [])
+
+    def test_single_choice_with_one_letter_is_accepted(self) -> None:
+        document = self._choice("A", "B", "C", "D")
+        warnings: list[str] = []
+        intake_text.apply_entry(document, solutions.AnswerEntry(1, "B"), warnings)
+        self.assertEqual(document["answer"]["final"], "B")
         self.assertEqual(warnings, [])
 
     def test_existing_answer_is_not_overwritten(self) -> None:
@@ -160,7 +217,8 @@ class ApplyEntryTest(unittest.TestCase):
 
     def test_retyped_fill_blank_restem_cleans_the_slot(self) -> None:
         document = {"stem": "方程 $x^2=4$ 的解是 \\_\\_\\_\\_.", "type": "solution"}
-        intake_text.apply_entry(document, solutions.AnswerEntry(3, "x=2", kind="fill"), [])
+        intake_text.apply_entry(document, solutions.AnswerEntry(
+            3, "x=2", kind="fill", from_section=True), [])
         self.assertEqual(document["type"], "fill_blank")
         self.assertEqual(document["stem"], "方程 $x^2=4$ 的解是 \\fillin.")
         self.assertEqual(question_parser.count_blanks(document["stem"]), 1)
@@ -168,9 +226,35 @@ class ApplyEntryTest(unittest.TestCase):
     def test_retyped_fill_blank_without_slot_warns(self) -> None:
         document = {"stem": "题干没有空位", "type": "solution"}
         warnings: list[str] = []
-        intake_text.apply_entry(document, solutions.AnswerEntry(4, "2", kind="fill"), warnings)
+        intake_text.apply_entry(document, solutions.AnswerEntry(
+            4, "2", kind="fill", from_section=True), warnings)
         self.assertEqual(document["type"], "fill_blank")
         self.assertTrue(any("没有可识别的空位" in note for note in warnings), warnings)
+
+    def test_speed_table_fill_does_not_retype_solution(self) -> None:
+        """速查表没有分节信息，不能把解答题改判成填空题。"""
+        document = {"stem": "解答题", "type": "solution"}
+        warnings: list[str] = []
+        intake_text.apply_entry(document, solutions.AnswerEntry(4, "x", kind="fill"),
+                                warnings)
+        self.assertEqual(document["type"], "solution")
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("解答题" in note and "未回填" in note for note in warnings),
+                        warnings)
+
+    def test_detailed_solution_answer_is_written(self) -> None:
+        """详细解析卷的解答题：短答案写 text，解析另落 solution。"""
+        body = ("四、解答题：本大题共 6 小题\n"
+                "4．【答案】(1) x=2；(2) 证明见解析\n【解析】由题设可得结论。")
+        entry = solutions.parse(body, detailed=True)[4]
+        self.assertEqual(entry.kind, "solution")
+        self.assertTrue(entry.from_section)
+        document = {"stem": "解答题", "type": "solution"}
+        intake_text.apply_entry(document, entry, [])
+        self.assertEqual(document["answer"], {"kind": "text",
+                                             "content": "(1) x=2；(2) 证明见解析",
+                                             "final": "(1) x=2；(2) 证明见解析"})
+        self.assertIn("由题设可得结论", document["solution"])
 
     def test_solution_answer_is_not_written(self) -> None:
         document = {"stem": "解答题", "type": "solution"}
@@ -245,103 +329,6 @@ class SplitWithTailTest(unittest.TestCase):
         self.assertTrue(tail.startswith("## 参考答案"))
         self.assertIn("1-2 AB", tail)
         self.assertIn("3、7", tail)
-
-
-def _item(number: int, doc_type: str = "single_choice", page_no: int = 1,
-          pending_id: str | None = None) -> dict:
-    document = {"stem": "题干 %d" % number, "type": doc_type,
-                "source": {"question_no": str(number)}}
-    if doc_type == "single_choice":
-        document["options"] = [{"key": key, "content": key.lower()}
-                               for key in ("A", "B", "C", "D")]
-    return {"id": pending_id or "p%d" % number, "page_no": page_no,
-            "origin": "ingest.auto_split", "question": document}
-
-
-class ScanBackfillTest(unittest.TestCase):
-    """扫描切图路：选择/填空回填，解答题只提示，无答案不写，不碰真实库。"""
-
-    def _run(self, items: list[dict], layout: dict | None) -> tuple[dict, list[dict]]:
-        route: dict = {}
-        saved: list[dict] = []
-
-        def fake_save(batch, *, batch_id=None, origin="", **_kwargs):
-            saved.append({"batch": batch, "origin": origin})
-            return {"saved_ids": [entry["pending_id"] for entry in batch]}
-
-        with mock.patch.object(answer_backfill.service, "list_batch_questions",
-                               return_value={"items": items}), \
-                mock.patch.object(answer_backfill.service, "save_draft",
-                                  side_effect=fake_save):
-            answer_backfill.backfill("B-001", items, layout, route)
-        return route, saved
-
-    def test_choice_and_fill_backfilled_solution_question_warned(self) -> None:
-        items = [_item(1), _item(2), _item(3, "fill_blank"), _item(4, "solution")]
-        layout = {"lines_by_page": {1: ["1. 题干"], 2: ["1-2 AD", "3、5", "4、x"]}}
-        route, saved = self._run(items, layout)
-        self.assertEqual(items[0]["question"]["answer"]["final"], "A")
-        self.assertEqual(items[1]["question"]["answer"]["final"], "D")
-        self.assertEqual(items[2]["question"]["answer"]["content"], "5")
-        self.assertNotIn("answer", items[3]["question"])
-        self.assertEqual([entry["pending_id"] for entry in saved[0]["batch"]],
-                         ["p1", "p2", "p3"])
-        self.assertEqual(saved[0]["origin"], "ingest.auto_split")
-        reasons = [entry["reason"] for entry in route["failures"]]
-        self.assertTrue(any("补 3 题" in reason for reason in reasons))
-        self.assertTrue(any("解答题" in reason for reason in reasons))
-        self.assertTrue(all(entry["step"] == answer_backfill.BACKFILL_STEP
-                            and entry["severity"] == "warn"
-                            for entry in route["failures"]))
-
-    def test_missing_answer_is_warned_not_written(self) -> None:
-        items = [_item(5)]
-        layout = {"lines_by_page": {1: ["1-4 ABBA"], 2: ["1-4 ABBA"]}}
-        items[0]["page_no"] = 1
-        route, saved = self._run(items, layout)
-        self.assertNotIn("answer", items[0]["question"])
-        self.assertEqual(saved, [])
-        self.assertTrue(any("未覆盖第 5 题" in entry["reason"]
-                            for entry in route["failures"]))
-
-    def test_no_answer_page_is_noop(self) -> None:
-        items = [_item(1)]
-        layout = {"lines_by_page": {1: ["1-4 ABBA"]}}
-        route, saved = self._run(items, layout)
-        self.assertEqual(saved, [])
-        self.assertEqual(route.get("failures") or [], [])
-
-    def test_unreadable_quick_table_warns_but_writes_nothing(self) -> None:
-        items = [_item(1)]
-        layout = {"lines_by_page": {1: ["题干"], 2: ["144"]}}
-        route, saved = self._run(items, layout)
-        self.assertEqual(saved, [])
-        self.assertTrue(any("未认出速查表" in entry["reason"]
-                            for entry in route["failures"]))
-
-    def test_layout_none_is_noop(self) -> None:
-        route: dict = {}
-        answer_backfill.backfill("B-001", [_item(1)], None, route)
-        self.assertEqual(route, {})
-
-
-class FillScanBatchGateTest(unittest.IsolatedAsyncioTestCase):
-    """2.27.11：PDF 一律扫描路，版面有答案区就必回填一次。"""
-
-    async def test_scan_fill_backfills_once(self) -> None:
-        items = [_item(1)]
-        layout = {"lines_by_page": {1: ["1-4 ABBA"]}}
-        filled = {"note": "识别完成", "done": True}
-        backfill_mock = mock.MagicMock()
-        with mock.patch.object(pending_service, "list_batch_questions",
-                               return_value={"items": items}), \
-                mock.patch.object(ingest_route.recognize_router, "fill_batch",
-                                  mock.AsyncMock(return_value=filled)), \
-                mock.patch.object(answer_backfill, "backfill", backfill_mock):
-            await ingest_route.fill_scan_batch("B-001", layout=layout)
-        self.assertEqual(len(backfill_mock.call_args_list), 1)
-        self.assertEqual(backfill_mock.call_args_list[0].args,
-                         ("B-001", items, layout, filled))
 
 
 if __name__ == "__main__":

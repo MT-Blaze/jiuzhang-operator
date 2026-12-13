@@ -258,6 +258,33 @@ class AnswerSolutionBlocksTest(_BrowserCase):
         self.assertIn("ed-math-block", row["innerHTML"], "公式仍走 MathJax 通道")
 
 
+class InlineSolutionImageTest(_BrowserCase):
+    """解析里的 Markdown 图片：未落盘的相对路径给占位，/static/pending/ 才出图。"""
+
+    def test_01_relative_image_never_leaks_bare_path(self) -> None:
+        page = self.page_with("core_rich.js", "ui_answer_blocks.js")
+        try:
+            rows = self.render(page, [{
+                "analysis": "![](images/79555f582df5317ddb94e716c51772fa076d4d9238404f9e87818dabfb482fe9.jpg)"
+                            "由函数的奇偶性，可排除 B。"}])
+        finally:
+            page.close()
+        html = rows[0]["innerHTML"]
+        self.assertNotIn("79555f582df5", html, "裸图片地址不许漏到界面")
+        self.assertIn("配图未落盘", html)
+
+    def test_02_pending_uri_renders_an_img(self) -> None:
+        page = self.page_with("core_rich.js", "ui_answer_blocks.js")
+        try:
+            rows = self.render(page, [{
+                "analysis": "![](/static/pending/pimg_abc.png)由函数图像可知。"}])
+        finally:
+            page.close()
+        html = rows[0]["innerHTML"]
+        self.assertIn('class="ed-inline-img"', html)
+        self.assertIn("/static/pending/pimg_abc.png", html)
+
+
 class AnswerProvenanceBadgeTest(_BrowserCase):
     """答案来源角标（2026-12-08 三档）：原件不画、解析抽细字、AI 推算暖琥珀 + 结论句。
 

@@ -126,6 +126,35 @@
       return true;
     }
 
+    if (method === "asset.blacklist") {
+      // 图片黑名单只收底座托管配图；按文件字节的 sha256 拦，改名/换批次也绕不过去。
+      var blacklistPermissions = (tab.plugin && tab.plugin.permissions) || [];
+      if (blacklistPermissions.indexOf("assets:write") < 0) {
+        replyHost(tab, message, false, {
+          code: "FORBIDDEN",
+          message: "插件未声明 assets:write 权限，不能维护图片黑名单"
+        });
+        return true;
+      }
+      var blacklistUri = textValue(payload, "uri", 200);
+      if (!/^\/static\/(pending|uploads|pool)\/[A-Za-z0-9._-]+\.(png|jpg|jpeg|webp)$/.test(blacklistUri)) {
+        replyHost(tab, message, false, {
+          code: "BAD_REQUEST",
+          message: "只许把底座托管的配图加入黑名单"
+        });
+        return true;
+      }
+      withWriteToken("/api/assets/blacklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          uri: blacklistUri,
+          note: textValue(payload, "note", 200)
+        })
+      }).then(done, fail);
+      return true;
+    }
+
     if (method === "asset.read") {
       // 读托管配图：只认底座自己发出去的地址，别的路径一律不读。
       var assetReadPermissions = (tab.plugin && tab.plugin.permissions) || [];

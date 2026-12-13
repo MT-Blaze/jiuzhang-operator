@@ -42,8 +42,26 @@ _NO_REWRITE = frozenset({
     "bigl", "bigr", "Bigl", "Bigr", "bigm", "Bigm", "big", "Big", "bigg", "Bigg",
     "displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"})
 
-# 改写驱动缓存：键＝库路径，值＝(写代数, 合并字典)；写口全在 transaction，提交后 bump 代数即失效＝常新（查重热路不逐次开库）。
-_CACHE: dict[str, tuple[int, dict[str, str]]] = {}
+# 字符写法 → 闭集条目键。目标命令不写死，每次从该条目当前默认变体取，
+# 老师改默认后 ``>`/`≥` 等会跟着落到新写法；种子没登记这些字符变体，
+# 所以映射层只负责认字，不改记号标准 UI 的登记结构。
+_GLYPH_ENTRY_KEYS: dict[str, str] = {
+    ">=": "ge",
+    "<=": "le",
+    ">": "gt",
+    "<": "lt",
+    "≥": "ge",
+    "⩾": "ge",
+    "≧": "ge",
+    "≤": "le",
+    "⩽": "le",
+    "≦": "le",
+    "≠": "ne",
+}
+
+# 改写驱动缓存：键＝库路径，值＝(写代数, 合并命令字典, 字符写法字典)；
+# 写口全在 transaction，提交后 bump 代数即失效＝常新（查重热路不逐次开库）。
+_CACHE: dict[str, tuple[int, dict[str, str], dict[str, str]]] = {}
 _GENERATION = [0]
 
 
@@ -302,11 +320,8 @@ def _command_name(code: str) -> str:
     return ""
 
 
-def rewrite_aliases() -> dict[str, str] | None:
-    """闭集别名映射（命令名→命令名）：非默认且可渲染变体→选中默认，infix/结构命令排除；库空回 None，调用方回落冻结基线保证新装不断档。"""
-    entries = list_entries()
-    if not entries:
-        return None
+def _command_aliases(entries: list[dict[str, Any]]) -> dict[str, str]:
+    """闭集命令别名：非默认且可渲染变体→选中默认，infix/结构命令排除。"""
     aliases: dict[str, str] = {}
     for entry in entries:
         default_id = entry["effective_default_variant_id"]
@@ -324,6 +339,40 @@ def rewrite_aliases() -> dict[str, str] | None:
     return aliases
 
 
+def _glyph_aliases(entries: list[dict[str, Any]]) -> dict[str, str]:
+    """字符写法→当前默认命令名；只改目标，不往闭集种子加变体。"""
+    from app.core.content import latex_style_dict as style
+    aliases = dict(style.SYMBOL_GLYPHS)
+    by_key = {entry["entry_key"]: entry for entry in entries}
+    for glyph, entry_key in _GLYPH_ENTRY_KEYS.items():
+        entry = by_key.get(entry_key)
+        if entry is None:
+            continue
+        default_id = entry["effective_default_variant_id"]
+        canonical = next(
+            (v["latex_code"] for v in entry["variants"] if v["id"] == default_id), "")
+        name = _command_name(canonical)
+        if name and name not in _NO_REWRITE:
+            aliases[glyph] = name
+    return aliases
+
+
+def rewrite_aliases() -> dict[str, str] | None:
+    """闭集别名映射（命令名→命令名）：非默认且可渲染变体→选中默认，infix/结构命令排除；库空回 None，调用方回落冻结基线保证新装不断档。"""
+    entries = list_entries()
+    if not entries:
+        return None
+    return _command_aliases(entries)
+
+
+def glyph_aliases() -> dict[str, str] | None:
+    """关系不等字符写法→当前默认命令名；库空回 None，调用方回落静态表。"""
+    entries = list_entries()
+    if not entries:
+        return None
+    return _glyph_aliases(entries)
+
+
 def confirmed_corrections() -> dict[str, str]:
     """开集纠正映射：只有 confirmed 参与改写；pending/rejected/archived 一律不生效。"""
     con = connect()
@@ -333,6 +382,49 @@ def confirmed_corrections() -> dict[str, str]:
         return {row["raw_code"]: row["target_code"] for row in rows}
     finally:
         con.close()
+
+
+def _current_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """当前命令别名＋字符写法映射（闭集选中默认＋开集 confirmed，已做传递闭包）。"""
+    from app.core.content import latex_style_dict as style
+    path = str(settings.latex_norm_db_path)
+    hit = _CACHE.get(path)
+    if hit is not None and hit[0] == _GENERATION[0]:
+        return hit[1], hit[2]
+    entries = list_entries()
+    if entries:
+        merged = _command_aliases(entries)
+        glyphs = _glyph_aliases(entries)
+    else:
+        merged = dict(style.SYMBOL_ALIASES)
+        glyphs = dict(style.SYMBOL_GLYPHS)
+    merged.update(confirmed_corrections())
+    for key in list(merged):
+        seen, target = {key}, merged[key]
+        while target in merged and target not in seen:
+            seen.add(target)
+            target = merged[target]
+        merged[key] = target
+    glyphs = glyphs or dict(style.SYMBOL_GLYPHS)
+    _CACHE[path] = (_GENERATION[0], merged, glyphs)
+    return merged, glyphs
+
+
+def rewrite_text_aliases(text: str) -> str:
+    """只收敛数学段内的等价写法/关系符号，不补上标花括号、不改减号。
+
+    ``normalize_latex`` 用它替代静态表直读：老师改默认变体后目标跟着变。
+    库文件不存在时直接回落静态表，不在纯文本归一里顺手建库。
+    """
+    from app.core.content import latex_style_dict as style
+    path = settings.latex_norm_db_path
+    if not Path(path).is_file():
+        return style.rewrite_alias_spans(text)
+    try:
+        aliases, glyphs = _current_maps()
+    except Exception:  # noqa: BLE001 - 字典库读坏了不能拖垮文本归一
+        return style.rewrite_alias_spans(text)
+    return style.rewrite_alias_spans(text, aliases, glyphs)
 
 
 # --- 闭集种子：全量写入四保险（卡 §2） ---
@@ -436,26 +528,13 @@ def normalize_notation(text: Any) -> str:
 
 
 def clean(text: Any, *, compare: bool = False) -> dict[str, Any]:
-    """清洗驱动：闭集＋开集 confirmed 合并（传递闭包保幂等，按库路径＋写代数缓存）交老模块切词改写；写路 unknown 送开集待审不打印不进日志，比对路只归一。"""
+    """清洗驱动：命令别名＋关系字符写法按当前默认合并（传递闭包保幂等，按库路径＋写代数缓存）交老模块切词改写；写路 unknown 送开集待审不打印不进日志，比对路只归一。"""
     from app.core.content import latex_compare, latex_style_dict as style
     text, family_rules = notation_norm.normalize_with_rules(
         text if isinstance(text, str) else "")
-    path = str(settings.latex_norm_db_path)
-    hit = _CACHE.get(path)
-    if hit is not None and hit[0] == _GENERATION[0]:
-        merged = hit[1]
-    else:
-        closed = rewrite_aliases()
-        merged = dict(style.SYMBOL_ALIASES if closed is None else closed)
-        merged.update(confirmed_corrections())
-        for key in list(merged):
-            seen, target = {key}, merged[key]
-            while target in merged and target not in seen:
-                seen.add(target)
-                target = merged[target]
-            merged[key] = target
-        _CACHE[path] = (_GENERATION[0], merged)
-    out = latex_compare.normalize_for_compare(text, merged) if compare else style.clean_for_write(text, merged)
+    merged, glyphs = _current_maps()
+    out = (latex_compare.normalize_for_compare(text, merged, glyphs) if compare
+           else style.clean_for_write(text, merged, glyphs))
     for name in family_rules:
         if name not in out["rules"]:
             out["rules"].append(name)

@@ -11,7 +11,9 @@ r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无�
    \mathbb{P} 等其它字母一律不动。
 3. 补集 ∁（U+2201）统一 \complement：原卷 OCR 把 ∁ 认成带重音的
    \check{\partial} / \breve{\partial} / \tilde{\partial}，甚至只剩
-   \partial_{U}。\partial 本体是偏导，绝不全局替换（判定口径见下方补集段）。
+   \partial_{U}；Word 字符设置还会把 ∁ 渲染成 o/O/Q，MinerU 照读成
+   \check{\mathrm{o}} 这类写法。\partial 本体是偏导，绝不全局替换；
+   o/O/Q 只在集合语境或紧跟集合操作数时才收（判定口径见下方补集段）。
 4. 跨段定界符（2026-12-08）：MinerU 把 \left\{ … \right\} 用 $ 劈成两段，
    两段各自缺一半定界符，MathJax 必报错。同一行相邻两段前缺后补、中间只隔短
    连接词时合并回一段（连接词包成 \text{...}）；合完仍不配对就原样保留，
@@ -321,12 +323,15 @@ def _number_sets(segment: str) -> tuple[str, bool]:
 #
 # 原卷 OCR/识别把补集 ∁（U+2201，教材写法 \complement）认成带重音的
 # \partial：\check{\partial}、\breve{\partial}、\tilde{\partial}，或者重音丢了
-# 只剩 \partial_{U}。\partial 本身是偏导（\dfrac{\partial f}{\partial x}），
-# 绝不全局替换，判定分两档：
+# 只剩 \partial_{U}。Word 字符设置还会把 ∁ 渲染成 o/O/Q，MinerU 照读成
+# \check{\mathrm{o}}_{\mathrm{R}}、\check{Q}_{R} 这类写法。
+# \partial 本身是偏导（\dfrac{\partial f}{\partial x}），绝不全局替换，判定分三档：
 #
 #   ① 带 check / breve / tilde 装饰的 \partial：偏导数不会加这种装饰，直接判补集，
 #      连装饰一起换成 \complement，下标原样搬到 \complement 上；
-#   ② 裸 \partial：必须同时满足「下标是单个大写字母（可套 \mathbf/\mathrm/\mathbb）」
+#   ② 带同样装饰的 o/O/Q：可能是 OCR 把 ∁ 当成字母，只在「集合语境」或
+#      「紧跟集合操作数」时才收；\check{x}、\check{\mathrm{v}} 等正常用法不碰；
+#   ③ 裸 \partial：必须同时满足「下标是单个大写字母（可套 \mathbf/\mathrm/\mathbb）」
 #      「这一带（段内或前后 40 字）有集合运算上下文」「紧跟一个集合操作数」
 #      三条才改，拿不准的不动。
 #
@@ -335,11 +340,22 @@ def _number_sets(segment: str) -> tuple[str, bool]:
 _PARTIAL = re.compile(r"\\partial(?![A-Za-z])")
 # 装饰命令名；\check{\partial} 与 \check\partial 两种连写都认。
 _ACCENT_HEAD = re.compile(r"\\(check|breve|tilde)\s*$")
+# 补集被 Word 渲染成字母：\check{\mathrm{o}}、\check{\mathrm O}、\check{o}、\check Q。
+_ACCENT_COMPLEMENT = re.compile(
+    r"\\(?P<accent>check|breve|tilde)\s*"
+    r"(?:"
+    r"\{\s*(?:\\(?:mathrm|mathbf|mathsf|text)\s*"
+    r"(?:\{\s*(?P<wrapped>[oOQ])\s*\}|(?P<wrapped_bare>[oOQ])(?![A-Za-z]))"
+    r"|(?P<plain>[oOQ]))\s*\}"
+    r"|(?P<bare>[oOQ])(?![A-Za-z])"
+    r")"
+)
 # 集合运算上下文：并/交/包含/差/空集/补集/属于，或集合花括号。
 _SET_CONTEXT = re.compile(
-    r"\\cup|\\cap|\\subseteq|\\subsetneqq|\\subset(?![A-Za-z])"
-    r"|\\supseteq|\\supset(?![A-Za-z])|\\setminus|\\varnothing|\\emptyset"
-    r"|\\complement|\\in(?![A-Za-z])|\\notin|\\left\s*\\\{|\\\{",
+    r"\\cup|\\bigcup|\\cap|\\bigcap|\\subseteq|\\subsetneqq"
+    r"|\\subset(?![A-Za-z])|\\supseteq|\\supset(?![A-Za-z])"
+    r"|\\setminus|\\varnothing|\\emptyset|\\complement"
+    r"|\\in(?![A-Za-z])|\\notin|\\left\s*\\\{|\\\{",
 )
 # 裸 \partial 的下标：只认单个大写字母，可套一层 \mathbf/\mathrm/\mathbb。
 _SUBSCRIPT_LETTER = re.compile(
@@ -349,6 +365,11 @@ _SUBSCRIPT_LETTER = re.compile(
 _SET_OPERAND = re.compile(
     r"\s*(?:[A-Z]|\\math(?:bf|rm|bb)\s*\{\s*[A-Z]\s*\}"
     r"|\\left\s*\\\{|\\\{|\\complement)",
+)
+# o/O/Q 形态的补集后面常直接跟括号：\check{\mathrm{o}}_{\mathrm{R}}(A\cap B)。
+_ACCENT_OPERAND = re.compile(
+    r"\s*(?:\(|\\left\s*\(|\\\{|\\left\s*\\\{|\\complement"
+    r"|[A-Z]|\\math(?:bf|rm|bb)\s*\{\s*[A-Z]\s*\})",
 )
 
 
@@ -398,17 +419,98 @@ def _decorated_partial(text: str, partial_start: int) -> tuple[int, int] | None:
     return head.start(), close + 1
 
 
+_BIG_SET_OP = re.compile(r"\\big(?P<kind>cap|cup)(?![A-Za-z])")
+# 合法的 n 元写法都带上下限（或显式 \limits）；有这些标记一律不碰。
+_BIG_SET_LIMITS = re.compile(r"\s*(?:\\limits\b|\\nolimits\b|[_^])")
+
+
+def _has_left_operand(text: str, end: int) -> bool:
+    r"""\bigcap/\bigcup 左边是不是集合操作数（``A``、``)``、``}``），
+    且不是 ``\in`` 这类命令的末尾字母。"""
+    left = text[:end].rstrip()
+    if not left:
+        return False
+    char = left[-1]
+    if char in ")]}":
+        return True
+    if not char.isalnum():
+        return False
+    index = len(left) - 1
+    while index >= 0 and left[index].isalnum():
+        index -= 1
+    return index < 0 or left[index] != "\\"
+
+
+def _has_right_operand(text: str, start: int) -> bool:
+    r"""右边要接集合操作数；``+ - = , ; ) ] }`` 等收尾符号不算。"""
+    rest = text[start:].lstrip()
+    if not rest:
+        return False
+    return rest[0] not in "+-=,;)}]"
+
+
+def _binary_set_ops(segment: str) -> tuple[str, bool]:
+    r"""二元语境下的 ``\bigcap`` / ``\bigcup`` 收敛成 ``\cap`` / ``\cup``。
+
+    Word 公式把二元交并也写成 N 元运算符（``A\bigcap B``），MinerU/直取照抄；
+    带上下限的合法 N 元写法（``\bigcap_{i=1}^{n}``、``\bigcup\limits_{...}``）
+    原样保留。只在数学段内、文字组之外动手，幂等。
+    """
+    if "\\bigcap" not in segment and "\\bigcup" not in segment:
+        return segment, False
+    protected = _protected_spans(segment)
+    edits: list[tuple[int, int, str]] = []
+    for match in _BIG_SET_OP.finditer(segment):
+        if _overlaps(match.start(), match.end(), protected):
+            continue
+        if _BIG_SET_LIMITS.match(segment, match.end()):
+            continue
+        if not _has_left_operand(segment, match.start()):
+            continue
+        if not _has_right_operand(segment, match.end()):
+            continue
+        edits.append((match.start(), match.end(), "\\" + match.group("kind")))
+    if not edits:
+        return segment, False
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, replacement in edits:
+        pieces.append(segment[cursor:start])
+        pieces.append(replacement)
+        cursor = end
+    pieces.append(segment[cursor:])
+    return "".join(pieces), True
+
+
 def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
     r"""数学段内的补集误识 → \complement；偏导 \partial 不动。
 
     context 是「这一带是不是集合运算语境」的预判（调用方按前后文算好）；
-    裸 \partial 只在段内或附近有集合运算记号时才动，拿不准的原样保留。
+    裸 \partial 与 o/O/Q 形态只在段内或附近有集合运算记号、或紧跟集合操作数时才动，
+    拿不准的原样保留。
     """
-    if "\\partial" not in segment:
+    has_accent = _ACCENT_COMPLEMENT.search(segment) is not None
+    if "\\partial" not in segment and not has_accent:
         return segment, False
     protected = _protected_spans(segment)
     context = context or _SET_CONTEXT.search(segment) is not None
     edits: list[tuple[int, int, str]] = []
+    # ① Word 字形把 ∁ 渲染成 o/O/Q：装饰命令包住的字母只有集合语境才收。
+    if has_accent:
+        for match in _ACCENT_COMPLEMENT.finditer(segment):
+            if _overlaps(match.start(), match.end(), protected):
+                continue
+            subscript = _read_subscript(segment, match.end())
+            if subscript is None:
+                content, end = None, match.end()
+            else:
+                content, end = subscript
+            if not (context or _ACCENT_OPERAND.match(segment, end)):
+                continue
+            replacement = "\\complement"
+            if content is not None:
+                replacement += "_{" + content.strip() + "}"
+            edits.append((match.start(), end, replacement))
     for match in _PARTIAL.finditer(segment):
         if _overlaps(match.start(), match.end(), protected):
             continue
@@ -438,6 +540,7 @@ def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
         edits.append((match.start(), sub_end, "\\complement_{" + content.strip() + "}"))
     if not edits:
         return segment, False
+    edits.sort(key=lambda edit: edit[0])
     pieces: list[str] = []
     cursor = 0
     for start, end, replacement in edits:
@@ -672,6 +775,9 @@ def normalize_span(segment: str, context: bool = False) -> tuple[str, list[str]]
     segment, set_hit = _number_sets(segment)
     if set_hit:
         rules.append("number_set")
+    segment, big_hit = _binary_set_ops(segment)
+    if big_hit:
+        rules.append("set_operator")
     segment, complement_hit = _complement(segment, context)
     if complement_hit:
         rules.append("complement")
@@ -686,8 +792,8 @@ def _set_context_near(text: str, start: int, end: int, radius: int = 40) -> bool
 
 
 def normalize_with_rules(text: str) -> tuple[str, list[str]]:
-    """同 normalize，另交命中规则名（delimiter_split / cases / number_set / complement），
-    供清洗口回话术。"""
+    """同 normalize，另交命中规则名（delimiter_split / cases / number_set /
+    set_operator / complement），供清洗口回话术。"""
     if not isinstance(text, str):
         return "", []
     from app.core.content import latex_style_dict as style

@@ -192,5 +192,69 @@ class FractionFragmentTestCase(unittest.TestCase):
         self.assertEqual(_numbers(out), [15, 16, 17])
 
 
+class SectionHeaderBoundaryTestCase(unittest.TestCase):
+    """⑦ 分节标题/卷头是上一题的硬边界，且不进任何题块正文。"""
+
+    def test_section_header_ends_previous_question(self) -> None:
+        lines = [
+            _line("15．题十五", 720.0),
+            _line("16．题十六题干", 690.0),
+            _line("的取值范围为____.", 675.0),
+            _line("四、解答题：本大题共6小题，共70分.", 640.0),
+            _line("17．题十七", 610.0),
+            _line("（1）求 A；", 595.0),
+            _line("（2）若 B⊆A，求 a.", 580.0),
+            _line("18．题十八", 550.0),
+        ]
+        out = regions._question_regions(
+            lines, PAGE_WIDTH, PAGE_HEIGHT, PIXEL_WIDTH, PIXEL_HEIGHT)
+        self.assertEqual(_numbers(out), [15, 16, 17, 18])
+        text = {region["no"]: region["text"] for region in out}
+        self.assertIn("的取值范围为", text[16])
+        self.assertNotIn("解答题", text[16])
+        self.assertNotIn("四、", text[16])
+        self.assertTrue(text[17].startswith("17．"))
+        self.assertIn("（2）若 B⊆A", text[17])
+        self.assertNotIn("解答题", text[17])
+
+    def test_volume_header_ends_previous_question(self) -> None:
+        lines = [
+            _line("12．题十二", 720.0),
+            _line("第Ⅱ卷（非选择题，共90分）", 690.0),
+            _line("三、填空题：本题共4小题，共20分.", 660.0),
+            _line("13．题十三", 630.0),
+            _line("14．题十四", 600.0),
+        ]
+        out = regions._question_regions(
+            lines, PAGE_WIDTH, PAGE_HEIGHT, PIXEL_WIDTH, PIXEL_HEIGHT)
+        self.assertEqual(_numbers(out), [12, 13, 14])
+        text = {region["no"]: region["text"] for region in out}
+        self.assertNotIn("第Ⅱ卷", text[12])
+        self.assertNotIn("填空题", text[12])
+        self.assertTrue(text[13].startswith("13．"))
+
+
+class RegionVerticalClampTestCase(unittest.TestCase):
+    """相邻题框纵向叠压时，上一题裁到下一题框沿上方（B-001 Q13/Q14）。"""
+
+    def test_upper_box_is_trimmed_to_next_top(self) -> None:
+        boxes = [
+            {"no": 13, "x": 100.0, "y": 1000.0, "w": 800.0, "h": 160.0},
+            # 下一题的题头公式向上抬了 14px，压进上一题框里
+            {"no": 14, "x": 100.0, "y": 1146.0, "w": 800.0, "h": 200.0},
+        ]
+        out = regions._clamp_vertical(boxes)
+        self.assertEqual(out[0]["h"], 146.0)
+        self.assertEqual(out[1]["h"], 200.0)
+
+    def test_side_by_side_boxes_are_not_trimmed(self) -> None:
+        boxes = [
+            {"no": 1, "x": 0.0, "y": 100.0, "w": 400.0, "h": 300.0},
+            {"no": 2, "x": 500.0, "y": 150.0, "w": 400.0, "h": 300.0},
+        ]
+        out = regions._clamp_vertical(boxes)
+        self.assertEqual(out[0]["h"], 300.0)
+
+
 if __name__ == "__main__":
     unittest.main()

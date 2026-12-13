@@ -181,6 +181,8 @@ class BadFeatureTest(unittest.TestCase):
         self.assertEqual(report["bad"], 2)
         self.assertAlmostEqual(report["rate"], 0.2)
         self.assertEqual(report["bad_indexes"], [8, 9])
+        self.assertEqual(report["reasons"], {
+            8: ["连续空选项"], 9: ["掉变量句式"]})
 
 
 class StatLogTest(unittest.TestCase):
@@ -265,6 +267,8 @@ class TriagePolicyTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
         route = outcome["route"]
         self.assertIn("坏题率: 20.0%", captured.output[0])
         self.assertEqual(route["stats"]["bad"], 2)
+        self.assertEqual([ref.get("reasons") for ref in route["stats"]["bad_refs"]],
+                         [["连续空选项"], ["掉变量句式"]])
         self.assertEqual(outcome["local"].await_args.args[2], list(range(10)),
                          "PDF 整页扫描：好题坏题一起送本地 OCR，不再只补坏题")
         self.assertEqual([row["pending_id"] for row in outcome["saved"]],

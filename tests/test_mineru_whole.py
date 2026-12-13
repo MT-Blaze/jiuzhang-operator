@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from app.core.ingest.recognize import (mineru, mineru_extract, mineru_whole,
-                                       router as recognize_router)
+                                       router as recognize_router, whole_anchor)
 from app.core.ingest.recognize import shared as recognize_shared
 from app.core.pending import assets, db as pending_db
 from app.core.pending.batch import batches
@@ -60,6 +60,18 @@ class SplitMarkdownTest(unittest.TestCase):
         self.assertEqual([number for number, _body in blocks], [1, 2, 3])
         self.assertNotIn("BBDA", blocks[-1][1])
         self.assertNotIn("四、解答题", blocks[-1][1])
+
+    def test_answer_booklet_title_stops_even_when_long(self) -> None:
+        """B-010 第 22 题：答案册卷首长标题不许并进上一题尾巴。"""
+        title = ("# 黑龙江省实验中学 2022-2023 学年度高一学年上学期期中考试"
+                 "数学学科试题答案")
+        blocks = mineru_whole.split_markdown("1. 甲\n题干\n22. 乙\n(1) 过程\n" + title)
+        self.assertEqual([number for number, _body in blocks], [1, 22])
+        self.assertNotIn("黑龙江省实验中学", blocks[-1][1])
+
+    def test_numbered_heading_ending_with_answer_is_not_a_title(self) -> None:
+        blocks = mineru_whole.split_markdown("# 1. 求函数的答案\n题干\n2. 乙\n")
+        self.assertEqual([number for number, _body in blocks], [1, 2])
 
     def test_answer_key_line_stops_without_heading(self) -> None:
         text = ("1. 甲\n题干\n2. 乙\n"
@@ -104,6 +116,46 @@ class SplitMarkdownTest(unittest.TestCase):
         blocks = mineru_whole.split_markdown("页眉说明\n1. 甲\n")
         self.assertEqual([number for number, _body in blocks], [1])
         self.assertNotIn("页眉", blocks[0][1])
+
+    def test_section_titles_track_kind_without_entering_stem(self) -> None:
+        text = ("## 一、单项选择题：本大题共2小题，每小题5分\n1. 甲\n2. 乙\n"
+                "## 二、多项选择题：本大题共1小题\n3. 丙\n"
+                "## 三、填空题：本题共1小题\n4. 丁\n"
+                "## 四、解答题：本大题共1小题\n5. 戊\n"
+                "## 五、证明题：本大题共1小题\n6. 己\n")
+        parsed, _tail = mineru_whole.split_with_tail_kinds(text)
+        self.assertEqual([(number, kind) for number, _text, kind in parsed],
+                         [(1, "single_choice"), (2, "single_choice"),
+                          (3, "multiple_choice"), (4, "fill_blank"),
+                          (5, "solution"), (6, "proof")])
+        self.assertNotIn("单项选择题", parsed[0][1])
+        self.assertNotIn("多项选择题", parsed[2][1])
+
+    def test_short_section_variants_and_full_width_spaces(self) -> None:
+        text = ("## 一、单项选择：本大题共1小题\n1. 甲\n"
+                "\u3000二、多项选择：本大题共1小题\n2. 乙\n"
+                "五、证明：本题共1小题\n3. 丙\n")
+        parsed, _tail = mineru_whole.split_with_tail_kinds(text)
+        self.assertEqual([kind for _number, _text, kind in parsed],
+                         ["single_choice", "multiple_choice", "proof"])
+
+    def test_inline_option_labels_are_split_inside_option_region(self) -> None:
+        block = ("11. 已知函数，下列说法正确的是（ ）\n"
+                 "A. $0<m<2$\n"
+                 "B. $x_1+x_2=x_1x_2$ C. $x_3+x_4=8$ D. 最小值为 $1$\n")
+        document, _refs = whole_anchor.document_of_with_images(
+            block, 11, "multiple_choice")
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(document["type"], "multiple_choice")
+        self.assertIn("x_{3}+x_{4}=8", document["options"][2]["content"])
+
+    def test_inline_letters_inside_formula_are_not_split(self) -> None:
+        block = ("1. 已知 $A B=C$，下列说法正确的是（ ）\n"
+                 "A. $A$\nB. $B$\nC. $C$\nD. $D$\n")
+        document, _refs = whole_anchor.document_of_with_images(block, 1)
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
 
 
 class DecideTest(unittest.TestCase):
@@ -156,14 +208,15 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
         saved: list[str] = []
         markdown = "1. 甲\n2. 乙\n4. 丁\n"
 
-        def save(item, _document, _batch_id, _origin, _failure=None) -> bool:
+        def save(item, _document, _batch_id, _origin, _failure=None, **_kwargs) -> bool:
             saved.append(item["id"])
             return True
 
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
-                mock.patch.object(mineru_whole, "document_of",
-                                  side_effect=lambda block, _number: {"stem": block}), \
+                mock.patch.object(mineru_whole, "document_of_with_images",
+                                  side_effect=lambda block, _number, _section="", **_kwargs: (
+                                      {"stem": block}, {}, {})), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save):
             result = await mineru_whole._run_whole(
                 "B-001", items, [0, 1, 2], _binding(), route, None,
@@ -176,6 +229,63 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("整卷认出第 4 题，本地漏切",
                       entries[(mineru_whole.MISSING_STEP, "warn")])
         self.assertIn("没认出第 3 题", entries[(mineru_whole.WHOLE_STEP, "error")])
+
+
+class StemImageBackfillTest(unittest.IsolatedAsyncioTestCase):
+    """整卷回填：本地整题裁图保留，云端题干图内联补回，页边水印不挂。"""
+
+    VENN = "images/venn.jpg"
+    WATERMARK = "images/watermark.jpg"
+    PNG = b"\x89PNG\r\n\x1a\nstem-figure"
+    MARKDOWN = (
+        "2. 已知全集 $U=\\mathbf{R}$，集合 $A$、$B$，则图中阴影部分表示的集合为（）\n\n"
+        "![](%s)\n\n![](%s)\n\n"
+        "A. $(-2,0]$ B. $(2,5)$ C. $[-2,0]\\cup(2,5)$ D. $(-2,0]\\cup(2,5)$"
+        % (VENN, WATERMARK))
+
+    async def test_whole_run_attaches_stem_figure_and_keeps_local_crop(self) -> None:
+        route = {"source_sha256": "abc"}
+        item = _item(2)
+        item["question"]["images"] = [
+            {"id": "img_local", "role": "stem",
+             "uri": "/static/pending/pimg_local.png"}]
+        captured: dict = {}
+
+        def save(_item, document, _batch_id, _origin, _failure=None, *, assets=None):
+            captured["document"] = document
+            captured["assets"] = list(assets or [])
+            return True
+
+        outcome = {
+            "ok": True, "markdown": self.MARKDOWN,
+            "images": {self.VENN: self.PNG, self.WATERMARK: self.PNG},
+            "layout": [
+                {"path": self.VENN, "page_idx": 0,
+                 "bbox": [0.05, 0.32, 0.45, 0.66]},
+                {"path": self.WATERMARK, "page_idx": 0,
+                 "bbox": [0.86, 0.40, 0.96, 0.60]},
+            ],
+        }
+        with mock.patch.object(mineru_extract, "extract_batch",
+                               return_value=[outcome]), \
+                mock.patch.object(recognize_shared, "save_back", side_effect=save), \
+                mock.patch.object(whole_anchor, "_stem_blacklisted",
+                                  return_value=False), \
+                mock.patch.object(mineru_whole, "region_anchors", return_value={}):
+            result = await mineru_whole._run_whole(
+                "B-900", [item], [0], _binding(), route, None,
+                {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
+        self.assertTrue(result["ok"], result)
+        document = captured["document"]
+        # 本地整题对照图在前，云端题干图在后；水印图不登记。
+        self.assertEqual([row["id"] for row in document["images"]],
+                         ["img_local", "img_fig_stem_2_0"])
+        self.assertEqual(document["images"][0]["uri"],
+                         "/static/pending/pimg_local.png")
+        self.assertIn("![](asset://img_fig_stem_2_0)", document["stem"])
+        self.assertNotIn("@@JZOIMG", document["stem"])
+        self.assertEqual([asset["id"] for asset in captured["assets"]],
+                         ["img_fig_stem_2_0"])
 
 
 class WholeFailureTest(unittest.IsolatedAsyncioTestCase):
@@ -224,7 +334,7 @@ class WholeRunTest(unittest.IsolatedAsyncioTestCase):
             seen.append(list(files))
             return [{"ok": True, "markdown": self.MARKDOWN, "detail": "ok"}]
 
-        def save(item, document, _batch_id, origin, _failure=None) -> bool:
+        def save(item, document, _batch_id, origin, _failure=None, **_kwargs) -> bool:
             saved.append((item["id"], origin))
             self.assertFalse(document["stem"][:1].isdigit(), "题号不进题干")
             return True

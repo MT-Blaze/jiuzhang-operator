@@ -242,20 +242,6 @@ class FourEntrancesTest(unittest.TestCase):
         self._settle_dedupe_threads()
         self._assert_collapsed(item["id"], "重切")
 
-    def test_04_answer_backfill_collapses(self) -> None:
-        """整卷回填：answer_backfill.backfill 回写池子这条真路。"""
-        from app.core.ingest import answer_backfill
-
-        batch_id = self._batch()
-        item = self._place_broken_row(batch_id, answer=False)
-        route: dict = {}
-        answer_backfill.backfill(
-            batch_id, [item],
-            {"lines_by_page": {"2": [{"text": "3. A"}]}}, route)
-        self._settle_dedupe_threads()
-        self._assert_collapsed(item["id"], "整卷回填")
-        self.assertTrue(route.get("failures"), "回填应留下过程记录（证明真跑了）")
-
 
 _EXAM_SOURCE_DRIVER = r"""
 const fs = require("fs");

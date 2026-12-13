@@ -153,7 +153,7 @@ class HostEntryTest(unittest.TestCase):
 
     def test_01_all_entries_converge(self) -> None:
         expected = (r"已知 $x\in\mathbf{R}$，且 $f(x)=\begin{cases}"
-                    r"2x+1, & x\leqslant2 \\ f(x-1), & x>2\end{cases}$")
+                    r"2x+1, & x\leqslant2 \\ f(x-1), & x\gt2\end{cases}$")
         self.assertEqual(normalize_latex(self.SOURCE), expected)
         self.assertEqual(clean_dirty_latex(self.SOURCE)["text"], expected)
         self.assertEqual(latex_norm.clean(self.SOURCE)["text"], expected)
@@ -322,6 +322,84 @@ class ComplementTest(unittest.TestCase):
         piecewise = r"$f(x)=\left\{\begin{aligned}a,x>0\\ b,x\le0\end{aligned}\right.$"
         self.assertEqual(notation_norm.normalize_complement(piecewise), piecewise)
 
+    def test_07_word_letter_variants_become_complement(self) -> None:
+        r"""Word 字符设置把 ∁ 渲染成 o/O/Q，MinerU 照读成 \check{\mathrm{o}} 等。"""
+        pairs = (
+            (r"$\check{\mathrm{o}}_{\mathrm{R}}(A\bigcap B)\bigcap(A\bigcup B)$",
+             r"$\complement_{\mathrm{R}}(A\cap B)\cap(A\cup B)$"),
+            (r"$\check{\mathrm{o}}_{\mathrm{R}}(A\cup B)$",
+             r"$\complement_{\mathrm{R}}(A\cup B)$"),
+            (r"$\check{o}_{R}(A\cap B)$",
+             r"$\complement_{R}(A\cap B)$"),
+            (r"$\check{\mathrm O}_{U} B$", r"$\complement_{U} B$"),
+            (r"$\check Q_{R} B$", r"$\complement_{R} B$"),
+            (r"$\check{\mathrm{o}}_{\mathbf{R}}(A\cap B)$",
+             r"$\complement_{\mathbf{R}}(A\cap B)$"),
+            (r"$\check{o}_U B$", r"$\complement_{U} B$"),
+            (r"$\breve{\mathrm{o}}_{\mathrm{R}}(A\cap B)$",
+             r"$\complement_{\mathrm{R}}(A\cap B)$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_08_word_letter_variants_idempotent_and_scoped(self) -> None:
+        source = (r"$\check{\mathrm{o}}_{\mathrm{R}}(A\bigcap B)"
+                  r"\bigcap(A\bigcup B)$")
+        once = notation_norm.normalize(source)
+        self.assertEqual(notation_norm.normalize(once), once)
+        scoped = notation_norm.normalize_complement(source)
+        self.assertNotIn(r"\check", scoped)
+        self.assertEqual(notation_norm.normalize(scoped), once)
+        self.assertNotIn(r"\check", once)
+
+    def test_09_normal_check_usage_is_untouched(self) -> None:
+        r"""正常重音/向量写法不误伤；拿不准的 o/O/Q 也不动。"""
+        sources = (
+            r"$\check{x}$",
+            r"$\check{\mathrm{v}}$",
+            r"$\check{\mathrm{o}}x$",
+            r"$\check{\mathrm{o}}$",
+            r"$\check{o}$",
+            r"$\text{\check{o}}$",
+            r"$\check{\partial x}$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+
+class BigSetOperatorTest(unittest.TestCase):
+    r"""二元交并的 \bigcap/\bigcup 收敛成 \cap/\cup；带上下限的 N 元写法不动。"""
+
+    def test_01_binary_contexts_become_cap_cup(self) -> None:
+        pairs = (
+            (r"$A\bigcap B$", r"$A\cap B$"),
+            (r"$A \bigcup B$", r"$A \cup B$"),
+            (r"$(A\bigcap B)\bigcap(A\bigcup B)$",
+             r"$(A\cap B)\cap(A\cup B)$"),
+            (r"$(-\infty,0)\bigcup(4,+\infty)$",
+             r"$(-\infty,0)\cup(4,+\infty)$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_02_limits_and_unary_usage_are_untouched(self) -> None:
+        sources = (
+            r"$\bigcap_{i=1}^{n} A_i$",
+            r"$\bigcup_{k=1}^{n} B_k$",
+            r"$\bigcup\limits_{k=1}^{n} B_k$",
+            r"$\bigcap\nolimits_{i=1}^{n} A_i$",
+            r"$\bigcap \mathcal{F}$",
+            r"$x \in \bigcup \mathcal{F}$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_03_idempotent(self) -> None:
+        source = r"$(A\bigcap B)\bigcup C$"
+        once = notation_norm.normalize(source)
+        self.assertEqual(once, r"$(A\cap B)\cup C$")
+        self.assertEqual(notation_norm.normalize(once), once)
+
 
 class ComplementHostEntryTest(unittest.TestCase):
     """宿主写库、清洗、查重入口都走同一条补集口径。"""
@@ -401,6 +479,12 @@ class ComplementRealPoolTest(unittest.TestCase):
             r"$M \cup$ ( $\partial_{U} N$ )",
             r"$M \cup$ ( $\complement_{U} N$ )",
         ),
+        (
+            "p_03770112088bab1dd16d8fc9",
+            r"$\check{\mathrm{o}}_{\mathrm{R}}(A\bigcap B)"
+            r"\bigcap(A\bigcup B)$",
+            r"$\complement_{\mathrm{R}}(A\cap B)\cap(A\cup B)$",
+        ),
     )
 
     def test_01_real_pool_samples(self) -> None:
@@ -421,6 +505,10 @@ class SplitSpanTest(unittest.TestCase):
     FIXED = r"$\left\{x\mid x>1\text{或}x<-\dfrac{1}{a}\right\}$"
     BARE_BROKEN = r"${x\mid x>1$ 或 $x<-\dfrac{1}{a}}$"
     BARE_FIXED = r"$\{x\mid x>1\text{或}x<-\dfrac{1}{a}\}$"
+    # 宿主入口在结构修好之后还会按记号标准把数学段内的裸 >/< 收成
+    # \gt/\lt；notation_norm 只管结构，两者预期分开写。
+    HOST_FIXED = r"$\left\{x\mid x\gt1\text{或}x\lt-\dfrac{1}{a}\right\}$"
+    HOST_BARE_FIXED = r"$\{x\mid x\gt1\text{或}x\lt-\dfrac{1}{a}\}$"
 
     # 真题解析原文（原样搬运，字符串内嵌，不读用户库）
     SOLUTION = "\n\n".join((
@@ -442,13 +530,13 @@ class SplitSpanTest(unittest.TestCase):
 
     def test_01_real_solution_two_splits_are_merged(self) -> None:
         out = normalize_latex(self.SOLUTION)
-        self.assertIn(r"③当 a<-1，解集为 " + self.FIXED + r" .", out)
-        self.assertIn(r"当 a<-1，不等式的解集为 " + self.BARE_FIXED + r" ，", out)
+        self.assertIn(r"③当 a<-1，解集为 " + self.HOST_FIXED + r" .", out)
+        self.assertIn(r"当 a<-1，不等式的解集为 " + self.HOST_BARE_FIXED + r" ，", out)
         self.assertNotIn(r"$x>1$ 或 $x<-", out)
         self.assertNotIn(r"\text{或}\text{或}", out)
-        # 本来就好的两行一个字都不许动。
+        # 本来就好的两行结构一个字都不许动（符号收口由宿主入口单独负责）。
         for line in (self.SOLUTION.split("\n\n")[5], self.SOLUTION.split("\n\n")[10]):
-            self.assertIn(line, out)
+            self.assertEqual(notation_norm.normalize(line), line)
 
     def test_02_counter_examples_are_untouched(self) -> None:
         r"""配对的、两段各自配对的、单边定界、\text{} 里有 $ 的，一律不动。"""
@@ -493,9 +581,9 @@ class SplitSpanTest(unittest.TestCase):
                          [issue["code"] for issue in sanity_check(fixed)])
 
     def test_06_host_entries_converge_and_rule_is_reported(self) -> None:
-        self.assertEqual(normalize_latex(self.BROKEN), self.FIXED)
-        self.assertEqual(clean_dirty_latex(self.BROKEN)["text"], self.FIXED)
-        self.assertEqual(latex_norm.clean(self.BROKEN)["text"], self.FIXED)
+        self.assertEqual(normalize_latex(self.BROKEN), self.HOST_FIXED)
+        self.assertEqual(clean_dirty_latex(self.BROKEN)["text"], self.HOST_FIXED)
+        self.assertEqual(latex_norm.clean(self.BROKEN)["text"], self.HOST_FIXED)
         self.assertIn("delimiter_split", latex_norm.clean(self.BROKEN)["rules"])
         self.assertIn("delimiter_split",
                       latex_compare.normalize_for_compare(self.BROKEN)["rules"])

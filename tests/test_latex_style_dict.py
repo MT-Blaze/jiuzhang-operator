@@ -140,7 +140,7 @@ class TokenizingSafetyTest(unittest.TestCase):
 
     def test_03_cases_and_array_are_not_swapped(self) -> None:
         source = r"$\begin{cases}x>0\\y<0\end{cases}$"
-        self.assertEqual(write(source), r"$\begin{cases}x>0\\y<0\end{cases}$")
+        self.assertEqual(write(source), r"$\begin{cases}x\gt0\\y\lt0\end{cases}$")
         self.assertNotIn("array", write(source))
         self.assertEqual(write(r"$\begin{tabular}{cc}甲&乙\end{tabular}$"),
                          r"$\begin{tabular}{cc}甲&乙\end{tabular}$")
@@ -351,9 +351,8 @@ class HostChainTest(unittest.TestCase):
 class CompareEntryTest(unittest.TestCase):
     """比对入口 ``latex_compare``：拆裸数字 ``$`` 与写路同口径（台账第 57 条）。
 
-    冻结模块 ``latex_style_dict`` 的台账基线是 506 行（旧文件只记录、不判红）：
-    本次方向对齐净增 0 行，现 509 行（另 3 行是空集注释）。拆包入口住外面；
-    这里只钉行为等价，行数由 ``wc -l`` 核，不设护栏测试。
+    冻结台账老文件 ``latex_style_dict`` 的基线是 506 行（行数随功能调整、只记录不判红）：
+    方向对齐净增 0 行，台账外只钉行为等价；行数由 ``wc -l`` 核，不设护栏测试。
     """
 
     def test_01_bare_number_dollar_unwrapped_before_compare(self) -> None:

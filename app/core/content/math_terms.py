@@ -20,6 +20,10 @@ _OPEN = {"(": ")", "[": "]", "{": "}"}
 _CLOSE = frozenset(_OPEN.values())
 _TERM_EXTRA = frozenset("_^{}'′")
 _COORD_EXTRA = frozenset("+-*/.^_'{}")
+# 区间：左右括号可以不同，内部只允许两个简单端点；∞/希腊字母按数学端点处理。
+_INTERVAL_OPEN = {"(": ")", "[": "]"}
+_INTERVAL_CLOSE = frozenset(")]")
+_INTERVAL_EXTRA = frozenset("+-*/.^_'{}∞")
 # 坐标源文本里的全角括号/逗号/数字先经 NFKC 折回半角，再按同一口径识别。
 _COORD_OPEN = {"(": ")", "（": "）"}
 # 公式末尾的句读：留在公式外，正文里用全角。
@@ -118,6 +122,60 @@ def is_bare_coordinate(text: str) -> bool:
     return normalize_coordinate(text) is not None
 
 
+def _is_interval_part(part: str) -> bool:
+    """区间端点：非空、无空白、无中文，只由数字/字母/∞ 与常见数学符号组成。"""
+    if not part or any(char.isspace() for char in part):
+        return False
+    if part.count("{") != part.count("}"):
+        return False
+    has_value = False
+    for char in part:
+        if "\u4e00" <= char <= "\u9fff":
+            return False
+        if char.isalnum() or char in _INTERVAL_EXTRA:
+            has_value = has_value or char.isalnum() or char == "∞"
+            continue
+        return False
+    return has_value
+
+
+def _is_ascii_interval(text: str) -> bool:
+    """半角口径的裸区间判定：外层是 ``()`` / ``[]`` 混搭，内部恰好两个端点。"""
+    core = text.strip()
+    if len(core) < 5 or core[0] not in _INTERVAL_OPEN:
+        return False
+    if core[-1] not in _INTERVAL_CLOSE:
+        return False
+    inner = core[1:-1]
+    if any(char in "()[]" for char in inner):
+        return False
+    if "$" in inner or "\\" in inner:
+        return False
+    if not any(char.isdigit() or char == "∞" for char in inner):
+        return False
+    parts = _parts(inner)
+    if not parts or len(parts) != 2:
+        return False
+    return all(_is_interval_part(part) for part in parts)
+
+
+def normalize_interval(text: str) -> str | None:
+    """把区间源文本规范成半角 ``(0,1]`` / ``[0,+∞)``；不是区间返回 None。
+
+    全角括号、全角逗号、Unicode 负号先经 NFKC/替换折回半角；纯数字区间也认，
+    例如 ``(0,1]``。认不准（多于两个端点、含中文或反斜杠）一律不动。
+    """
+    if not isinstance(text, str):
+        return None
+    folded = unicodedata.normalize("NFKC", text).strip().replace("−", "-")
+    return folded if _is_ascii_interval(folded) else None
+
+
+def is_bare_interval(text: str) -> bool:
+    """整段是否为一个裸区间。"""
+    return normalize_interval(text) is not None
+
+
 def _looks_mathy(parts: list[str]) -> bool:
     """整组并列项是否值得成式：有下标/上标/数字等信号，或全是单字母。
 
@@ -194,5 +252,30 @@ def wrap_coordinates(text: str) -> str:
     return "".join(pieces)
 
 
+def interval_spans(text: str) -> list[tuple[int, int]]:
+    """普通文本里裸区间的 (起, 止) 列表；全角/半角、左右括号混搭都认。"""
+    spans: list[tuple[int, int]] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        start = next((pos for pos in range(index, length)
+                      if text[pos] in ("(", "（", "[", "【")), -1)
+        if start < 0:
+            break
+        close = ")" if text[start] in ("(", "（") else "]"
+        end = next((pos for pos in range(start + 1, length)
+                    if text[pos] in (close, ")", "）", "]", "】")), -1)
+        if end < 0:
+            break
+        candidate = text[start:end + 1]
+        if normalize_interval(candidate):
+            spans.append((start, end + 1))
+            index = end + 1
+        else:
+            index = start + 1
+    return spans
+
+
 __all__ = ["is_bare_coordinate", "normalize_coordinate", "split_sentence_tail",
-           "split_parallel", "coordinate_spans", "wrap_coordinates"]
+           "split_parallel", "coordinate_spans", "wrap_coordinates",
+           "is_bare_interval", "normalize_interval", "interval_spans"]

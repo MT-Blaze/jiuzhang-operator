@@ -116,6 +116,26 @@ class SectionHeadStripTest(unittest.TestCase):
         self.assertNotIn("填空题：本题共", out["text"])
         self.assertTrue(out["text"].startswith("12. "))
 
+    def test_09_short_title_variants_and_full_width_spaces(self) -> None:
+        cases = (("一、单项选择", "single_choice"),
+                 ("二、多项选择", "multiple_choice"),
+                 ("三、不定项选择", "multiple_choice"),
+                 ("四、单选", "single_choice"),
+                 ("五、多选", "multiple_choice"),
+                 ("六、填空", "fill_blank"),
+                 ("七、解答", "solution"),
+                 ("八、证明", "proof"))
+        for head, expected in cases:
+            with self.subTest(head=head):
+                stripped = question_text.strip_section_heads(
+                    head + "：本题共 2 小题，每小题 5 分.\n1. 已知 $x=1$")
+                self.assertEqual(stripped["kind"], expected)
+                self.assertEqual(stripped["text"], "1. 已知 $x=1$")
+        full_width = question_text.strip_section_heads(
+            "\u3000一、\u3000单项选择题\u3000：本题共 2 小题.\n1. 甲")
+        self.assertEqual(full_width["kind"], "single_choice")
+        self.assertEqual(full_width["text"], "1. 甲")
+
 
 class FillBlankSlotTest(unittest.TestCase):
     """填空题补作答位：只补「一个都没有」的填空，别的题型一条都不动。"""
@@ -212,6 +232,65 @@ class IngestTypeFromTitleTest(_NeedsPlugin):
         document = intake_text._document("已知 $x=1$，求 $x^{2}$ 的值", [], "", 0)
         self.assertEqual(document["type"], "solution")
         self.assertEqual(document["stem"], "已知 $x=1$，求 $x^{2}$ 的值")
+
+    def test_04_section_choice_is_authoritative_over_answer_letters(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        options = [{"key": key, "content": key} for key in ("A", "B", "C", "D")]
+        warnings: list[str] = []
+        document = intake_text._document(
+            "1. 已知 $x=1$，则（ ）", options, "BC", 0,
+            warnings=warnings, section="single_choice")
+        self.assertEqual(document["type"], "single_choice")
+        self.assertNotIn("answer", document, "单选收到两个字母必须拒绝写入")
+        self.assertTrue(any("单选题答案必须恰好 1 个" in note for note in warnings))
+
+        warnings = []
+        document = intake_text._document(
+            "2. 已知 $x=1$，则（ ）", options, "B", 0,
+            warnings=warnings, section="multiple_choice")
+        self.assertEqual(document["type"], "multiple_choice")
+        self.assertNotIn("answer", document, "多选只收到一个字母必须拒绝写入")
+        self.assertTrue(any("多选题答案必须是 2–8 个" in note for note in warnings))
+
+    def test_05_section_title_wins_even_when_options_are_missing(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        warnings: list[str] = []
+        document = intake_text._document(
+            "9. 下列说法正确的是（ ）", [], "", 0,
+            warnings=warnings, section="multiple_choice")
+        self.assertEqual(document["type"], "multiple_choice")
+        self.assertNotIn("answer", document)
+        self.assertTrue(any("没有解析出选项" in note for note in warnings))
+
+    def test_06_no_section_falls_back_to_structure(self) -> None:
+        from app.core.ingest.intake import text as intake_text
+
+        options = [{"key": key, "content": key} for key in ("A", "B", "C", "D")]
+        single = intake_text._document("1. 已知 $x=1$（ ）", options, "B", 0)
+        self.assertEqual(single["type"], "single_choice")
+        self.assertEqual(single["answer"]["final"], "B")
+        multi = intake_text._document("2. 已知 $x=1$（ ）", options, "BC", 0)
+        self.assertEqual(multi["type"], "multiple_choice")
+        self.assertEqual(multi["answer"]["final"], "BC")
+
+    def test_07_section_title_between_questions_leaves_previous_stem(self) -> None:
+        """文本/Word 链路：两题之间的大题标题只带题型，不粘进上一题题干。"""
+        from app.core.ingest.intake import text as intake_text
+
+        text = ("1. 甲题\nA. 1\nB. 2\n"
+                "一、单项选择题：本题共 2 小题，每小题 5 分.\n"
+                "2. 乙题\nA. 3\nB. 4\n"
+                "二、填空题：本题共 1 小题，每小题 5 分.\n"
+                "3. 丙题填 ____\n")
+        documents, _warnings = intake_text.build_documents(text)
+        self.assertEqual([doc["type"] for doc in documents],
+                         ["single_choice", "single_choice", "fill_blank"])
+        for document in documents:
+            self.assertNotIn("单项选择题", document["stem"])
+            self.assertNotIn("填空题", document["stem"])
+            self.assertNotIn("本题共", document["stem"])
 
 
 if __name__ == "__main__":

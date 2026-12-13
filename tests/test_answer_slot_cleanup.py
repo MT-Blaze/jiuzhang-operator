@@ -22,11 +22,14 @@ class AnswerSlotTest(unittest.TestCase):
         out = question_text.clean_answer_slot("故选\\paren（  ）", "单选")
         self.assertEqual(out["text"], "故选\\paren")
 
-    def test_multi_appends_marker_once(self) -> None:
+    def test_multi_marker_is_removed(self) -> None:
         out = question_text.clean_answer_slot("下列正确的是（ ）", "多选")
-        self.assertEqual(out["text"], "下列正确的是（多选）\\paren")
+        self.assertEqual(out["text"], "下列正确的是\\paren")
         again = question_text.clean_answer_slot(out["text"], "multiple_choice")
         self.assertEqual(again["text"], out["text"])
+        out = question_text.clean_answer_slot("（多选）下列正确的是（ ）", "multiple_choice")
+        self.assertEqual(out["text"], "下列正确的是\\paren")
+        self.assertNotIn("多选", out["text"])
 
     def test_fill_blank_slots(self) -> None:
         out = question_text.clean_answer_slot("方程的解是 ＿＿＿＿＿", "fill_blank")
@@ -149,6 +152,38 @@ class TrailingSlotDedupeTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(
                     question_text.clean_answer_slot(stem, kind)["text"], stem)
+
+class SolutionBreakTest(unittest.TestCase):
+    def test_period_and_semicolon_break_lines(self) -> None:
+        text = "由题意得 $x=1$。代入得 $y=2$；故答案为 $3$。"
+        out = question_text.break_solution_sentences(text)
+        self.assertEqual(out["text"],
+                         "由题意得 $x=1$。\n代入得 $y=2$；\n故答案为 $3$。")
+
+    def test_summary_starts_new_line(self) -> None:
+        text = "前两步成立，综上，原式得证。"
+        out = question_text.break_solution_sentences(text)
+        self.assertEqual(out["text"], "前两步成立，\n综上，原式得证。")
+
+    def test_math_and_latex_groups_are_not_split(self) -> None:
+        text = "计算 $a。b$ 与 $\\text{甲。乙}$。完成。"
+        out = question_text.break_solution_sentences(text)
+        self.assertEqual(out["text"], "计算 $a。b$ 与 $\\text{甲。乙}$。\n完成。")
+
+    def test_idempotent(self) -> None:
+        text = "第一句。第二句；综上，结论成立。"
+        first = question_text.break_solution_sentences(text)
+        second = question_text.break_solution_sentences(first["text"])
+        self.assertEqual(second["text"], first["text"])
+        self.assertFalse(second["changed"])
+
+    def test_only_solution_label_breaks(self) -> None:
+        text = "第一句。第二句。"
+        stem = question_text.clean_recognized_text(text, "", "题干")
+        solution = question_text.clean_recognized_text(text, "", "解析")
+        self.assertEqual(stem["text"], text)
+        self.assertEqual(solution["text"], "第一句。\n第二句。")
+
 
 class MergeWrappedLinesTest(unittest.TestCase):
     def test_joins_wrapped_lines(self) -> None:
