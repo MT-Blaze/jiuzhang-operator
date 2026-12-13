@@ -2,7 +2,7 @@
 
 真机框选与像素落点由浏览器探针取证；这里钉住可静态判定的部分：
 
-- 入口只有一颗：源码栏头部 ``#edAddIllustration``，逻辑住在独立模块
+- 入口只有一颗：源码栏右上角悬浮工具条里的 ``#edAddIllustration``，逻辑住在独立模块
   ``ui_illustration.js``（整块可下架，不污染三栏与切图台）；
 - 画板复用切图台底层（取图 / 坐标 / 裁像素），拖框后**保留选框**，
   双击才确认，Esc 取消；确认上传仍走宿主 ``asset.upload``；
@@ -48,13 +48,15 @@ def function_body(name: str) -> str:
 
 
 class IllustrationEntryTest(unittest.TestCase):
-    def test_01_button_sits_at_the_source_pane_head(self) -> None:
+    def test_01_button_floats_at_source_pane_top_right(self) -> None:
         head = HTML[HTML.index('id="edPaneSource"'):HTML.index('id="edPaneRender"')]
-        self.assertIn('id="edAddIllustration"', head, "【添加配图】必须住在源码栏头部")
+        self.assertIn('class="ed-src-floattools"', head, "工具条必须悬浮在代码区右上角")
+        self.assertNotIn('class="ed-pane-head', head, "原独立头部行已删除，不再占一行高度")
+        self.assertIn('id="edAddIllustration"', head, "【添加配图】必须住在源码栏工具条里")
         self.assertIn("添加配图", head)
-        self.assertNotIn('id="edSourceHint"', head, "提示文字已撤，工具条从最左侧起步")
-        # 头部现在两颗：【添加配图】与悬浮画板的【重新切题】，各司其职。
-        self.assertEqual(head.count("<button"), 2, "源码栏头部只留配图与重新切题两颗钮")
+        self.assertNotIn('id="edSourceHint"', head, "提示文字已撤，工具条从右端起排")
+        # 工具条现在两颗：【添加配图】与悬浮画板的【重新切题】，各司其职。
+        self.assertEqual(head.count("<button"), 2, "源码栏工具条只留配图与重新切题两颗钮")
 
     def test_02_module_is_loaded_and_wired(self) -> None:
         self.assertIn('<script src="ui_illustration.js"></script>', HTML)

@@ -250,16 +250,18 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
 
         军令 #27 例外：画布右栏那只收集筐要能点开系统选文件框，
         所以画布里只许有**一只隐藏的** ``<input type="file">``，不许有第二个。
-        双引擎例外：收集筐上方只许有版面 / 识别两个下拉框，其余下拉一律判不合格。
+        双引擎例外：收集筐上方只许有版面 / 识别两个引擎下拉框，
+        外加同排的解析池并发档（1/2/4/8）一只，其余下拉一律判不合格。
         """
         canvas = canvas_only(read("index.html"))
         # 双栏 API 配置弹窗必须住在画布：辅助栏整宽只有 300px，塞两栏就成了两根压扁的柴。
         # 它平时 hidden、只在老师点【API 配置】时出现，与剔除重复弹窗同一个口径——
         # 不在「画布内容区不许有表单控件」这条禁令的射程内。
         plain = canvas[:canvas.index('id="epAiConfigModal"')] + canvas[canvas.index('id="edToast"'):]
-        self.assertEqual(plain.count("<select"), 2, "画布内只许有版面 / 识别两个下拉框")
+        self.assertEqual(plain.count("<select"), 3, "画布内只许有版面 / 识别两个引擎下拉 + 一只并发档")
         self.assertIn('id="edLayoutEngine"', plain)
         self.assertIn('id="edRecognizeEngine"', plain)
+        self.assertIn('id="edParseWorkers"', plain)
         self.assertEqual(plain.count("<input"), 1, "画布内只许剩收集筐那一只隐藏的选文件 input")
         at = plain.index("<input")
         tag = plain[at:plain.index(">", at)]
@@ -279,8 +281,9 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
         self.assertIn('aria-label="LaTeX 源码"', html)
         self.assertNotIn("题干源码", html, "旧版只给题干一栏，v2 中栏必须是全量源码")
         self.assertNotIn("exam-zh 全量源码", js, "源码栏不再挂每题冗言，只留可编辑整段源码")
-        self.assertIn('class="ed-pane-head ed-src-tools"', html,
-                      "源码栏头部是左对齐工具条，后续按钮往右追加")
+        self.assertIn('class="ed-src-floattools"', html,
+                      "源码栏工具条悬浮在代码区右上角，不再单独占一行")
+        self.assertNotIn('class="ed-pane-head', html, "各栏顶部标签头整行删除")
         self.assertIn("area.value = item.source;", js)
         self.assertIn("var parsed = parseExamSource(item.source);", js)
 
@@ -358,7 +361,8 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
         js = read("plugin.js")
         self.assertNotIn("PAGE_W", js)
         self.assertNotIn("PAGE_H", js)
-        self.assertIn("<em>按内容实际高度</em>", read("index.html"))
+        # 2026-12-13 布局压缩：头部整行（含这句说明文字）删除，渲染高度机制不变。
+        self.assertNotIn("按内容实际高度", read("index.html"))
 
     def test_10_progress_and_metrics_are_probe_visible(self) -> None:
         js = read("plugin.js")
@@ -395,7 +399,7 @@ class EditorTopBarAndAlignmentTest(unittest.TestCase):
             self.assertIn('class="ed-sr"', canvas[max(0, at - 60):at], f"{node_id} 必须 sr-only")
         # 画布上方一根毛的按钮都不留：返回列表已搬进辅助栏顶部死锁区。
         # 画布内只许剩收集筐的【🚀 开始解析】、批次列表右上角的【模型配置】【API 配置】、
-        # 源码栏头部的【添加配图】与【重新切题】——各是建批次、任务配置、模型就绪体检、
+        # 源码栏右上角悬浮工具条里的【添加配图】与【重新切题】——各是建批次、任务配置、模型就绪体检、
         # 插配图、重切原卷的唯一入口。纸面预览已整块移除（2026-12-04 用户拍板）。
         # 一键剔除弹窗的按钮不算工具条：它平时 hidden，只在老师点「剔除重复」后出现。
         plain_canvas = (canvas[:canvas.index('id="epBatchPurgeModal"')]
@@ -413,12 +417,12 @@ class EditorTopBarAndAlignmentTest(unittest.TestCase):
         self.assertNotIn('id="edBatchBar"', canvas, "二屏抬头大横条已彻底删除")
         self.assertIn('id="edBasketGo"', canvas)
 
-    def test_03_three_heads_share_one_pixel_line(self) -> None:
+    def test_03_pane_heads_are_removed_so_bodies_start_at_the_top(self) -> None:
+        """2026-12-13 布局压缩：三栏顶部的 32px 标签头整行删除，正文直接贴顶。"""
+        html = read("index.html")
         css = read("plugin.css")
-        head = rule_body(css, ".ed-pane-head")
-        self.assertIn("height: 32px", head, "三栏头部必须是同一固定高度")
-        self.assertIn("flex: 0 0 32px", head)
-        self.assertIn("align-items: center", head)
+        self.assertNotIn('class="ed-pane-head', html, "各栏顶部标签头整行删除")
+        self.assertNotIn(".ed-pane-head", css, "头部样式随 DOM 一起撤除，不留占位高度")
         for selector in (".ed-col-image {", ".ed-workbench {"):
             self.assertIn("border-top: 1px solid var(--line-strong)",
                           rule_body(css, selector), f"{selector.strip()} 缺顶框线")
@@ -1347,11 +1351,12 @@ class EditorBatchTest(unittest.TestCase):
         # 批量条不许把表单控件带进画布（<button> 不算表单输入控件；
         # 收集筐那只隐藏的选文件 input 是军令 #27 唯一例外）。
         # 双栏 API 配置窗与剔除重复弹窗一样平时 hidden、点按钮才出现，不算画布内容区。
-        # 收集筐上方那两只引擎下拉是本轮唯一的例外：版面引擎 + 识别引擎，一左一右。
+        # 收集筐上方那两只引擎下拉 ＋ 同排的解析池并发档是本轮唯一例外。
         plain = canvas[:canvas.index('id="epAiConfigModal"')] + canvas[canvas.index('id="edToast"'):]
-        self.assertEqual(plain.count("<select"), 2, "画布内只许有版面 / 识别两个下拉框")
+        self.assertEqual(plain.count("<select"), 3, "画布内只许有版面 / 识别两个引擎下拉 + 一只并发档")
         self.assertIn('id="edLayoutEngine"', plain)
         self.assertIn('id="edRecognizeEngine"', plain)
+        self.assertIn('id="edParseWorkers"', plain)
         self.assertEqual(plain.count("<input"), 1)
         # 批量提交整体退场：三颗审核钮才是唯一出口
         for gone in ("edSaveAll", "edPoolStash"):

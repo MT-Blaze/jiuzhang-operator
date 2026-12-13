@@ -68,14 +68,14 @@ FAIL_CODE = "dedupe_scan_bank_unavailable"
 CARD_KEYS = {
     "batch_id", "label", "created_at", "updated_at", "source_backup", "source_name",
     "meta", "approved_count", "total", "pending_count", "done",
-    "page_only", "scan_batch", "page_count", "parse_started_at",
+    "page_only", "scan_batch", "page_count", "parse_started_at", "queued",
 }
 CARD_TYPES = {
     "batch_id": str, "label": str, "created_at": str, "updated_at": str,
     "source_backup": str, "source_name": str, "meta": dict,
     "approved_count": int, "total": int, "pending_count": int, "done": bool,
     "page_only": bool, "scan_batch": bool, "page_count": int,
-    "parse_started_at": str,
+    "parse_started_at": str, "queued": bool,
 }
 
 STEM_A = "初查口径题甲：已知 $f(x)=x^2-5x+6$，求它的零点个数（　　）。"
@@ -566,7 +566,9 @@ class CardCompatTest(DedupeScanCase):
     def test_05c_routes_are_wired_to_those_two_cards(self) -> None:
         """判据 5 的接线守卫：本模块不起 uvicorn，用源码锚点说明两处入口即上面两处。"""
         api = (PLUGIN_SOURCE_DIR / "org.jiuzhang.editor" / "backend" / "api" / "pending.py").read_text(encoding="utf-8")
-        self.assertIn("return service.batch_list()", api)
+        self.assertIn("service.batch_list()", api)
+        # 批次卡片顺带回解析池运行时档位（降档后前端据此标记），锚点跟着新接线走。
+        self.assertIn('result["parse_workers"] = ingest_adaptive.WORKERS.status()', api)
         self.assertIn("return service.save_draft(", api)
         self.assertIn('origin=str(payload.get("origin") or "")', api)
 

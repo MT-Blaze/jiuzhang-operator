@@ -185,6 +185,32 @@ class BadFeatureTest(unittest.TestCase):
             8: ["连续空选项"], 9: ["掉变量句式"]})
 
 
+class PlaceholderCauseTest(unittest.TestCase):
+    """坏题账里两种占位要分得开：回填被拒 vs MinerU 原文没这题。"""
+
+    REPORT = {"total": 1, "bad": 1, "rate": 1.0,
+              "bad_indexes": [0], "reasons": {0: ["空题干"]}}
+    ITEMS = [{"question": {
+        "stem": "（自动切题：原卷第 3 页第 11 题，请对照题图录入题干与答案）",
+        "source": {"question_no": "11"}}}]
+
+    def _cause(self, code: str) -> str:
+        route = {"failures": [{"step": "识别·MinerU（整卷）",
+                               "code": code, "question_no": 11}]}
+        payload = ingest_route._stats_payload(self.REPORT, self.ITEMS, route)
+        ref = payload["bad_refs"][0]
+        self.assertEqual(ref["reasons"], ["空题干"])
+        return str(ref.get("cause") or "")
+
+    def test_01_rejected_backfill_and_missing_text_have_distinct_causes(self) -> None:
+        self.assertEqual(self._cause("whole_backfill_rejected"), "backfill_rejected")
+        self.assertEqual(self._cause("whole_not_recognized"), "mineru_missing")
+
+    def test_02_no_failure_keeps_reason_without_cause(self) -> None:
+        payload = ingest_route._stats_payload(self.REPORT, self.ITEMS)
+        self.assertNotIn("cause", payload["bad_refs"][0])
+
+
 class StatLogTest(unittest.TestCase):
     def test_stat_line_is_exactly_one_silent_line(self) -> None:
         docs = [clean_doc(index) for index in range(8)] + [
@@ -414,17 +440,24 @@ class EngineUiContractTest(unittest.TestCase):
         head = head[:head.index('class="ed-batches-body"')]
         self.assertIn('id="edLayoutEngine"', head)
         self.assertIn('id="edRecognizeEngine"', head)
+        self.assertIn('id="edParseWorkers"', head)
         self.assertLess(head.index('id="edLayoutEngine"'),
                         head.index('id="edRecognizeEngine"'),
                         "左版面、右识别")
         self.assertLess(head.index('id="edRecognizeEngine"'),
+                        head.index('id="edParseWorkers"'),
+                        "并发档跟着识别引擎排在右侧")
+        self.assertLess(head.index('id="edParseWorkers"'),
                         head.index('class="ed-batches-actions"'),
-                        "两个下拉都排在配置按钮左侧")
+                        "引擎与并发档都排在配置按钮左侧")
         engines = head[head.index('class="ed-basket-engines"'):]
         engines = engines[:engines.index('class="ed-batches-actions"')]
-        self.assertEqual(engines.count("<option"), 2,
-                         "静态只留「自动」；就绪条目由宿主 registry 动态注入")
+        self.assertEqual(engines.count("<option"), 6,
+                         "两个引擎下拉静态只留「自动」；并发下拉固定 1/2/4/8 四档")
         self.assertIn('<option value="auto"', engines)
+        self.assertIn('<option value="1" selected', engines)
+        for workers in ("2", "4", "8"):
+            self.assertIn('<option value="%s"' % workers, engines)
         self.assertGreaterEqual(engines.count("title="), 2,
                                 "每个下拉选项都要有原生 title 提示")
         # 单源 registry：配置页取清单灌下拉，ui_intake 不再硬编码引擎名单。

@@ -85,6 +85,94 @@ class SplitBoundaryTest(unittest.TestCase):
         self.assertEqual([number for number, _ in mineru_whole.split_markdown(text)], [1])
 
 
+class InlineOptionGlueTest(unittest.TestCase):
+    """B-002 第 11 题：MinerU 把 C 项标签紧贴在 B 项末尾（``最小值为1C.``）。
+
+    窄修复只补一个空格：整行凑齐 A→B→C→D 连续链才处理；公式内部、
+    LaTeX 命令名与已正常分隔的文本一个字都不改。
+    """
+
+    # 与批次 B-002 route_json.whole_markdown 里第 11 题原块逐字一致。
+    REAL_Q11 = (
+        "11. 数学家，近代数学奠基者之一，享有“数学王子”的称号，他和阿基米德，牛顿并列为"
+        "世界三大数学家，用其名字命名的“高斯函数”为：对于实数 $x$ ，符号 $[x]$ 表示不超过"
+        " $x$ 的最大整数，则 $y = [x]$ 称为高斯函数，例如 $[\\mathrm{e}] = 2$ ，"
+        " $[-1.8] = -2$ ，定义函数 $f(x) = x - [x]$ ，则下列说法正确的是（）"
+        "A. 函数 $f(x)$ 无最大值 B. 函数 $f(x)$ 的最小值为1C. 函数 $f(x)$ 在 $(-2, -1)$ 上递增 "
+        "D. $f(x + 1) = f(x)$")
+
+    def test_01_real_line_is_restored_and_parses_four_options(self) -> None:
+        document, refs = whole_anchor.document_of_with_images(
+            self.REAL_Q11, 11, "multiple_choice")
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(document["type"], "multiple_choice")
+        self.assertEqual(refs, {})
+        self.assertIn("最小值为1", document["options"][1]["content"])
+        self.assertIn("上递增", document["options"][2]["content"])
+        self.assertNotIn("C.", document["options"][1]["content"])
+
+    def test_02_text_only_entry_also_restores(self) -> None:
+        document = whole_anchor.document_of(self.REAL_Q11, 11, "multiple_choice")
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+
+    def test_03_only_glued_label_gets_one_space(self) -> None:
+        self.assertEqual(
+            whole_anchor._restore_inline_option_gaps("A. 1 B. 2 3C. 3 D. 4"),
+            "A. 1 B. 2 3 C. 3 D. 4")
+
+    def test_04_properly_separated_text_is_untouched(self) -> None:
+        source = "A. 1 B. 2 C. 3 D. 4"
+        self.assertEqual(whole_anchor._restore_inline_option_gaps(source), source)
+
+    def test_05_formula_internal_letters_are_untouched(self) -> None:
+        source = "A. 1 B. $x=2C.$ C. 3 D. 4"
+        self.assertEqual(whole_anchor._restore_inline_option_gaps(source), source)
+
+    def test_06_incomplete_chain_is_not_guessed(self) -> None:
+        for source in ("A. 1 B. 2 3C. 3", "A. 1 B. 2 ABC. 3 D. 4"):
+            self.assertEqual(whole_anchor._restore_inline_option_gaps(source), source)
+
+    def test_07_later_lines_use_absolute_offsets(self) -> None:
+        source = "题干第一行\nA. 1 B. 2 3C. 3 D. 4"
+        self.assertEqual(whole_anchor._restore_inline_option_gaps(source),
+                         "题干第一行\nA. 1 B. 2 3 C. 3 D. 4")
+
+
+class RealGluedOptionBackfillTest(unittest.IsolatedAsyncioTestCase):
+    """真实行走完整回填：第 11 题不再被契约拒收成占位壳。"""
+
+    async def test_whole_run_fills_q11_with_four_options(self) -> None:
+        captured: dict = {}
+
+        def save_back(_item, document, _batch_id, origin, _failure=None,
+                      **_kwargs) -> bool:
+            captured["document"] = document
+            captured["origin"] = origin
+            return True
+
+        item = {"id": "p11", "page_no": 3,
+                "question": {"stem": "（自动切题：原卷第 3 页第 11 题）",
+                             "source": {"question_no": "11"}}}
+        with mock.patch.object(mineru_extract, "extract_batch",
+                               return_value=[{"ok": True,
+                                              "markdown": "## 二、多选题\n"
+                                                          + InlineOptionGlueTest.REAL_Q11 + "\n"}]), \
+                mock.patch.object(whole_anchor, "region_anchors", return_value={}), \
+                mock.patch.object(mineru_whole.ai_usage, "record"), \
+                mock.patch.object(recognize_shared, "save_back", side_effect=save_back):
+            result = await mineru_whole._run_whole(
+                "B-002", [item], [0], _binding(), {}, None,
+                {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["filled"], 1)
+        self.assertEqual(captured["origin"], "ingest.mineru")
+        self.assertEqual([option["key"] for option in captured["document"]["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(captured["document"]["type"], "multiple_choice")
+
+
 class WholeBlockDocumentTest(unittest.TestCase):
     """整卷块 → 契约题目：一个字的正文都不丢，(2) 问跟着 (1) 走。"""
 

@@ -229,6 +229,10 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("整卷认出第 4 题，本地漏切",
                       entries[(mineru_whole.MISSING_STEP, "warn")])
         self.assertIn("没认出第 3 题", entries[(mineru_whole.WHOLE_STEP, "error")])
+        missing = next(entry for entry in route["failures"]
+                       if entry.get("code") == "whole_not_recognized")
+        self.assertEqual(missing["question_no"], 3)
+        self.assertIn("MinerU 原文缺这一题", missing["reason"])
 
 
 class StemImageBackfillTest(unittest.IsolatedAsyncioTestCase):

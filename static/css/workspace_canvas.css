@@ -89,6 +89,14 @@ html.ws-dragging * {
   background: var(--card);
 }
 
+/* 页签栏上下收窄（2026-12-13 布局压缩）：两端开关跟着页签一起变矮。
+   只在本条页签栏里收，基础 .ws-rail-toggle 的 44px 触控规格原样保留。 */
+.ws-tabs-wrap .ws-rail-toggle {
+  width: 30px;
+  height: 28px;
+  border-radius: 6px;
+}
+
 .ws-tabs {
   display: flex;
   align-items: flex-end;
@@ -96,7 +104,7 @@ html.ws-dragging * {
   /* 中间整段交给页签，右端开关才会被推到最右；页签自身从左边排起 */
   flex: 1 1 auto;
   min-width: 0;
-  padding: 6px 0 0;
+  padding: 2px 0 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -105,17 +113,17 @@ html.ws-dragging * {
 .ws-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: none;
-  min-height: 36px;
-  padding: 6px 10px 6px 12px;
+  min-height: 26px;
+  padding: 2px 8px 2px 10px;
   border: 1px solid var(--line);
   border-bottom: none;
-  border-radius: 8px 8px 0 0;
+  border-radius: 6px 6px 0 0;
   background: var(--paper-deep);
   color: var(--faint);
   font-family: inherit;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -141,7 +149,7 @@ html.ws-dragging * {
 }
 
 .ws-tab-state {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   color: var(--faint);
 }
 
@@ -149,13 +157,13 @@ html.ws-dragging * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--faint);
-  font-size: 1rem;
+  font-size: 0.9rem;
   line-height: 1;
   cursor: pointer;
 }

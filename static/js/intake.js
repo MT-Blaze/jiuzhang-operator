@@ -205,6 +205,9 @@
       layout_engine: layoutEngine,
       recognize_engine: recognizeEngine
     };
+    // 解析池并发档：只认 1/2/4/8，缺省不带（后端默认 1，老调用方行为不变）。
+    var parseWorkers = Number(opts.parse_workers);
+    if ([1, 2, 4, 8].indexOf(parseWorkers) >= 0) body.parse_workers = parseWorkers;
     var globalsHint = readGlobals();
     if (globalsHint) body.globals = globalsHint;
     return serialize(function () {

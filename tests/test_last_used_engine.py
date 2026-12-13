@@ -164,14 +164,25 @@ class RecognizeGroupingTest(unittest.TestCase):
         self.assertIn("识别已回到自动分流", paint)
 
     def test_static_selects_still_auto_only(self) -> None:
-        # 2026-12-07：下拉搬进批次标题行，静态契约（两个下拉、只有「自动」）不变。
+        # 2026-12-07：下拉搬进批次标题行，静态契约（两个引擎下拉、只有「自动」）不变；
+        # 同排的并发档 1/2/4/8 是固定四档，不归 registry 动态注入。
         head = HTML[HTML.index('class="ed-batches-head"'):]
         head = head[:head.index('class="ed-batches-body"')]
         self.assertIn('id="edLayoutEngine"', head)
         self.assertIn('id="edRecognizeEngine"', head)
         engines = head[head.index('class="ed-basket-engines"'):]
         engines = engines[:engines.index('class="ed-batches-actions"')]
-        self.assertEqual(engines.count("<option"), 2,
-                         "静态只留自动；分组与就绪条目由 paintEngineOptions 动态注入")
+
+        def options_of(select_id: str) -> int:
+            body = engines[engines.index('id="%s"' % select_id):]
+            body = body[:body.index("</select>")]
+            return body.count("<option")
+
+        self.assertEqual(options_of("edLayoutEngine"), 1,
+                         "版面下拉静态只留自动；分组与就绪条目由 paintEngineOptions 动态注入")
+        self.assertEqual(options_of("edRecognizeEngine"), 1,
+                         "识别下拉静态只留自动；分组与就绪条目由 paintEngineOptions 动态注入")
+        self.assertEqual(options_of("edParseWorkers"), 4,
+                         "并发档固定 1/2/4/8 四档")
 
 

@@ -181,6 +181,9 @@ class SaveBackFailureDetailTest(unittest.IsolatedAsyncioTestCase):
         failure = [entry for entry in route["failures"]
                    if entry["step"] == mineru_whole.WHOLE_STEP][0]
         self.assertIn("池子写入被拒", failure["reason"])
+        self.assertIn("MinerU 已认出", failure["reason"])
+        self.assertEqual(failure["code"], "whole_backfill_rejected")
+        self.assertEqual(failure["question_no"], 1)
         self.assertIn("QuestionValidationError", failure["detail"])
         self.assertIn("answer.kind", failure["detail"])
         self.assertIn("只收 text/expression/proof", failure["detail"])

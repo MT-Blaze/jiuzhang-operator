@@ -69,12 +69,16 @@
       var layoutEngine = textValue(payload, "layout_engine", 16) || "auto";
       var recognizeEngine = textValue(payload, "recognize_engine", 16)
         || textValue(payload, "channel", 16) || "auto";
+      // 解析池并发档只认 1/2/4/8；缺省或越界回 1（老插件不带这个字段，行为不变）。
+      var parseWorkers = Number(payload.parse_workers);
+      if ([1, 2, 4, 8].indexOf(parseWorkers) < 0) parseWorkers = 1;
       // 引擎名单单源后端 normalize_engine＋registry 闸口：relay 不再二次白名单，
       // 新值（rapidocr_fast/cloud_vision）与旧别名原样递进去，乱填值由后端归一回 auto。
       intake.ingestEntries(prepared, {
         silent: true,
         layout_engine: layoutEngine,
-        recognize_engine: recognizeEngine
+        recognize_engine: recognizeEngine,
+        parse_workers: parseWorkers
       }).then(function (result) {
         emitPendingUpdated("ingest", (result && result.saved_ids) || [], result);
         done(result);

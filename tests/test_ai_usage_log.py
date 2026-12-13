@@ -244,6 +244,63 @@ class ProviderRecordTest(unittest.TestCase):
             lines[0].endswith("openai-compatible @ gateway.test · 旧注册表回退"), lines[0])
 
 
+class VolumeTallyTest(unittest.TestCase):
+    """整卷 token 汇总：按套卷各开一份账，输入含缓存，Mock/MinerU 不计。"""
+
+    def tearDown(self) -> None:
+        ai_usage.clear_tally()
+        ai_usage.clear_sink()
+
+    def test_01_accumulates_input_output_and_cache(self) -> None:
+        tally = ai_usage.begin_tally()
+        ai_usage.record("ocr", "m", {
+            "prompt_tokens": 100, "completion_tokens": 20,
+            "prompt_cache_hit_tokens": 60, "prompt_cache_miss_tokens": 40,
+        })
+        ai_usage.record("answer_page", "m", {
+            "prompt_tokens": 50, "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 30},
+        })
+        # MinerU 按页计额度、Mock 未真实调用：两者都不进 token 账。
+        ai_usage.record("mineru", "m", None)
+        ai_usage.record("ocr", "mock", None, mock=True)
+        snapshot = ai_usage.tally_snapshot(tally)
+        self.assertEqual(snapshot["calls"], 2)
+        self.assertEqual(snapshot["prompt_tokens"], 150)
+        self.assertEqual(snapshot["completion_tokens"], 30)
+        self.assertEqual(snapshot["total_tokens"], 180)
+        self.assertEqual(snapshot["cache_hit_tokens"], 90)
+        self.assertEqual(snapshot["cache_miss_tokens"], 60)
+        self.assertEqual(snapshot["usage_unknown_calls"], 0)
+        self.assertEqual(snapshot["cache_unknown_calls"], 0)
+
+    def test_02_unknown_usage_stays_none_not_zero(self) -> None:
+        tally = ai_usage.begin_tally()
+        ai_usage.record("ocr", "m", None, error="AI API error 500: boom")
+        snapshot = ai_usage.tally_snapshot(tally)
+        self.assertEqual(snapshot["calls"], 1)
+        self.assertIsNone(snapshot["prompt_tokens"])
+        self.assertIsNone(snapshot["completion_tokens"])
+        self.assertIsNone(snapshot["total_tokens"])
+        self.assertEqual(snapshot["usage_unknown_calls"], 1)
+        self.assertEqual(snapshot["cache_unknown_calls"], 1)
+
+    def test_03_each_job_gets_its_own_tally(self) -> None:
+        first = ai_usage.begin_tally()
+        ai_usage.record("ocr", "m", {"prompt_tokens": 100, "completion_tokens": 20})
+        second = ai_usage.begin_tally()
+        ai_usage.record("ocr", "m", {"prompt_tokens": 50, "completion_tokens": 10})
+        self.assertEqual(ai_usage.tally_snapshot(first)["total_tokens"], 120)
+        self.assertEqual(ai_usage.tally_snapshot(second)["total_tokens"], 60)
+
+    def test_04_no_calls_reports_zero_for_structured_stats(self) -> None:
+        snapshot = ai_usage.tally_snapshot(ai_usage.begin_tally())
+        self.assertEqual(snapshot["calls"], 0)
+        self.assertEqual(snapshot["prompt_tokens"], 0)
+        self.assertEqual(snapshot["completion_tokens"], 0)
+        self.assertEqual(snapshot["total_tokens"], 0)
+
+
 class RouteChannelTest(unittest.TestCase):
     """前台接口把行放进响应 ai_log，宿主 replyHost 才落得了底栏。"""
 
