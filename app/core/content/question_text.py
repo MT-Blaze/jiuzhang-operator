@@ -235,6 +235,48 @@ FILLIN = blank_slots.FILLIN
 _PAREN_TOKEN = re.compile(blank_slots.PAREN_TOKEN)
 _MULTI_MARK_RE = re.compile(r"[（(]\s*多选\s*[）)]")
 
+# 题干末尾的图片块：Markdown 图片 / HTML img / 识别占位（``@@JZOIMG<n>@@``）。
+# 旧链路曾把图片误包成 ``$![](path)$``，这里一并剥掉定界符。图片块必须留在
+# 作答位之后，且与正文之间用空行隔开（独占一行）。
+_IMAGE_BLOCK_SRC = (
+    r"!\[[^\]]*\]\(\s*[^)\s][^)]*\)"
+    r"|<img\b[^>]*>"
+    r"|@@JZOIMG\d+@@"
+)
+_TAIL_PUNCT = r"[ \t\u3000\xa0$。．.；;：:！!？?…，,、]"
+_TRAILING_IMAGE_RE = re.compile(
+    rf"(?:[ \t]*\n)*[ \t]*(?:\$[ \t]*(?P<wrapped>{_IMAGE_BLOCK_SRC})[ \t]*\$"
+    rf"|(?P<bare>{_IMAGE_BLOCK_SRC}))[ \t]*"
+    rf"(?P<paren>{blank_slots.PAREN_TOKEN})?"
+    rf"{_TAIL_PUNCT}*\Z",
+    re.I,
+)
+
+
+def _split_trailing_image_blocks(text: str) -> tuple[str, list[str]]:
+    """把题干末尾的图片块与正文切开，返回 ``(正文, [图片引用])``。
+
+    图片块可被 ``$...$`` 误包（旧数据）；返回的引用一律是裸 Markdown 形式。
+    只认独占行（前面至少一个换行）的图，正文里的行内图不拆。
+    """
+    core = str(text or "").rstrip()
+    blocks: list[str] = []
+    while True:
+        match = _TRAILING_IMAGE_RE.search(core)
+        if match is None:
+            return core, blocks
+        blocks.insert(0, match.group("wrapped") or match.group("bare"))
+        core = core[:match.start()].rstrip()
+
+
+def _join_trailing_image_blocks(core: str, blocks: list[str]) -> str:
+    """正文 + 空行 + 图片块：图片块永远独占一行，且排在作答位之后。"""
+    if not blocks:
+        return core
+    body = str(core or "").rstrip()
+    joined = "\n\n".join(blocks)
+    return body + "\n\n" + joined if body else joined
+
 # 卷面大题标题的识别与剥离住在同目录兄弟文件 section_head.py（2026-12-08）：
 # 标题只用来定题型，剥掉的文字绝不留在题干里。识别出口与落库收口共用这一份。
 
@@ -285,6 +327,15 @@ def _choice_slot(text: str, multi: bool) -> str:
     """
     del multi  # 入参保留给调用方兼容；多选标记不再写进题干。
     text = _MULTI_MARK_RE.sub("", text)
+    core, image_blocks = _split_trailing_image_blocks(text)
+    if image_blocks:
+        # 末尾带图块时，图块会挡住「末尾连续作答位」的判读：原卷手绘空括号
+        # （``(\quad)``）和图块后面的 ``\paren`` 会被当成两处。这里统一收口到
+        # 图块之前：手绘空括号让位给 ``\paren``，图片块独占一行排在作答位之后。
+        core = _PAREN_TOKEN.sub("", core).rstrip()
+        core = blank_slots.strip_trailing_hand_slots(core)
+        return _join_trailing_image_blocks(core + PAREN, image_blocks)
+    text = core
     text = blank_slots.remove(text, blank_slots.CHOICE_KINDS).rstrip()
     text, tail = blank_slots.collapse_trailing_slots(text)
     text = text.rstrip()
@@ -339,11 +390,22 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
         # 整段只有一条大题标题：剥完就是空串，契约不收。原样留着（配图还在），
         # 等人工重新识别——绝不把题干清空。
         head_only = is_section_head(cleaned)
-        cleaned, _slot = blank_slots.collapse_trailing_slots(cleaned)
-        kind = str(document.get("type") or "").strip()
+        kind = _kind_of(document.get("type"))
         if not kind and section["kind"]:
             kind = section["kind"]
             document["type"] = kind
+        core, image_blocks = _split_trailing_image_blocks(cleaned)
+        if image_blocks and kind in ("single_choice", "multiple_choice"):
+            # 图块挡在作答位与正文之间：统一收口到图块之前，只留 \paren，
+            # 图片块独占一行排在后面（与 clean_answer_slot/_choice_slot 同口径）。
+            core = _PAREN_TOKEN.sub("", core).rstrip()
+            core = blank_slots.strip_trailing_hand_slots(core)
+            cleaned = _join_trailing_image_blocks(core + PAREN, image_blocks)
+        elif image_blocks:
+            core, _slot = blank_slots.collapse_trailing_slots(core)
+            cleaned = _join_trailing_image_blocks(core, image_blocks)
+        else:
+            cleaned, _slot = blank_slots.collapse_trailing_slots(cleaned)
         if kind == "fill_blank" and not head_only:
             # 填空题的作答横线可能整根丢掉（识别把 ______ 甩到下一题块）。
             # 题干里一个作答位都没有才补一个 \fillin；已有 \fillin / \paren /

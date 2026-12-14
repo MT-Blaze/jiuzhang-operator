@@ -25,6 +25,10 @@ from app.core.ingest.recognize import vlm_local
 
 ENDPOINT = {"base_url": "http://127.0.0.1:43210", "token": "tok"}
 
+# 表格样本：两行两列，单元格里带行内公式（与云端识别同一形状）。
+TABLE_HTML = ("<table><tr><td>分组</td><td>频数 $f_i$</td></tr>"
+              "<tr><td>$[0,10)$</td><td>12</td></tr></table>")
+
 
 def _item(pid: str = "p_test0001") -> dict:
     return {"id": pid, "page_no": 1,
@@ -59,6 +63,12 @@ class PromptContractTest(unittest.TestCase):
     def test_formula_prompt_is_bare_latex(self) -> None:
         self.assertIn("不要包 $ 或 $$", vlm_local.FORMULA_PROMPT)
         self.assertIn(r"\square", vlm_local.FORMULA_PROMPT)
+
+    def test_question_prompt_pins_the_table_contract(self) -> None:
+        prompt = vlm_local.QUESTION_PROMPT
+        for token in ("表格写法", "<table><tr><td>", "不要用 Markdown 竖线表",
+                      r"不要写 \begin{tabular}", "每行单元格个数保持一致", "合并单元格"):
+            self.assertIn(token, prompt)
 
     def test_single_question_wait_is_900_seconds(self) -> None:
         self.assertEqual(vlm_local.VLM_LOCAL_WAIT_SECONDS, 900.0)
@@ -159,6 +169,31 @@ class RecognizeImageTest(unittest.TestCase):
         self.assertEqual(outcome["code"], "TYPE_NEEDS_REVIEW")
         self.assertTrue(outcome["needs_review"])
         self.assertNotIn("question", outcome)
+
+    def test_html_table_becomes_tabular_and_is_not_wrapped_in_math(self) -> None:
+        """本地 VLM 的表：先换 tabular，再躲开记号归一的 $…$ 包裹。"""
+        payload = wire.dumps({
+            "type": "solution",
+            "stem": "统计如下：\n" + TABLE_HTML + "\n求平均数。",
+            "options": [],
+            "answer": "12",
+            "solution": "见下表\n" + TABLE_HTML + "\n得 12。",
+            "question_no": "3",
+            "difficulty": "L2",
+        }, ensure_ascii=False)
+        with mock.patch.object(vlm_local, "_chat",
+                               return_value={"ok": True, "text": payload}):
+            outcome = vlm_local.recognize_image(b"png", ENDPOINT)
+        self.assertTrue(outcome["ok"], outcome)
+        question = outcome["question"]
+        for field in (question["stem"], question["solution"]):
+            self.assertNotIn("<table", field)
+            self.assertIn(r"\begin{tabular}", field)
+            self.assertIn(r"\end{tabular}", field)
+            self.assertNotIn(r"$\begin{tabular}", field, "整个 tabular 不许被包成公式")
+            self.assertNotIn(r"\end{tabular}$", field, "\\end{tabular} 不许被单独包成公式")
+        self.assertIn("分组 & 频数", question["stem"])
+        self.assertIn("$[0,10)$ & 12", question["stem"])
 
 
 class RunTest(unittest.IsolatedAsyncioTestCase):

@@ -140,6 +140,23 @@ class TrailingSlotTest(unittest.TestCase):
         self.assertEqual(blank_slots.trailing_filled_paren(r"则 $m = (\qquad)$"), -1)
         self.assertEqual(blank_slots.trailing_filled_paren(r"则 $m = $f(x)$"), -1)
 
+    def test_strip_trailing_hand_slots_keeps_math_delimiter(self) -> None:
+        r"""摘手绘空括号只吃括号本体：公式定界符 ``$`` 和句读必须留在原地。"""
+        cases = [
+            (r"则 $m = (\quad)$", r"则 $m = $"),
+            (r"则 $m = (\quad)(\quad)$", r"则 $m = $"),
+            (r"则 $m = (\quad)$。", r"则 $m = $。"),
+            (r"则 $m = \left(\qquad\right)$", r"则 $m = $"),
+            # 括号里有内容（(1,2)）是题面，不是作答位。
+            (r"则 $m = (1,2)$", r"则 $m = (1,2)$"),
+            (r"则 $m = $f(x)$", r"则 $m = $f(x)$"),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(blank_slots.strip_trailing_hand_slots(source), expected)
+                self.assertEqual(
+                    blank_slots.strip_trailing_hand_slots(expected), expected)
+
 class SameSourceTest(unittest.TestCase):
     """数空与清洗同源：改写后 ``\\fillin`` 的个数必须等于数出来的空数。"""
 

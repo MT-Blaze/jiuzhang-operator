@@ -29,7 +29,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
     sys.path.insert(0, str(ROOT))
     from tests import editor_v2_support  # noqa: F401
 
-from app.core.ingest.render import regions, twoup  # noqa: E402
+from app.core.ingest.render import cross, regions, twoup  # noqa: E402
 
 PAGE_WIDTH = 1000.0
 PAGE_HEIGHT = 800.0
@@ -254,6 +254,39 @@ class RegionVerticalClampTestCase(unittest.TestCase):
         ]
         out = regions._clamp_vertical(boxes)
         self.assertEqual(out[0]["h"], 300.0)
+
+
+class NumberAfterDotSpaceTestCase(unittest.TestCase):
+    """题号点后先空格再正文（哈三中 Q6「6． 2 ( ) 2」）也必须成题头。
+
+    旧口径 ``[.．、]\\s*(?!\\d)`` 先把空格吃掉、再用后一位字符判数字，导致这种
+    写法整题消失；改成 ``[.．、](?!\\d)\\s*`` 后，小数碎片仍被拒。
+    """
+
+    def test_head_with_space_after_dot_is_recognized(self) -> None:
+        self.assertTrue(regions._PDF_HEAD.match("6． 2 ( ) 2"))
+        self.assertTrue(regions._PDF_EMBEDDED_HEAD.search("设 x。6． 2 ( ) 2"))
+        self.assertTrue(regions._EMBEDDED_HEAD_ALL.search("设 x。6． 2 ( ) 2"))
+
+    def test_decimal_fragments_are_still_rejected(self) -> None:
+        for line in ("1.5 已知", "10.5 已知", "3.16×10"):
+            self.assertIsNone(regions._PDF_HEAD.match(line), line)
+            self.assertIsNone(regions._PDF_EMBEDDED_HEAD.search("。 " + line), line)
+
+    def test_cross_page_first_line_is_the_new_question(self) -> None:
+        # 跨页判断与题头共用 _PDF_HEAD：页 2 首行是第 6 题，不并入上一页末题。
+        self.assertTrue(cross._boundary_text("6． 2 ( ) 2"))
+        self.assertFalse(cross._boundary_text("2 ( ) 2 是上一题的续行"))
+
+    def test_chain_keeps_number_after_dot_space(self) -> None:
+        lines = [
+            _line("5．题五", 700.0),
+            _line("6． 2 ( ) 2", 640.0),
+            _line("7．题七", 580.0),
+        ]
+        out = regions._question_regions(
+            lines, PAGE_WIDTH, PAGE_HEIGHT, PIXEL_WIDTH, PIXEL_HEIGHT)
+        self.assertEqual(_numbers(out), [5, 6, 7])
 
 
 if __name__ == "__main__":

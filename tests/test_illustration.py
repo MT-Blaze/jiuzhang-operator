@@ -76,6 +76,20 @@ class IllustrationEntryTest(unittest.TestCase):
         self.assertIn(".ed-pane-insert-illustration", CSS)
         self.assertIn(".ed-illustration-canvas", CSS)
         self.assertIn("cursor: crosshair", CSS, "画板必须是十字准心")
+        # 2026-12-13：画板改成遮罩上的一张浮纸：白底、无边框、轻阴影、可横向拖动。
+        self.assertIn(".ed-il-mask", CSS)
+        paper = CSS[CSS.index(".ed-il-paper {"):]
+        paper = paper[:paper.index("}")]
+        self.assertIn("position: absolute", paper)
+        self.assertIn("top: 16px", paper)
+        self.assertIn("bottom: 16px", paper)
+        self.assertIn("width: min(820px, calc(100vw - 32px))", paper)
+        self.assertIn("translateX(calc(-50% + var(--ed-il-dx, 0px)))", paper)
+        self.assertIn("background: #fff", paper)
+        self.assertIn("border: 0", paper)
+        self.assertIn("box-shadow: 0 18px 60px", paper)
+        self.assertIn("cursor: grab", CSS[CSS.index(".ed-il-head {"):],
+                      "标题条可拖动")
 
 
 class IllustrationBoardTest(unittest.TestCase):
@@ -104,11 +118,21 @@ class IllustrationBoardTest(unittest.TestCase):
         self.assertIn('event.key !== "Escape"', body)
         self.assertIn("closeBoard()", body)
 
-    def test_05_close_restores_the_original_image(self) -> None:
+    def test_05_close_restores_the_page_and_the_focus(self) -> None:
         body = function_body("closeBoard")
-        self.assertIn("session.img.hidden = false", body)
-        self.assertIn("session.box.hidden = false", body)
+        self.assertIn("session.shell.mask.parentNode.removeChild(session.shell.mask)", body,
+                      "收摊必须把整张浮纸从遮罩上摘掉")
+        self.assertIn("unlockPage(session)", body, "页面滚动锁要解开")
+        self.assertIn('hostCall("stage.overlay", { on: false })', body,
+                      "宿主的浮层遮罩也要跟着关")
+        self.assertIn("session.prevFocus.focus()", body, "焦点要还给点按钮前的位置")
+        self.assertNotIn("session.img.hidden", body, "原图栏已下架，不再有 img 要还原")
         self.assertNotIn("autoBoxes", body, "绿框已整个下架，收起画板不再有第三样东西要还原")
+        # 拖动与分区滚轮：只改 --ed-il-dx，滚轮只喂画板自己的正文滚动区。
+        self.assertIn("function bindPaperDrag(", JS)
+        self.assertIn("--ed-il-dx", JS)
+        self.assertIn("function bindWheel(", JS)
+        self.assertIn("body.scrollTop += delta", function_body("bindWheel"))
 
 
 class IllustrationInsertTest(unittest.TestCase):

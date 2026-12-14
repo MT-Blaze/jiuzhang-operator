@@ -114,8 +114,26 @@ class JoinAnswerTest(unittest.TestCase):
         plan = answer_join.plan(items, [{"no": 1, "answer": "C"}], warnings)
         answer_join.apply(items, plan, warnings)
         self.assertEqual(plan["writes"], [])
-        self.assertEqual(plan["rejected"][0]["reason"], "答案字母 C 不在选项里")
+        self.assertEqual(plan["rejected"][0]["reason"],
+                         "选项疑似缺 C，请核对原题选项（答案字母 C 不在选项里）")
         self.assertNotIn("answer", items[0]["question"])
+
+    def test_letter_not_in_options_points_at_missing_option(self) -> None:
+        # 选项只有 A–B 时答案带 C：拒收理由要能定位到「选项疑似缺 C」。
+        items = [_item(1, letters="AB")]
+        warnings: list[str] = []
+        plan = answer_join.plan(items, [{"no": 1, "answer": "C"}], warnings)
+        self.assertIn("选项疑似缺 C", plan["rejected"][0]["reason"])
+
+    def test_multiple_choice_abd_with_full_options_is_accepted(self) -> None:
+        # B-013 第 12 题回归：选项 A–D 齐全时，多选 ABD 必须写入 choice_keys。
+        items = [_item(12, kind="multiple_choice")]
+        warnings: list[str] = []
+        plan = answer_join.plan(items, [{"no": 12, "answer": "ABD"}], warnings)
+        answer_join.apply(items, plan, warnings)
+        self.assertEqual(plan["rejected"], [])
+        self.assertEqual(items[0]["question"]["answer"]["choice_keys"], ["A", "B", "D"])
+        self.assertEqual(items[0]["question"]["answer"]["final"], "ABD")
 
     def test_single_choice_with_two_letters_is_rejected(self) -> None:
         items = [_item(1)]

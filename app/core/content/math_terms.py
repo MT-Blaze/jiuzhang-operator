@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Iterator
 
@@ -276,6 +277,234 @@ def interval_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# ---------------------------------------------------------------------------
+# 数学段归一与裸露集合识别
+#
+# - Unicode 上标（``2⁵``/``2ⁿ``）折成 LaTeX ``^{...}``；
+# - 公式段里的裸集合花括号 ``T={1,2,3}`` 补转义为 ``T=\\{1,2,3\\}``，
+#   命令参数/脚本组（``\frac{1}{2}``、``x^{2}``、``\text{...}``）不动；
+# - 普通文本里裸露的集合字面量 ``{1,2,3}``/``{1}`` 给 (起, 止) 供上层包 ``$...$``。
+# ---------------------------------------------------------------------------
+_SUPERSCRIPTS = {
+    "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
+    "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "⁺": "+", "⁻": "-", "⁼": "=", "⁽": "(", "⁾": ")",
+    "ⁿ": "n", "ⁱ": "i",
+}
+_SUPER_GROUP = re.compile(
+    "[" + "".join(re.escape(char) for char in _SUPERSCRIPTS) + "]+")
+_TEXT_GROUP_RE = re.compile(r"\\text\s*\{[^{}]*\}")
+_SET_ASCII = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+_SET_MATH_SYMBOLS = frozenset(
+    "+-−*/=<>!|:'._^(),[]"
+    "≤≥≠≈∈∉∋⊆⊂⊇⊃∩∪∖∁∅∞…√×÷π"
+    "αβγδεζηθικλμνξοπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ")
+_SET_OPERATORS = frozenset(
+    "+-−*/=<>!|:^_()[]≤≥≠≈∈∉∋⊆⊂⊇⊃∩∪∖∁∅∞…√×÷π")
+_BRACE_BLOCKERS = frozenset("\\^_}]")
+_SINGLE_TERM = re.compile(
+    r"[A-Za-z\u0370-\u03ff](?:[_^](?:x|[A-Za-z0-9]))?$")
+
+
+def _convert_superscripts(text: str) -> str:
+    return _SUPER_GROUP.sub(
+        lambda match: "^{" + "".join(
+            _SUPERSCRIPTS[char] for char in match.group(0)) + "}",
+        text)
+
+
+def normalize_superscripts(text: str) -> str:
+    """把 Unicode 上标字符折成 LaTeX ``^{...}``；``\\text{...}`` 内与已折内容不动。"""
+    if not isinstance(text, str) or not text or not _SUPER_GROUP.search(text):
+        return text
+    pieces: list[str] = []
+    cursor = 0
+    for match in _TEXT_GROUP_RE.finditer(text):
+        pieces.append(_convert_superscripts(text[cursor:match.start()]))
+        pieces.append(match.group(0))
+        cursor = match.end()
+    pieces.append(_convert_superscripts(text[cursor:]))
+    return "".join(pieces)
+
+
+def _matching_group(text: str, start: int) -> int | None:
+    """``text[start]`` 为 ``{`` 时返回配对 ``}`` 之后的下标；不平衡返回 None。"""
+    if start >= len(text) or text[start] != "{":
+        return None
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
+def _strip_script_groups(inner: str) -> str | None:
+    """验证副本里把 ``^{...}``/``_{...}`` 脚本组折成单原子，避免内层花括号误判。"""
+    pieces: list[str] = []
+    index = 0
+    while index < len(inner):
+        char = inner[index]
+        if char in "^_" and index + 1 < len(inner) and inner[index + 1] == "{":
+            end = _matching_group(inner, index + 1)
+            if end is None:
+                return None
+            body = inner[index + 2:end - 1]
+            if not body or any(
+                    ch in "\\{}$\n\r\t"
+                    or "\u4e00" <= ch <= "\u9fff" for ch in body):
+                return None
+            pieces.append(char + "x")
+            index = end
+            continue
+        pieces.append(char)
+        index += 1
+    return "".join(pieces)
+
+
+def _set_inner_ok(inner: str) -> bool:
+    stripped = inner.strip()
+    if not stripped or len(stripped) > 80:
+        return False
+    if inner.count("(") != inner.count(")") or inner.count("[") != inner.count("]"):
+        return False
+    check = _strip_script_groups(inner)
+    if check is None:
+        return False
+    for char in check:
+        if char in _SUPERSCRIPTS:
+            continue
+        if char in _SET_ASCII or char in _SET_MATH_SYMBOLS or char.isspace():
+            continue
+        return False
+    has_digit = any(char.isdigit() for char in check)
+    has_operator = any(char in _SET_OPERATORS for char in check)
+    if "," not in check:
+        if has_digit or has_operator:
+            return True
+        core = check.strip()
+        return len(core) == 1 and core.isalpha()
+    parts = [part.strip() for part in check.split(",")]
+    if any(not part for part in parts):
+        return False
+    if has_digit or has_operator:
+        return True
+    return all(_SINGLE_TERM.fullmatch(part) for part in parts)
+
+
+def is_set_literal(text: str) -> bool:
+    """整段花括号是否为裸露集合字面量（``{1,2,3}``/``{x|...}``/``{a,b}``）。"""
+    if not isinstance(text, str):
+        return False
+    core = text.strip()
+    if len(core) < 3 or core[0] != "{" or core[-1] != "}":
+        return False
+    return _set_inner_ok(core[1:-1])
+
+
+def normalize_set_literal(text: str) -> str | None:
+    """集合字面量转成公式内转义形式 ``\\{...\\}``；不是集合返回 None。"""
+    if not is_set_literal(text):
+        return None
+    core = text.strip()
+    inner = normalize_superscripts(core[1:-1])
+    return "\\{" + inner + "\\}"
+
+
+def _brace_blocked(text: str, index: int) -> bool:
+    """判断 ``{`` 是否处在命令参数/脚本组/紧贴字母数字的 LaTeX 结构里。"""
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] in " \t\r\n":
+        cursor -= 1
+    if cursor < 0:
+        return False
+    char = text[cursor]
+    if char in _BRACE_BLOCKERS:
+        return True
+    return char.isascii() and char.isalnum()
+
+
+def set_literal_spans(text: str) -> list[tuple[int, int]]:
+    """普通文本里裸露集合字面量的 (起, 止) 列表；命令/脚本组不识别。"""
+    spans: list[tuple[int, int]] = []
+    if not isinstance(text, str) or "{" not in text:
+        return spans
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] != "{":
+            index += 1
+            continue
+        if _brace_blocked(text, index):
+            end = _matching_group(text, index)
+            index = end if end is not None else index + 1
+            continue
+        end = _matching_group(text, index)
+        if end is None:
+            index += 1
+            continue
+        if is_set_literal(text[index:end]):
+            spans.append((index, end))
+            index = end
+            continue
+        index += 1
+    return spans
+
+
+def normalize_set_braces(text: str) -> str:
+    """公式段内把裸集合花括号转义为 ``\\{...\\}``；LaTeX 结构保持原样。"""
+    if not isinstance(text, str) or "{" not in text:
+        return text
+    pieces: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] != "{":
+            pieces.append(text[index])
+            index += 1
+            continue
+        end = _matching_group(text, index)
+        if _brace_blocked(text, index):
+            if end is not None:
+                pieces.append(text[index:end])
+                index = end
+            else:
+                pieces.append(text[index])
+                index += 1
+            continue
+        if end is None:
+            pieces.append(text[index])
+            index += 1
+            continue
+        candidate = text[index:end]
+        if is_set_literal(candidate):
+            pieces.append(normalize_set_literal(candidate) or candidate)
+        else:
+            pieces.append(candidate)
+        index = end
+    return "".join(pieces)
+
+
+def normalize_math_content(text: str) -> str:
+    """公式内容归一：Unicode 上标折 ``^{...}``，裸集合花括号补转义；幂等。"""
+    if not isinstance(text, str) or not text:
+        return text
+    return normalize_set_braces(normalize_superscripts(text))
+
+
 __all__ = ["is_bare_coordinate", "normalize_coordinate", "split_sentence_tail",
            "split_parallel", "coordinate_spans", "wrap_coordinates",
-           "is_bare_interval", "normalize_interval", "interval_spans"]
+           "is_bare_interval", "normalize_interval", "interval_spans",
+           "normalize_superscripts", "is_set_literal", "normalize_set_literal",
+           "set_literal_spans", "normalize_set_braces",
+           "normalize_math_content"]

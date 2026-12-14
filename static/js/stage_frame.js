@@ -105,6 +105,9 @@
     var panel = tab.panel;
     panel.textContent = "";
     panel.classList.remove("ws-plugin-overlay");
+    panel.classList.remove("ws-plugin-portal");
+    panel.style.clipPath = "";
+    tab.portal = null;
 
     var frame = document.createElement("iframe");
     frame.className = "ws-plugin-frame";
@@ -179,6 +182,9 @@
     if (tab.frame && tab.frame.parentNode) tab.frame.parentNode.removeChild(tab.frame);
     tab.frame = null;
     tab.panel.classList.remove("ws-plugin-overlay");
+    tab.panel.classList.remove("ws-plugin-portal");
+    tab.panel.style.clipPath = "";
+    tab.portal = null;
     tab.state = "sleep";
     tab.ready = false;
     if (tab.pending) tab.pending.clear();

@@ -162,6 +162,44 @@ class DetailedBlockTest(unittest.TestCase):
         self.assertNotIn(0, entries)
 
 
+class ChineseBetweenDisplaysTest(unittest.TestCase):
+    """公式之间的中文必须原样保留（B-007 第 6 题）：只守解析链路不吞字。
+
+    该题 MinerU 原文本身缺了「当且仅当 … 时取等号」，本用例喂的是**补全后**
+    的同形文本，确认 ``solutions.parse`` → ``apply_entry`` → ``math_wrap``
+    这一路不会把夹在两个公式之间的中文洗掉，也不会把句中的 ``$a = b$``
+    改写成单独的 ``$$a = b$$`` 行间块。
+    """
+
+    def test_chinese_between_two_display_blocks_is_kept(self) -> None:
+        body = (
+            "6. 已知 $a, b$ 均为正实数，若 $M = a^{3} + b^{3}, N = a^{2}b + ab^{2}$ ，则（）\n"
+            "A. $M < N$ B. $M \\leq N$ C. $M > N$ D. $M \\geq N$\n\n"
+            "【解析】\n\n"
+            "【分析】根据给定条件，作差比较大小.\n\n"
+            "【详解】由 a, b 均为正实数， $M = a^{3} + b^{3}, N = a^{2}b + ab^{2}$ ,\n\n"
+            "得 $M - N = a^3 +b^3 -a^2 b - ab^2 = a^2 (a - b) - b^2 (a - b)"
+            " = (a - b)(a^2 -b^2)$\n\n"
+            "$$\n= (a - b) ^ {2} (a + b) \\geq 0\n$$\n\n"
+            "当且仅当 $a = b$ 时取等号，\n\n"
+            "所以 $M \\geq N$\n\n故选：D\n"
+        )
+        entry = solutions.parse(body, detailed=True)[6]
+        self.assertIn("当且仅当", entry.solution)
+        self.assertIn("时取等号", entry.solution)
+
+        document = {"stem": "题干", "type": "single_choice",
+                    "options": [{"key": key, "content": key} for key in "ABCD"]}
+        warnings: list[str] = []
+        intake_text.apply_entry(document, entry, warnings)
+        solution = document["solution"]
+        self.assertIn("当且仅当", solution)
+        self.assertIn("时取等号", solution)
+        self.assertIn("$a = b$", solution)
+        self.assertNotIn("$$a = b$$", solution)
+        self.assertEqual(solution.count("$$"), 2, solution)
+
+
 class ApplyEntryTest(unittest.TestCase):
     """apply_entry：只填空、冲突不覆盖、解答题不写答案、解析不覆盖。"""
 
@@ -252,8 +290,8 @@ class ApplyEntryTest(unittest.TestCase):
         document = {"stem": "解答题", "type": "solution"}
         intake_text.apply_entry(document, entry, [])
         self.assertEqual(document["answer"], {"kind": "text",
-                                             "content": "(1) x=2；(2) 证明见解析",
-                                             "final": "(1) x=2；(2) 证明见解析"})
+                                             "content": "(1) $x=2$；(2) 证明见解析",
+                                             "final": "(1) $x=2$；(2) 证明见解析"})
         self.assertIn("由题设可得结论", document["solution"])
 
     def test_solution_answer_is_not_written(self) -> None:

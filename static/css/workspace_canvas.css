@@ -270,6 +270,20 @@ html.ws-dragging * {
   background: var(--paper);
 }
 
+/* 顶层 portal（不接管整页）：面板铺满视口但底色透明，clip-path 只露出
+   「原舞台 ＋ 插件浮层」两块轮廓，轮廓之外的左/右/下三区照常可见可点。
+   裁切轮廓由 stage_portal.js 按原舞台与浮层的实时矩形写成内联样式。 */
+.ws-tab-panel.ws-plugin-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: transparent;
+}
+
+.ws-tab-panel.ws-plugin-portal > .ws-plugin-frame {
+  background: transparent;
+}
+
 .ws-frame-note {
   flex: none;
   margin: 0;

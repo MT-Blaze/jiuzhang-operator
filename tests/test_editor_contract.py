@@ -227,23 +227,24 @@ class EditorManifestTest(unittest.TestCase):
 class EditorThreePaneLayoutTest(unittest.TestCase):
     """军令 #23 阶段 1 的验收面：画布里只有三栏，一道假数据能渲染。"""
 
-    def test_01_canvas_has_exactly_three_panes_and_two_splits(self) -> None:
+    def test_01_canvas_has_exactly_two_panes_and_one_split(self) -> None:
         canvas = canvas_only(read("index.html"))
-        # 查重三栏（军令·查重三栏）：审核三栏之外多一只「原题渲染」栏，
-        # 平时 hidden，只在 compare 模式从右侧滑出——静态节点实数因此是 4。
-        self.assertEqual(canvas.count('class="ed-col '), 4, canvas)
-        self.assertEqual(canvas.count('class="ed-split"'), 2, canvas)
+        # 2026-12-13 原图栏下架：审核画布只剩源码 / 渲染两栏；
+        # 查重三栏的「原题渲染」栏仍是一只 hidden 的静态节点，只在 compare 模式滑出。
+        self.assertEqual(canvas.count('class="ed-col '), 3, canvas)
+        self.assertEqual(canvas.count('class="ed-split"'), 1, canvas)
         self.assertIn('id="edPaneOriginal"', canvas, "缺少查重对比的原题渲染栏")
-        for node_id in ("edCols", "edImageBody", "edSourceBody", "edRenderBody",
-                        "edSplitImage", "edSplitSource"):
-            self.assertIn(f'id="{node_id}"', canvas, f"缺少三栏节点 {node_id}")
+        for node_id in ("edCols", "edSourceBody", "edRenderBody", "edSplitSource"):
+            self.assertIn(f'id="{node_id}"', canvas, f"缺少两栏节点 {node_id}")
+        for gone in ("edPaneImage", "edImageBody", "edImageName", "edSplitImage"):
+            self.assertNotIn(f'id="{gone}"', canvas, f"原图栏节点 {gone} 已随原图栏下架")
 
-    def test_02_pane_order_is_image_source_render(self) -> None:
+    def test_02_pane_order_is_source_render(self) -> None:
         canvas = canvas_only(read("index.html"))
-        self.assertLess(canvas.index('id="edPaneImage"'), canvas.index('id="edPaneSource"'),
-                        "左栏必须是原图")
         self.assertLess(canvas.index('id="edPaneSource"'), canvas.index('id="edPaneRender"'),
-                        "中栏必须是源码、右栏才是渲染")
+                        "左栏是源码、右栏才是渲染")
+        self.assertLess(canvas.index('id="edWorkbench"'), canvas.index('id="edPaneSource"'),
+                        "两栏同住工作台容器")
 
     def test_03_canvas_carries_no_form_controls(self) -> None:
         """题型 / 难度 / 年级是辅助栏的活；画布内容区不许出现题型表单。
@@ -287,36 +288,32 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
         self.assertIn("area.value = item.source;", js)
         self.assertIn("var parsed = parseExamSource(item.source);", js)
 
-    def test_05_grid_uses_three_columns_with_draggable_widths(self) -> None:
+    def test_05_grid_uses_one_track_with_draggable_widths(self) -> None:
         css = read("plugin.css")
-        self.assertIn(
-            "max(var(--pane-min), var(--w-image)) var(--split-w) minmax(0, 1fr)", css,
-            "中右两栏合并成一只整体容器后，网格只该有三条轨道")
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", css,
+                      "原图栏下架后，画布只剩工作台一条轨道")
         self.assertIn("--split-w: 6px", css)
         self.assertIn("--pane-min: 28px", css, "拖到极窄缝也不能归零")
         self.assertIn("--void: #fafafa", css, "短栏留白的极淡底色")
         self.assertIn("cursor: col-resize", css)
 
-    def test_05b_widths_are_ratios_so_three_columns_scale_together(self) -> None:
-        """画布一窄，三栏必须等比例缩放：像素记账只会把弹性那一栏（渲染）挤没。"""
+    def test_05b_widths_are_ratios_so_columns_scale_together(self) -> None:
+        """画布一窄，两栏必须等比例缩放：像素记账只会把弹性那一栏（渲染）挤没。"""
         css = read("plugin.css")
-        self.assertIn("--w-image: 20%", css, "原图栏按比例占画布")
-        self.assertIn("--w-source: 34%", css, "源码栏按比例占中右两栏")
+        self.assertNotIn("--w-image", css, "原图栏比例已随原图栏下架")
+        self.assertIn("--w-source: 34%", css, "源码栏按比例占两栏")
         self.assertIn("--pane-render-min: 160px", css, "渲染栏要有防挤压下限")
         self.assertIn("flex: 0 0 max(var(--pane-min), var(--w-source));", css)
         self.assertIn("flex: 1 1 0;", css, "弹性栏必须按 0 基准增长，不许按内容撑")
         self.assertIn("min-width: var(--pane-render-min);", css)
         js = read("plugin.js")
-        self.assertIn("var DEFAULT_IMAGE_RATIO = 0.2;", js)
         self.assertIn("var DEFAULT_SOURCE_RATIO = 0.34;", js)
         self.assertIn("function clampRatio(value, fallback)", js)
         apply = fn_body(js, "applyWidths")
-        self.assertIn('colsEl.style.setProperty("--w-image", (state.widths.image * 100).toFixed(3) + "%");',
-                      apply, "比例要写成百分比，网格才会跟着画布宽度一起缩放")
         self.assertIn('colsEl.style.setProperty("--w-source", (state.widths.source * 100).toFixed(3) + "%");',
-                      apply)
+                      apply, "比例要写成百分比，网格才会跟着画布宽度一起缩放")
+        self.assertNotIn("--w-image", apply)
         drag = fn_body(js, "bindSplit")
-        self.assertIn("delta / metrics.total", drag, "像素位移必须当场换算成比例位移")
         self.assertIn("delta / metrics.workbench", drag)
 
     def test_06_drag_is_clamped_and_keyboard_usable(self) -> None:
@@ -324,25 +321,38 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
         self.assertIn("var PANE_MIN = 28", js)
         self.assertIn("var SPLIT_W = 6", js)
         self.assertIn("function clampValue(value, min, max)", js)
-        self.assertIn("state.widths.image = clampRatio(state.widths.image, DEFAULT_IMAGE_RATIO);", js)
         self.assertIn("state.widths.source = clampRatio(state.widths.source, DEFAULT_SOURCE_RATIO);", js)
+        self.assertNotIn("state.widths.image", js)
         self.assertIn('event.key !== "ArrowLeft" && event.key !== "ArrowRight"', js)
         canvas = canvas_only(read("index.html"))
         self.assertIn('role="separator"', canvas)
         self.assertIn('aria-orientation="vertical"', canvas)
 
-    def test_07_shared_scroll_and_row_alignment(self) -> None:
+    def test_07_two_columns_scroll_together_with_an_echo_guard(self) -> None:
         js = read("plugin.js")
         self.assertIn("function syncScroll(from)", js)
         self.assertIn("function alignRows()", js)
         self.assertIn('cell.style.minHeight = rowH + "px"', js)
         self.assertIn('node.addEventListener("scroll", function () {', js)
         self.assertIn("syncScroll(node);", js)
-        self.assertIn("if (scrollLock) return;", js, "三栏互相同步，不能再滚出回路")
+        sync = fn_body(js, "syncScroll")
+        self.assertIn("followActive(from);", sync)
+        # 2026-12-14：恢复两栏双向联动；行高仍由 alignRows 拉平，总高有差时按比例换算。
+        self.assertIn("var fromRoom = scrollRoom(from);", sync)
+        self.assertIn("var otherRoom = scrollRoom(other);", sync)
+        self.assertIn("Math.round(from.scrollTop / fromRoom * otherRoom)", sync)
+        self.assertIn("other.scrollTop = target;", sync)
+        # 程序写入的目标值先登记，对面回弹的 scroll 事件认出后直接吃掉，不许反向传染。
+        self.assertIn("var scrollEcho = { source: null, render: null };", js)
+        self.assertIn("scrollEcho[key] = null;", sync)
+        self.assertIn("if (Math.abs(from.scrollTop - expected) <= 1) return;", sync)
+        self.assertIn('scrollEcho[key === "source" ? "render" : "source"] = target;', sync)
+        self.assertIn("if (Math.abs(other.scrollTop - target) <= 1) return;", sync,
+                      "已经对齐时不再写一次，避免空转抖动")
         # 行高必须量小数：offsetHeight 会把 300.4 截成 300，框框视图里内容高常带小数，
         # 截整之后每一行的源码格都高出一丝，虚线一行一行往下飘（点格式二就歪的真相）。
         self.assertIn("cell.getBoundingClientRect().height", js,
-                      "行高要按小数高度量，截整会让三栏虚线逐行错位")
+                      "行高要按小数高度量，截整会让两栏虚线逐行错位")
         self.assertNotIn("cell.offsetHeight > rowH", js, "不许再拿截整的 offsetHeight 量行高")
 
     def test_08_middle_pane_grows_instead_of_scrolling(self) -> None:
@@ -423,9 +433,9 @@ class EditorTopBarAndAlignmentTest(unittest.TestCase):
         css = read("plugin.css")
         self.assertNotIn('class="ed-pane-head', html, "各栏顶部标签头整行删除")
         self.assertNotIn(".ed-pane-head", css, "头部样式随 DOM 一起撤除，不留占位高度")
-        for selector in (".ed-col-image {", ".ed-workbench {"):
-            self.assertIn("border-top: 1px solid var(--line-strong)",
-                          rule_body(css, selector), f"{selector.strip()} 缺顶框线")
+        self.assertNotIn(".ed-col-image", css, "原图栏样式随原图栏下架")
+        self.assertIn("border-top: 1px solid var(--line-strong)",
+                      rule_body(css, ".ed-workbench {"), ".ed-workbench 缺顶框线")
         self.assertTrue(all("border-top" not in body for body in
                             re.findall(r"\.ed-workbench-panes > \.ed-col\w*\s*\{([^}]*)\}", css)),
                         "中右两栏自己再画顶线就会与整体容器的线错开 1px")
@@ -519,6 +529,10 @@ class EditorTopBarAndAlignmentTest(unittest.TestCase):
         body = rule_body(css, ".ed-pane-body {")
         for required in ("scrollbar-gutter: stable", "overflow-y: auto", "min-height: 0"):
             self.assertIn(required, body, f".ed-pane-body 缺 {required}")
+        # 打字时 textarea 折高/撑高会触发 Chrome 滚动锚定，把整栏拽跑；
+        # 阅读位置只认 refreshRow 的保存/还原，浏览器不许再自动锚定。
+        self.assertIn("overflow-anchor: none", body,
+                      ".ed-pane-body 没关滚动锚定，打字会上下跳")
         # 画布底栏已整条删除：样式与规则都不许留半截
         for gone in (".ed-foot {", ".ed-batch {", ".ed-pool {", ".ed-foot-actions {"):
             self.assertNotIn(gone, css, f"{gone} 已随画布底栏退场")
@@ -1426,8 +1440,7 @@ class EditorBatchTest(unittest.TestCase):
         css = read("plugin.css")
         self.assertIn('cell.classList.toggle("is-active", index === state.active);',
                       fn_body(js, "markActiveRow"))
-        self.assertIn('node.setAttribute("aria-current", on ? "true" : "false");',
-                      fn_body(js, "markActiveRow"))
+        # 原图栏下架后不再有左栏跳题按钮；两栏都以行高亮 + 左侧描边报当前题。
         self.assertIn("box-shadow: inset 3px 0 0 var(--accent)",
                       css_rule(css, ".ed-q-block.is-active"))
 
@@ -1486,10 +1499,11 @@ class EditorBatchTest(unittest.TestCase):
         """批量界面靠滚动定位：整屏重建不许把老师的阅读位置抹回顶部。"""
         js = read("plugin.js")
         render = fn_body(js, "renderAll")
-        self.assertIn("var scrolls = [imageBodyEl, sourceBodyEl, renderBodyEl].map", render)
-        self.assertLess(render.index("var scrolls ="), render.index("imageBodyEl.textContent = \"\";"),
-                        "清空之前必须先把三条滚动线抄下来")
+        self.assertIn("var scrolls = [sourceBodyEl, renderBodyEl].map", render)
+        self.assertLess(render.index("var scrolls ="), render.index('sourceBodyEl.textContent = "";'),
+                        "清空之前必须先把两栏滚动线抄下来")
         self.assertIn("node.scrollTop = scrolls[position] || 0;", render)
+        self.assertNotIn("imageBodyEl.textContent", render, "左栏已下架，不许再清空它")
         self.assertIn("if (scrollRestore) return;", fn_body(js, "syncScroll"),
                       "回填滚动时不许再触发一次跟题")
 
@@ -2237,32 +2251,33 @@ class EditorSplitBoardContractTest(unittest.TestCase):
         self.assertNotIn("renderPageBoxes", read("ui_columns_scan.js"))
         self.assertIn("splitBoardBtnEl: splitBoardBtnEl,", read("ui_dom.js"))
 
-    def test_02_the_board_fills_the_viewport_and_locks_page_scroll(self) -> None:
+    def test_02_the_board_is_a_floating_paper_and_locks_page_scroll(self) -> None:
         css = read("plugin.css")
         mask = rule_body(css, ".ed-sb-mask")
         self.assertIn("position: fixed", mask)
         self.assertIn("inset: 0", mask)
+        self.assertIn("background: rgba(18, 22, 28, 0.56)", mask)
+        # 2026-12-13：画板由「铺满全屏」改成遮罩上的一张浮纸：
+        # 留视口边距、白底、无边框、轻阴影，可横向拖动。
         board = rule_body(css, ".ed-sb-board")
         self.assertIn("position: absolute", board)
-        self.assertIn("inset: 0", board, "画板自己就是屏幕，不再是一只居中弹窗")
-        self.assertNotIn("width: min(68vw", board)
-        self.assertNotIn("display: flex", board,
-                        "上下控制栏不再占版面，画板不必再纵向分栏")
-        # 2026-11-06 全屏沉浸：画板没有白底、圆角、边框、阴影。
-        self.assertNotIn("border", board)
-        self.assertNotIn("border-radius", board)
-        self.assertNotIn("box-shadow", board)
-        self.assertIn("background: transparent", board)
+        self.assertIn("top: 16px", board)
+        self.assertIn("bottom: 16px", board)
+        self.assertIn("width: min(920px, calc(100vw - 32px))", board)
+        self.assertIn("translateX(calc(-50% + var(--ed-sb-dx, 0px)))", board)
+        self.assertIn("background: #fff", board)
+        self.assertIn("border: 0", board)
+        self.assertIn("box-shadow: 0 18px 60px", board)
+        self.assertNotIn("inset: 0", board, "浮纸不再铺满全屏")
         scroll = rule_body(css, ".ed-sb-scroll")
         self.assertIn("position: absolute", scroll)
-        self.assertIn("inset: 0", scroll, "纸带从屏幕顶端铺到底端")
+        self.assertIn("inset: 0", scroll, "纸带在浮纸内部铺满")
         self.assertIn("overflow: auto", scroll)
         self.assertIn("background: transparent", scroll)
         self.assertIn("overscroll-behavior: contain", scroll)
         pages = rule_body(css, ".ed-sb-pages")
         self.assertIn("padding: 0", pages)
         self.assertIn("margin: 0 auto", pages)
-        self.assertIn("background: rgba(18, 22, 28, 0.56)", mask)
         layer = rule_body(css, ".ed-sb-layer")
         self.assertIn("position: absolute", layer)
         self.assertIn("inset: 0", layer)
@@ -2272,6 +2287,10 @@ class EditorSplitBoardContractTest(unittest.TestCase):
         self.assertNotIn("overflow", page, "单页容器不许裁剪，跨页框要能横穿")
         self.assertNotIn("border", page)
         self.assertIn("border-top: 1px dashed", rule_body(css, ".ed-sb-page + .ed-sb-page::before"))
+        # 页码徽标补回原图栏下架后的定位参照。
+        page_no = rule_body(css, ".ed-sb-page-no")
+        self.assertIn("position: absolute", page_no)
+        self.assertIn("pointer-events: none", page_no)
         box = rule_body(css, ".ed-sb-box")
         self.assertIn("position: absolute", box)
         self.assertIn("pointer-events: auto", box)
@@ -2290,6 +2309,12 @@ class EditorSplitBoardContractTest(unittest.TestCase):
         for needle in ("Ctrl", "wheel", "Escape", "Enter", "Delete", "Backspace",
                        'body.classList.add("ed-sb-locked")'):
             self.assertIn(needle, module)
+        # 浮纸横向拖动与分区滚轮：拖动只改 --ed-sb-dx，滚轮只喂画板自己的滚动区。
+        self.assertIn("function bindPaperDrag(", module)
+        self.assertIn('--ed-sb-dx', module)
+        self.assertIn("clampOffset(", module)
+        self.assertIn("shell.scroll.contains(event.target)", module,
+                      "遮罩上除纸带滚动区外的滚轮也要滚纸带")
         floating = rule_body(css, ".ed-sb-title,")
         self.assertIn("position: absolute", floating,
                       "标题、缩放比例、操作按钮全部绝对悬浮在四角")
@@ -2364,13 +2389,18 @@ class EditorLeftPaperStripContractTest(unittest.TestCase):
         self.assertIn("border-top: 1px dashed", rule_body(css, ".ed-page-sep::before"))
         self.assertIn("position: absolute", rule_body(css, ".ed-img-cell.ed-page-cell .ed-img-tools"))
 
-    def test_03_green_boxes_are_read_only(self) -> None:
+    def test_03_page_strip_and_green_overlay_move_to_the_split_board(self) -> None:
+        # 2026-12-13：左栏整卷纸带随原图栏一起下架；页码参照与已切框的
+        # 可视化由【重新切题】浮层画板接管，旧绿框层只留在复用模块里。
         module = read("ui_columns_scan.js")
         self.assertIn('"ed-green-layer"', module)
         self.assertIn('"ed-green-box"', module)
         self.assertIn('"data-pending-id"', module)
-        self.assertIn("ed-green-box", read("ui_columns.js"),
-                      "当前题对应的绿框要能加深，但只改 class")
+        html = read("index.html")
+        self.assertNotIn("edImageBody", html, "左栏整卷纸带已随原图栏下架")
+        board = read("split_board_dom.js")
+        self.assertIn("ed-sb-page-no", board, "页码参照改由浮层画板承担")
+        self.assertIn('"ed-sb-box"', board, "已切区域由画板上的框呈现")
         css = read("plugin.css")
         self.assertIn("pointer-events: none", rule_body(css, ".ed-green-layer"))
         box = rule_body(css, ".ed-green-box {")

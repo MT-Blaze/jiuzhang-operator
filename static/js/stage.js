@@ -202,6 +202,9 @@
   var relayBudget = stageCommand.relayBudget;
   var replyHost = stageCommand.replyHost;
   var setPluginCatalog = stageCommand.setPluginCatalog;
+  // 顶层 portal：不铺蒙版、只借宿主顶层定位（轮廓裁切由 stage_portal.js 负责）。
+  var stagePortal = window.JzoStagePortal
+    ? window.JzoStagePortal.create({ replyHost: replyHost }) : null;
   var stageDraft = window.JzoStageDraft.create({
   });
   var loadDraft = stageDraft.loadDraft;
@@ -370,6 +373,13 @@
       var overlayOn = payload.on === true;
       if (tab.panel) tab.panel.classList.toggle("ws-plugin-overlay", overlayOn);
       replyHost(tab, message, true, { on: overlayOn });
+      return;
+    }
+
+    // 顶层 portal：面板临时铺满视口但保持透明，clip-path 只露出原舞台与插件浮层；
+    // 其余区域（左栏、辅助栏、运行日志）照常可见可点，不再是整页接管。
+    if (method === "stage.portal" && stagePortal) {
+      stagePortal.handle(tab, message, payload);
       return;
     }
 

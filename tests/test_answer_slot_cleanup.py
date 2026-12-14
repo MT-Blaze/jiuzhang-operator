@@ -153,6 +153,59 @@ class TrailingSlotDedupeTest(unittest.TestCase):
                 self.assertEqual(
                     question_text.clean_answer_slot(stem, kind)["text"], stem)
 
+
+class TrailingImageSlotTest(unittest.TestCase):
+    r"""题干末尾带图块：作答位收口到图块之前，图片独占一行排在后面。
+
+    旧链路把图块拼成 ``(\quad)$\n\n$![](path)$\paren``：手绘空括号与 ``\paren``
+    各算一个作答位，渲染成「( ) ( )」，图块还被夹在中间。落库口径应当是
+    ``$\paren\n\n![](path)``——只留一个作答位，图块块级独占一行。
+    """
+
+    SOURCE = (r"则 $m = (\quad)$" + "\n\n"
+              + r"$![](/static/pending/pimg_x.jpg)$\paren")
+    EXPECTED = r"则 $m = $\paren" + "\n\n![](/static/pending/pimg_x.jpg)"
+
+    def test_choice_slot_collapses_before_image(self) -> None:
+        out = question_text.clean_answer_slot(self.SOURCE, "single_choice")
+        self.assertEqual(out["text"], self.EXPECTED)
+        again = question_text.clean_answer_slot(out["text"], "single_choice")
+        self.assertEqual(again["text"], out["text"])
+        self.assertFalse(again["changed"])
+
+    def test_inline_tail_image_also_gets_its_own_line(self) -> None:
+        """存量数据图块紧贴正文（没有换行）：也要切成块级独占一行。"""
+        out = question_text.clean_answer_slot(
+            r"则 $m = (\quad)$![](/static/pending/pimg_x.jpg)", "single_choice")
+        self.assertEqual(out["text"], self.EXPECTED)
+
+    def test_finalize_choice_document(self) -> None:
+        document = {
+            "type": "single_choice",
+            "stem": self.SOURCE,
+            "options": [{"key": "A", "content": "1"}, {"key": "B", "content": "2"}],
+        }
+        out = question_text.finalize_answer_slots(document)
+        self.assertEqual(out["stem"], self.EXPECTED)
+        again = question_text.finalize_answer_slots(dict(out))
+        self.assertEqual(again["stem"], out["stem"])
+
+    def test_without_image_keeps_hand_slot(self) -> None:
+        """没图块时老口径不变：手绘空括号就是作答位，不再补 \\paren。"""
+        for kind in ("single_choice", "multiple_choice"):
+            with self.subTest(kind=kind):
+                out = question_text.clean_answer_slot(
+                    r"则 $m = (\quad)$", kind)
+                self.assertEqual(out["text"], r"则 $m = (\quad)$")
+                document = {"type": kind, "stem": r"则 $m = (\quad)$"}
+                self.assertEqual(question_text.finalize_answer_slots(document)["stem"],
+                                 r"则 $m = (\quad)$")
+
+    def test_solution_image_is_not_given_a_slot(self) -> None:
+        document = {"type": "solution", "stem": "如图\n\n![](/static/pending/a.png)"}
+        self.assertEqual(question_text.finalize_answer_slots(document)["stem"],
+                         "如图\n\n![](/static/pending/a.png)")
+
 class SolutionBreakTest(unittest.TestCase):
     def test_period_and_semicolon_break_lines(self) -> None:
         text = "由题意得 $x=1$。代入得 $y=2$；故答案为 $3$。"

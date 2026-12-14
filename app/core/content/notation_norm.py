@@ -11,9 +11,10 @@ r"""分段函数与数集的结构归一（纯函数，无 IO、无网络、无�
    \mathbb{P} 等其它字母一律不动。
 3. 补集 ∁（U+2201）统一 \complement：原卷 OCR 把 ∁ 认成带重音的
    \check{\partial} / \breve{\partial} / \tilde{\partial}，甚至只剩
-   \partial_{U}；Word 字符设置还会把 ∁ 渲染成 o/O/Q，MinerU 照读成
-   \check{\mathrm{o}} 这类写法。\partial 本体是偏导，绝不全局替换；
-   o/O/Q 只在集合语境或紧跟集合操作数时才收（判定口径见下方补集段）。
+   \partial_{U}；Word 字符设置还会把 ∁ 渲染成 o/O/Q/C，MinerU 照读成
+   \check{\mathrm{o}}、\tilde{\mathfrak{Q}}、\tilde{\mathfrak{O}} 这类写法，
+   或直接套成 \tilde{\complement}。\partial 本体是偏导，绝不全局替换；
+   o/O/Q/C 只在集合语境或紧跟集合操作数时才收（判定口径见下方补集段）。
 4. 跨段定界符（2026-12-08）：MinerU 把 \left\{ … \right\} 用 $ 劈成两段，
    两段各自缺一半定界符，MathJax 必报错。同一行相邻两段前缺后补、中间只隔短
    连接词时合并回一段（连接词包成 \text{...}）；合完仍不配对就原样保留，
@@ -339,16 +340,26 @@ def _number_sets(segment: str) -> tuple[str, bool]:
 
 _PARTIAL = re.compile(r"\\partial(?![A-Za-z])")
 # 装饰命令名；\check{\partial} 与 \check\partial 两种连写都认。
-_ACCENT_HEAD = re.compile(r"\\(check|breve|tilde)\s*$")
-# 补集被 Word 渲染成字母：\check{\mathrm{o}}、\check{\mathrm O}、\check{o}、\check Q。
+# \widetilde 与 \tilde 是同一类波浪饰，OCR 两种都会产出。
+_ACCENT_NAMES = r"widetilde|tilde|check|breve"
+_ACCENT_HEAD = re.compile(r"\\(" + _ACCENT_NAMES + r")\s*$")
+# 补集被渲染成字母/花体：\check{\mathrm{o}}、\check{\mathrm O}、\check{o}、
+# \check Q；MinerU 还会把 ∁ 读成花体 \tilde{\mathfrak{Q}} / \tilde{\mathfrak{O}}。
+# 大写 C 同属「字面 O/Q/C」一档，仍受集合语境/操作数门控，不裸改。
 _ACCENT_COMPLEMENT = re.compile(
-    r"\\(?P<accent>check|breve|tilde)\s*"
+    r"\\(?P<accent>" + _ACCENT_NAMES + r")\s*"
     r"(?:"
-    r"\{\s*(?:\\(?:mathrm|mathbf|mathsf|text)\s*"
-    r"(?:\{\s*(?P<wrapped>[oOQ])\s*\}|(?P<wrapped_bare>[oOQ])(?![A-Za-z]))"
-    r"|(?P<plain>[oOQ]))\s*\}"
-    r"|(?P<bare>[oOQ])(?![A-Za-z])"
+    r"\{\s*(?:\\(?:mathrm|mathbf|mathsf|text|mathfrak)\s*"
+    r"(?:\{\s*(?P<wrapped>[oOQC])\s*\}|(?P<wrapped_bare>[oOQC])(?![A-Za-z]))"
+    r"|(?P<plain>[oOQC]))\s*\}"
+    r"|(?P<bare>[oOQC])(?![A-Za-z])"
     r")"
+)
+# 已经写明 \complement 却多套一层波浪/短音装饰：\tilde{\complement}、
+# \widetilde\complement。装饰本身是 OCR 噪声（∁ 上方多了一道波浪），直接去掉。
+_ACCENT_COMPLEMENT_CMD = re.compile(
+    r"\\(?P<accent>" + _ACCENT_NAMES + r")\s*"
+    r"(?:\{\s*\\complement\s*\}|\\complement(?![A-Za-z]))"
 )
 # 集合运算上下文：并/交/包含/差/空集/补集/属于，或集合花括号。
 _SET_CONTEXT = re.compile(
@@ -490,12 +501,28 @@ def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
     拿不准的原样保留。
     """
     has_accent = _ACCENT_COMPLEMENT.search(segment) is not None
-    if "\\partial" not in segment and not has_accent:
+    has_accent_cmd = _ACCENT_COMPLEMENT_CMD.search(segment) is not None
+    if "\\partial" not in segment and not has_accent and not has_accent_cmd:
         return segment, False
     protected = _protected_spans(segment)
     context = context or _SET_CONTEXT.search(segment) is not None
     edits: list[tuple[int, int, str]] = []
-    # ① Word 字形把 ∁ 渲染成 o/O/Q：装饰命令包住的字母只有集合语境才收。
+    # ① 已经写明 \complement 的装饰噪声：去掉装饰，下标原样搬到 \complement。
+    if has_accent_cmd:
+        for match in _ACCENT_COMPLEMENT_CMD.finditer(segment):
+            if _overlaps(match.start(), match.end(), protected):
+                continue
+            subscript = _read_subscript(segment, match.end())
+            if subscript is None:
+                content, end = None, match.end()
+            else:
+                content, end = subscript
+            replacement = "\\complement"
+            if content is not None:
+                replacement += "_{" + content.strip() + "}"
+            edits.append((match.start(), end, replacement))
+    # ② Word 字形/花体把 ∁ 渲染成 o/O/Q/C：装饰命令包住的字母只有集合语境或
+    #    紧跟集合操作数时才收。
     if has_accent:
         for match in _ACCENT_COMPLEMENT.finditer(segment):
             if _overlaps(match.start(), match.end(), protected):

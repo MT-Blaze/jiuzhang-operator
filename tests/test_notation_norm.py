@@ -366,6 +366,57 @@ class ComplementTest(unittest.TestCase):
         for source in sources:
             self.assertEqual(notation_norm.normalize(source), source, source)
 
+    def test_10_fraktur_tilde_variants_become_complement(self) -> None:
+        r"""B-004 第 19/17 题：MinerU 把 ∁ 读成花体 \tilde{\mathfrak{Q}}/\mathfrak{O}。
+
+        下角标（含 \mathrm、无花括号）原样搬到 \complement 上；同类的
+        \widetilde、\tilde{\complement}、\widetilde{\complement}、\tilde C 一并收。
+        """
+        pairs = (
+            (r"$A \cap (\tilde{\mathfrak{Q}}_U B)$",
+             r"$A \cap (\complement_{U} B)$"),
+            (r"$A \cap (\tilde{\mathfrak{Q}}_{U} B)$",
+             r"$A \cap (\complement_{U} B)$"),
+            (r"$\tilde{\mathfrak{Q}}_{U}B=\left\{x\mid x\leq0\text{ 或 }x\geq6\right\}$",
+             r"$\complement_{U}B=\left\{x\mid x\leq0\text{ 或 }x\geq6\right\}$"),
+            (r"$\tilde{\mathfrak{O}}_{\mathrm{A}}B$",
+             r"$\complement_{\mathrm{A}}B$"),
+            (r"$\widetilde{\mathfrak{Q}}_{U}B$", r"$\complement_{U}B$"),
+            (r"$\check{\mathfrak{Q}}_{U}B$", r"$\complement_{U}B$"),
+            (r"$\breve{\mathfrak{O}}_{\mathrm{A}}B$",
+             r"$\complement_{\mathrm{A}}B$"),
+            (r"$\tilde{\complement}_{U}B$", r"$\complement_{U}B$"),
+            (r"$\widetilde{\complement}_{U}B$", r"$\complement_{U}B$"),
+            (r"$\tilde\complement_U B$", r"$\complement_{U} B$"),
+            (r"$\tilde C_{U}B$", r"$\complement_{U}B$"),
+            (r"$\widetilde{C}_{U}B$", r"$\complement_{U}B$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_11_fraktur_tilde_idempotent_and_counter_examples(self) -> None:
+        r"""幂等；普通波浪饰 \tilde{x} / \widetilde{AB} 与拿不准的字母不动。"""
+        source = (r"$A \cap (\tilde{\mathfrak{Q}}_U B)$，"
+                  r"$\tilde{\mathfrak{O}}_{\mathrm{A}}B$，"
+                  r"$\tilde{\complement}_{U}B$")
+        once = notation_norm.normalize(source)
+        self.assertNotIn(r"\tilde", once)
+        self.assertEqual(notation_norm.normalize(once), once)
+        self.assertEqual(notation_norm.normalize_complement(once), once)
+        sources = (
+            r"$\tilde{x}$",
+            r"$\widetilde{AB}$",
+            r"$\tilde{\mathrm{v}}$",
+            r"$\tilde{\mathfrak{x}}$",
+            r"$\tilde{\mathrm{o}}x$",
+            r"$\tilde{C}x$",
+            r"$\tilde{C}$",
+            r"$\text{\tilde{\mathfrak{Q}}_{U}B}$",
+            r"正文 \tilde{\mathfrak{Q}}_{U}B 不碰",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
 
 class BigSetOperatorTest(unittest.TestCase):
     r"""二元交并的 \bigcap/\bigcup 收敛成 \cap/\cup；带上下限的 N 元写法不动。"""
@@ -449,6 +500,27 @@ class ComplementHostEntryTest(unittest.TestCase):
         self.assertEqual(compared.count(r"\partial"), 3)
         self.assertNotIn(r"\complement", compared)
 
+    def test_04_fraktur_tilde_converges_on_every_entry(self) -> None:
+        r"""B-004 第 19 题题干/解析同一条补集口径：写库、清洗、查重全收。"""
+        source = (r"已知全集 $U=\mathbb{R}$，"
+                  r"若 $a=2$，求 $A \cap (\tilde{\mathfrak{Q}}_{U} B)$；"
+                  r"解析 $\tilde{\mathfrak{Q}}_{U}B$、"
+                  r"$\tilde{\mathfrak{O}}_{\mathrm{A}}B$。")
+        expected = (r"已知全集 $U=\mathbf{R}$，"
+                    r"若 $a=2$，求 $A \cap (\complement_{U} B)$；"
+                    r"解析 $\complement_{U}B$、"
+                    r"$\complement_{\mathrm{A}}B$。")
+        self.assertEqual(normalize_latex(source), expected)
+        self.assertEqual(clean_dirty_latex(source)["text"], expected)
+        self.assertEqual(latex_norm.clean(source)["text"], expected)
+        self.assertIn("complement", latex_norm.clean(source)["rules"])
+        compared = latex_compare.normalize_for_compare(source)["text"]
+        self.assertIn(r"\complement_{U}B", compared)
+        self.assertNotIn(r"\tilde", compared)
+        # 幂等：再洗一遍逐字不变。
+        self.assertEqual(latex_norm.clean(expected)["text"], expected)
+        self.assertEqual(normalize_latex(expected), expected)
+
 
 class ComplementRealPoolTest(unittest.TestCase):
     r"""待审池真题原样搬运（字符串内嵌，不读用户库）：清洗前后对照。"""
@@ -484,6 +556,16 @@ class ComplementRealPoolTest(unittest.TestCase):
             r"$\check{\mathrm{o}}_{\mathrm{R}}(A\bigcap B)"
             r"\bigcap(A\bigcup B)$",
             r"$\complement_{\mathrm{R}}(A\cap B)\cap(A\cup B)$",
+        ),
+        (
+            "B-004-q19-stem",
+            r"$A \cap (\tilde{\mathfrak{Q}}_U B)$",
+            r"$A \cap (\complement_{U} B)$",
+        ),
+        (
+            "B-004-q17-answer",
+            r"$\tilde{\mathfrak{O}}_{\mathrm{A}}B = \left\{x\mid 2\leq x\leq 3\right\}$",
+            r"$\complement_{\mathrm{A}}B = \left\{x\mid 2\leqslant x\leqslant 3\right\}$",
         ),
     )
 

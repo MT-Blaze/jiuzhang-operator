@@ -160,6 +160,18 @@ def _paren_separator(segment: str) -> bool:
     return bool(_PAREN_BIND.search(segment))
 
 
+def _has_following_label(rest: str, expected: str) -> bool:
+    """本行标签之后是否还夹着「下一项」标签（如 ``C. 3 D. 4``）。
+
+    只在标签前有分隔边界、且标号恰为下一项时判 True：选项段被空格拼回同一行时，
+    行式拆分每行只认一个行首标签，会把 ``D. …`` 整段吞进 C 的文字。
+    """
+    if not rest or not ("A" <= expected <= "H"):
+        return False
+    return any(_match_label(match) == expected
+               for match in _OPTION_INLINE.finditer(" " + rest))
+
+
 def _tail_display_options(text: str) -> dict[str, Any] | None:
     """Q11 严格兜底：末尾恰好 4 个单行 display 块、题干以空括号收尾，才按 A～D 还原。
 
@@ -214,6 +226,47 @@ def _glued_options(text: str) -> dict[str, Any] | None:
             "split": True, "tail": tail, "option_note": _GLUED_OPTION_NOTE}
 
 
+def _inline_split(text: str, math_state: list[bool]) -> dict[str, Any] | None:
+    """行内多标签拆分（A、B、C 连续 ≥3 个才认）；拆不出合法序列返回 None。"""
+    matches = []
+    for match in _OPTION_INLINE.finditer(text):
+        start = match.start(1)
+        if start < len(math_state) and math_state[start]:
+            continue
+        matches.append(match)
+    runs = _label_runs(matches)
+    run = next((item for item in runs if len(item) >= _INLINE_MIN_OPTIONS), [])
+    if not run:
+        return None
+    options = []
+    for index, match in enumerate(run):
+        end = run[index + 1].start() if index + 1 < len(run) else len(text)
+        options.append({"label": _label(match.group(1)),
+                        "text": text[match.end():end].strip(" \t\r\n；;，,")})
+    tail = ""
+    section = _INLINE_SECTION.search(options[-1]["text"])
+    if section:
+        tail = options[-1]["text"][section.start():].strip()
+        options[-1]["text"] = options[-1]["text"][:section.start()].strip(" \t\r\n；;，,")
+    # 题干里的「集合 A、B、C、D」这类字母枚举不是选项：内容只剩单个字母就不拆。
+    lone_letters = any(_LONE_LETTER.match(option["text"].strip("、，,。."))
+                       for option in options)
+    if not all(option["text"] for option in options) or lone_letters:
+        return None
+    stem = text[: run[0].start(1)].strip()
+    result = {"stem": stem, "options": options, "split": True, "tail": tail}
+    notes: list[str] = []
+    if any(_paren_separator(text[item.start(1):item.end()]) for item in run):
+        notes.append(_PAREN_OPTION_NOTE)
+    if len(options) < _FULL_CHOICE_OPTIONS:
+        # 三连号就认，但缺的那一项要留痕：拆出来的选项照常给，不静默降级。
+        result["option_gap"] = True
+        notes.append(_OPTION_GAP_NOTE)
+    if notes:
+        result["option_note"] = "；".join(notes)
+    return result
+
+
 def split_options(text: str) -> dict[str, Any]:
     """把「A. … B. …」这类选项从题干里剥出来；剥不出合法序列就原样返回。"""
     if not isinstance(text, str) or not text.strip():
@@ -243,6 +296,7 @@ def split_options(text: str) -> dict[str, Any]:
         options: list[dict[str, str]] = []
         labels: list[str] = []
         paren = False
+        swallowed = False
         tail_start = len(lines)
         for index in range(first, len(lines)):
             match = _OPTION_LINE.match(lines[index])
@@ -259,9 +313,19 @@ def split_options(text: str) -> dict[str, Any]:
             if label != expected:
                 tail_start = index
                 break
+            # 同一行还夹着下一项的标签（``C. … D. …``）：本行不能整段当 C 的文字，
+            # 交给行内拆分按标签重切，别把 D 吞进 C。
+            if _has_following_label(match.group(3), chr(ord(label) + 1)):
+                swallowed = True
+                tail_start = index  # 行内兜不住时，本行起留在 tail，绝不丢字
+                break
             labels.append(label)
             paren = paren or _paren_separator(lines[index][match.start():match.start(3)])
             options.append({"label": label, "text": match.group(3).strip()})
+        if swallowed:
+            inline = _inline_split(text, math_state)
+            if inline is not None:
+                return inline
         if len(options) >= 2 and options[0]["text"]:
             stem = "\n".join(lines[:first]).strip()
             tail = "\n".join(lines[tail_start:]).strip()
@@ -270,41 +334,9 @@ def split_options(text: str) -> dict[str, Any]:
                 result["option_note"] = _PAREN_OPTION_NOTE
             return result
 
-    matches = []
-    for match in _OPTION_INLINE.finditer(text):
-        start = match.start(1)
-        if start < len(math_state) and math_state[start]:
-            continue
-        matches.append(match)
-    runs = _label_runs(matches)
-    run = next((item for item in runs if len(item) >= _INLINE_MIN_OPTIONS), [])
-    if run:
-        options = []
-        for index, match in enumerate(run):
-            end = run[index + 1].start() if index + 1 < len(run) else len(text)
-            options.append({"label": _label(match.group(1)),
-                            "text": text[match.end():end].strip(" \t\r\n；;，,")})
-        tail = ""
-        section = _INLINE_SECTION.search(options[-1]["text"])
-        if section:
-            tail = options[-1]["text"][section.start():].strip()
-            options[-1]["text"] = options[-1]["text"][:section.start()].strip(" \t\r\n；;，,")
-        # 题干里的「集合 A、B、C、D」这类字母枚举不是选项：内容只剩单个字母就不拆。
-        lone_letters = any(_LONE_LETTER.match(option["text"].strip("、，,。."))
-                           for option in options)
-        if all(option["text"] for option in options) and not lone_letters:
-            stem = text[: run[0].start(1)].strip()
-            result = {"stem": stem, "options": options, "split": True, "tail": tail}
-            notes: list[str] = []
-            if any(_paren_separator(text[item.start(1):item.end()]) for item in run):
-                notes.append(_PAREN_OPTION_NOTE)
-            if len(options) < _FULL_CHOICE_OPTIONS:
-                # 三连号就认，但缺的那一项要留痕：拆出来的选项照常给，不静默降级。
-                result["option_gap"] = True
-                notes.append(_OPTION_GAP_NOTE)
-            if notes:
-                result["option_note"] = "；".join(notes)
-            return result
+    inline = _inline_split(text, math_state)
+    if inline is not None:
+        return inline
 
     glued = _glued_options(text)
     if glued is not None:

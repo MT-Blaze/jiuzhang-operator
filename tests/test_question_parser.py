@@ -191,6 +191,31 @@ class SplitOptionsTest(unittest.TestCase):
         self.assertTrue(result["split"])
         self.assertIn("折叠过来的补充", result["options"][1]["text"])
 
+    def test_09_line_with_next_label_falls_back_to_inline(self) -> None:
+        # B-013 第 12 题形状：C 行尾还夹着 D 标签，行式拆分不许把 D 吞进 C。
+        text = "题干\nA. 甲\nB. 乙\nC. 丙 D. 丁"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual([item["label"] for item in result["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual([item["text"] for item in result["options"]],
+                         ["甲", "乙", "丙", "丁"])
+
+    def test_10_swallow_fallback_reports_gap_when_only_three(self) -> None:
+        text = "题干\nA. 甲\nB. 乙 C. 丙"
+        result = split_options(text)
+        self.assertTrue(result["split"])
+        self.assertEqual([item["text"] for item in result["options"]],
+                         ["甲", "乙", "丙"])
+        self.assertTrue(result["option_gap"])
+
+    def test_11_label_inside_math_is_not_a_swallowed_option(self) -> None:
+        # 选项正文公式里的 $D.$ 不是「下一项」标签，行式结果原样保留。
+        result = split_options("题干\nA. 甲\nB. 乙\nC. $D. E.$ 是点")
+        self.assertTrue(result["split"])
+        self.assertEqual([item["label"] for item in result["options"]], ["A", "B", "C"])
+        self.assertIn("$D. E.$", result["options"][2]["text"])
+
 
 class TruncatedInlineOptionsTest(unittest.TestCase):
     """#OPTION-SPLIT-03：A 紧贴题干行尾、只有 A～C 三项的残卷。

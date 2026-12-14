@@ -37,6 +37,13 @@ BINDING = ai_center.TaskBinding(
     base_url="https://gateway.test/v1", api_key="fixture-key", model="qwen-vl-max",
 )
 
+# 表格样本：两行两列，单元格里带行内公式；HTML 与 Markdown 两种模型写法各一份。
+TABLE_HTML = ("<table><tr><td>分组</td><td>频数 $f_i$</td></tr>"
+              "<tr><td>$[0,10)$</td><td>12</td></tr></table>")
+TABLE_MARKDOWN = ("| 分组 | 频数 $f_i$ |\n"
+                  "| :--- | ---: |\n"
+                  "| $[0,10)$ | 12 |")
+
 
 def _chat(content: str):
     async def fake(self, **_kwargs):
@@ -224,6 +231,46 @@ class RecognizeTest(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["question"]["type"], "proof")
         self.assertTrue(result["source"].startswith("\\begin{problem}"))
+
+    def test_12_html_tables_become_tabular_in_every_field(self) -> None:
+        """模型按要求吐 HTML 表格：返回给编辑器的题干/选项/解析必须已是 tabular。"""
+        document = {
+            "type": "single_choice",
+            "stem": "统计如下表：\n" + TABLE_HTML + "\n求平均数。",
+            "options": [{"key": "A", "content": TABLE_HTML}, {"key": "B", "content": "$2$"}],
+            "answer": "B",
+            "solution": "由下表\n" + TABLE_HTML + "\n得 $12$。",
+            "question_no": "3",
+            "difficulty": "L2",
+        }
+        result = self._run(wire.dumps(document, ensure_ascii=False))
+        self.assertTrue(result["ok"], result)
+        question = result["question"]
+        fields = [question["stem"], question["options"][0]["content"],
+                  question["solution"]]
+        for field in fields:
+            self.assertNotIn("<table", field)
+            self.assertTrue(field.count(r"\begin{tabular}") >= 1, field)
+            self.assertIn(r"\end{tabular}", field)
+        self.assertIn("分组 & 频数", question["stem"])
+        self.assertIn("$[0,10)$ & 12", question["solution"])
+        self.assertIn(r"\begin{tabular}", result["source"])
+
+    def test_13_markdown_tables_are_converted_before_line_merge(self) -> None:
+        """Markdown 竖线表在折行清洗前就必须换成 tabular，否则被并成一行就认不出。"""
+        document = {
+            "type": "solution",
+            "stem": "统计如下：\n" + TABLE_MARKDOWN + "\n求平均数。",
+            "answer": "12",
+            "solution": "见下表\n" + TABLE_MARKDOWN + "\n得 $12$。",
+        }
+        result = self._run(wire.dumps(document, ensure_ascii=False))
+        self.assertTrue(result["ok"], result)
+        question = result["question"]
+        for field in (question["stem"], question["solution"]):
+            self.assertNotIn("| ---", field)
+            self.assertIn(r"\begin{tabular}", field)
+        self.assertIn("分组 & 频数 $f_{i}$", question["stem"])
 
 
 class TypeGuardTest(unittest.TestCase):
@@ -459,6 +506,22 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["question"]["type"], "fill_blank")
         self.assertEqual(result["type_source"], "context")
 
+    def test_14_solution_table_becomes_tabular(self) -> None:
+        """【解析本题】解析里出表格：同样必须落地成 tabular，题干一字不改。"""
+        context = {"type": "solution", "stem": "某班成绩统计如下 $\\fillin$。", "options": []}
+        result = self._run(wire.dumps({
+            "answer": "12",
+            "solution": "整理数据得下表：\n" + TABLE_HTML + "\n故平均数为 $12$。",
+        }, ensure_ascii=False), context)
+        self.assertTrue(result["ok"], result)
+        solution = result["question"]["solution"]
+        self.assertNotIn("<table", solution)
+        self.assertIn(r"\begin{tabular}", solution)
+        self.assertIn(r"\end{tabular}", solution)
+        self.assertIn("分组 & 频数", solution)
+        self.assertEqual(result["question"]["stem"], context["stem"], "题干必须原样保留")
+        self.assertIn(r"\begin{tabular}", result["source"])
+
 
 class ProviderFinishReasonTest(unittest.TestCase):
     """Provider 必须把服务端的 finish_reason 原样带回：截断只能靠它认。"""
@@ -522,6 +585,19 @@ class PromptTranscriptOnlyTest(unittest.TestCase):
 
     def test_media_prompt_forbids_self_answering(self) -> None:
         self.assertIn("绝不自行解答", media.OCR_SYSTEM_PROMPT)
+
+    def test_recognize_prompt_pins_the_table_contract(self) -> None:
+        prompt = ai_recognize.SYSTEM_PROMPT
+        for token in ("表格写法", "<table><tr><td>", "不要用 Markdown 竖线表",
+                      r"不要写 \begin{tabular}", "每行单元格个数保持一致",
+                      "合并单元格", "$...$"):
+            self.assertIn(token, prompt)
+
+    def test_solve_prompt_pins_the_table_contract_for_solution_only(self) -> None:
+        prompt = ai_recognize.SOLVE_SYSTEM_PROMPT
+        self.assertIn("表格写法（只针对 solution）", prompt)
+        self.assertIn("<table><tr><td>", prompt)
+        self.assertIn("不要用 Markdown 竖线表", prompt)
 
 
 if __name__ == "__main__":

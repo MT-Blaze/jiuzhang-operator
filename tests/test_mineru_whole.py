@@ -200,35 +200,51 @@ class DecideTest(unittest.TestCase):
 
 
 class MappingTest(unittest.IsolatedAsyncioTestCase):
-    """Markdown 题号 ↔ 本地 source.question_no：对上的回填，两边差的各自记账。"""
+    """X 驱动：云端认出的每个题号都建题；本地缺图只标记，不再整题丢弃。"""
 
-    async def test_markdown_numbers_map_and_flag_missing(self) -> None:
+    async def test_markdown_numbers_create_missing_local_question(self) -> None:
         route: dict = {}
         items = [_item(1), _item(2), _item(3)]
         saved: list[str] = []
+        documents: dict[str, dict] = {}
         markdown = "1. 甲\n2. 乙\n4. 丁\n"
 
+        def build(block, number, _section="", **_kwargs):
+            return {"stem": block, "source": {"question_no": str(number)}}, {}, {}
+
         def save(item, _document, _batch_id, _origin, _failure=None, **_kwargs) -> bool:
-            saved.append(item["id"])
+            number = str((_document.get("source") or {}).get("question_no") or "")
+            saved.append(item.get("id") or ("new:" + number))
+            documents[number] = _document
             return True
 
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
                 mock.patch.object(mineru_whole, "document_of_with_images",
-                                  side_effect=lambda block, _number, _section="", **_kwargs: (
-                                      {"stem": block}, {}, {})), \
+                                  side_effect=build), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save):
             result = await mineru_whole._run_whole(
                 "B-001", items, [0, 1, 2], _binding(), route, None,
                 {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 7})
-        self.assertEqual(saved, ["p1", "p2"])
-        self.assertEqual(result["filled"], 2)
-        self.assertTrue(result["whole"])
+        # 本地没有第 4 题：仍按云端题干建一条新题（item 无 id ⇒ 新 pending 行）。
+        self.assertEqual(saved, ["p1", "p2", "new:4"])
+        self.assertEqual(result["filled"], 3)
+        self.assertEqual(result["attempted"], 3, "分母改用云端题数")
+        self.assertEqual(result["missing_local"], [4])
+        self.assertEqual(route["mineru_questions"], 3)
+        self.assertEqual(route["missing_local"], [4])
+        editor = documents["4"]["extensions"]["org.jiuzhang.editor"]
+        self.assertTrue(editor["local_crop_missing"])
+        self.assertEqual(editor["local_crop_missing_question_no"], 4)
         entries = {(entry["step"], entry["severity"]): entry["reason"]
                    for entry in route["failures"]}
-        self.assertIn("整卷认出第 4 题，本地漏切",
-                      entries[(mineru_whole.MISSING_STEP, "warn")])
+        self.assertIn("整卷第 4 题云端认出、本地未切出图",
+                      entries[(mineru_whole.MISSING_IMAGE_STEP, "warn")])
         self.assertIn("没认出第 3 题", entries[(mineru_whole.WHOLE_STEP, "error")])
+        created = next(entry for entry in route["failures"]
+                       if entry.get("code") == "whole_missing_local_crop")
+        self.assertEqual(created["question_no"], 4)
+        self.assertEqual(created["severity"], "warn")
         missing = next(entry for entry in route["failures"]
                        if entry.get("code") == "whole_not_recognized")
         self.assertEqual(missing["question_no"], 3)

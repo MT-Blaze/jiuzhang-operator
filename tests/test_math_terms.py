@@ -85,6 +85,87 @@ class SdkFacadeTest(unittest.TestCase):
 
         self.assertIs(facade.split_parallel, math_terms.split_parallel)
         self.assertIs(facade.is_bare_coordinate, math_terms.is_bare_coordinate)
+        self.assertIs(facade.normalize_superscripts,
+                      math_terms.normalize_superscripts)
+        self.assertIs(facade.is_set_literal, math_terms.is_set_literal)
+        self.assertIs(facade.normalize_set_literal,
+                      math_terms.normalize_set_literal)
+        self.assertIs(facade.set_literal_spans, math_terms.set_literal_spans)
+        self.assertIs(facade.normalize_set_braces,
+                      math_terms.normalize_set_braces)
+        self.assertIs(facade.normalize_math_content,
+                      math_terms.normalize_math_content)
+
+
+class SuperscriptTest(unittest.TestCase):
+    def test_unicode_superscripts_fold_to_latex(self) -> None:
+        self.assertEqual(math_terms.normalize_superscripts("2⁵=32"), "2^{5}=32")
+        self.assertEqual(math_terms.normalize_superscripts("2ⁿ-1"), "2^{n}-1")
+        self.assertEqual(math_terms.normalize_superscripts("x²"), "x^{2}")
+        self.assertEqual(math_terms.normalize_superscripts(r"\text{cm²}"),
+                         r"\text{cm²}")
+        self.assertEqual(math_terms.normalize_superscripts("普通中文"),
+                         "普通中文")
+
+    def test_superscript_idempotent(self) -> None:
+        once = math_terms.normalize_superscripts("2⁵+2ⁿ-1")
+        self.assertEqual(math_terms.normalize_superscripts(once), once)
+
+
+class SetLiteralTest(unittest.TestCase):
+    def test_set_literals_normalize_to_escaped_braces(self) -> None:
+        for source, expected in (
+            ("{1,2,3}", r"\{1,2,3\}"),
+            ("{1}", r"\{1\}"),
+            ("{3}", r"\{3\}"),
+            ("{-1,0,2,3}", r"\{-1,0,2,3\}"),
+            ("{x|4<x<5}", r"\{x|4<x<5\}"),
+            ("{a,b}", r"\{a,b\}"),
+            ("{1,2^{n}}", r"\{1,2^{n}\}"),
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(math_terms.is_set_literal(source))
+                self.assertEqual(math_terms.normalize_set_literal(source),
+                                 expected)
+
+    def test_non_sets_are_not_recognized(self) -> None:
+        for source in ("{Hello,World}", "{cm}", "{甲,乙}", "{}", "{1,2",
+                       "{1，2}", "{x^}{y}"):
+            with self.subTest(source=source):
+                self.assertFalse(math_terms.is_set_literal(source))
+                self.assertIsNone(math_terms.normalize_set_literal(source))
+
+    def test_bare_set_spans_skip_latex_structures(self) -> None:
+        text = "集合{1,2,3}的非空子集有{1}，且T={1,2}。"
+        spans = math_terms.set_literal_spans(text)
+        self.assertEqual([text[start:end] for start, end in spans],
+                         ["{1,2,3}", "{1}", "{1,2}"])
+        for source in (r"\frac{1}{2}", "x^{2}", r"\text{集合{1,2}}",
+                       r"\{1,2\}"):
+            with self.subTest(source=source):
+                self.assertEqual(math_terms.set_literal_spans(source), [])
+
+    def test_normalize_set_braces_protects_latex(self) -> None:
+        cases = (
+            ("T={1,2,3}", r"T=\{1,2,3\}"),
+            ("M_n={a_k|a_k=5-2k,k=1,2,…,n}={3,1,-1,-3,…,5-2n}",
+             r"M_n=\{a_k|a_k=5-2k,k=1,2,…,n\}=\{3,1,-1,-3,…,5-2n\}"),
+            (r"\frac{1}{2}", r"\frac{1}{2}"),
+            ("x^{2}+x_{n}", "x^{2}+x_{n}"),
+            (r"\text{集合{1,2}}", r"\text{集合{1,2}}"),
+            (r"\{1,2\}", r"\{1,2\}"),
+            (r"\left\{1,2\right\}", r"\left\{1,2\right\}"),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(math_terms.normalize_set_braces(source),
+                                 expected)
+
+    def test_normalize_math_content_combines_scripts_and_sets(self) -> None:
+        self.assertEqual(math_terms.normalize_math_content("T={1,2ⁿ}"),
+                         r"T=\{1,2^{n}\}")
+        once = math_terms.normalize_math_content("T={1,2ⁿ}")
+        self.assertEqual(math_terms.normalize_math_content(once), once)
 
 
 if __name__ == "__main__":

@@ -226,6 +226,76 @@ class FourEntrancesTest(unittest.TestCase):
         self._settle_dedupe_threads()
         self._assert_collapsed(item["id"], "单题 AI 识别")
 
+    def test_04_answer_and_solution_math_are_wrapped_before_write(self) -> None:
+        """答案/解析里的裸 LaTeX 命令在落库前补定界符（2026-12-14 B-004）。"""
+        batch_id = self._batch()
+        document = {
+            "type": "fill_blank",
+            "stem": "已知 $x$ 满足方程，则 $x = \\fillin$",
+            "difficulty": "L2",
+            "prompt": "",
+            "source": {"question_no": "13"},
+            "answer": {"kind": "expression", "content": "\\frac{1}{2}",
+                       "final": "\\frac{1}{2}"},
+            "solution": "(1) m=\\frac{4}{5},\\tan\\alpha=\\frac{3}{4} "
+                        "(2) \\sin2\\alpha=\\frac{24}{25}",
+        }
+        saved = self.service.save_draft([{"question": document, "page_no": 1}],
+                                        batch_id=batch_id)
+        self._settle_dedupe_threads()
+        stored = self._stored(saved["saved_ids"][0])
+        self.assertEqual(stored["answer"]["content"], "$\\frac{1}{2}$")
+        self.assertEqual(stored["answer"]["final"], "$\\frac{1}{2}$")
+        self.assertEqual(
+            stored["solution"],
+            "(1) $m=\\frac{4}{5},\\tan\\alpha=\\frac{3}{4}$ "
+            "(2) $\\sin2\\alpha=\\frac{24}{25}$")
+        # 同一道题原样再存一次，公式段不许再包一层。
+        self.service.save_draft([{"question": stored, "page_no": 1,
+                                  "pending_id": saved["saved_ids"][0]}],
+                                batch_id=batch_id)
+        self._settle_dedupe_threads()
+        again = self._stored(saved["saved_ids"][0])
+        self.assertEqual(again["answer"], stored["answer"])
+        self.assertEqual(again["solution"], stored["solution"])
+
+    def test_05_legacy_rows_are_wrapped_on_read_without_rewrite(self) -> None:
+        """旧批次没写库也要能正确显示：读出来补定界符，库里的原文不动。"""
+        batch_id = self._batch()
+        document = {
+            "type": "fill_blank", "stem": "已知 $x$，则 $x = \\fillin$",
+            "difficulty": "L2", "prompt": "", "source": {"question_no": "13"},
+            "answer": {"kind": "text", "content": "\\frac{1}{2}",
+                       "final": "\\frac{1}{2}"},
+            "solution": "(1) m=\\frac{4}{5},\\tan\\alpha=\\frac{3}{4}",
+        }
+        saved = self.service.save_draft([{"question": document, "page_no": 1}],
+                                        batch_id=batch_id)
+        pending_id = saved["saved_ids"][0]
+        # 复刻旧数据：绕开收口，直接把裸 LaTeX 写回库。
+        con = sqlite3.connect(str(Path(self.tmp.name) / "pending.db"))
+        try:
+            row = con.execute("SELECT doc_json FROM pending_questions WHERE id = ?",
+                              (pending_id,)).fetchone()
+            legacy = json.loads(row[0])
+            legacy["answer"] = {"kind": "text", "content": "\\frac{1}{2}",
+                                "final": "\\frac{1}{2}"}
+            legacy["solution"] = "(1) m=\\frac{4}{5},\\tan\\alpha=\\frac{3}{4}"
+            con.execute("UPDATE pending_questions SET doc_json = ? WHERE id = ?",
+                        (json.dumps(legacy, ensure_ascii=False), pending_id))
+            con.commit()
+        finally:
+            con.close()
+        item = next(one for one in self.service.list_batch_questions(batch_id)["items"]
+                    if one["id"] == pending_id)
+        question = item["question"]
+        self.assertEqual(question["answer"]["content"], "$\\frac{1}{2}$")
+        self.assertEqual(question["solution"],
+                         "(1) $m=\\frac{4}{5},\\tan\\alpha=\\frac{3}{4}$")
+        # 读出来归一不等于写库：原始行仍旧是裸 LaTeX。
+        self.assertEqual(self._stored(pending_id)["answer"]["content"],
+                         "\\frac{1}{2}")
+
     def test_03_resplit_reidentify_back_collapses(self) -> None:
         """重切（重认）：recognize/reidentify.py 写回用的同一个 save_back。"""
         from app.core.ingest.recognize import shared, reidentify
@@ -255,8 +325,12 @@ const src = window.JzoEditorExamSource.create({});
 const stem = "若函数 $f(x) = x$ ，则 $f[f(-1)] = (\\quad)$";
 const doc = { type: "single_choice", stem: stem,
   options: [{ key: "A", content: "1" }, { key: "B", content: "2" }],
-  answer: { kind: "choice", choice_keys: ["A"], final: "A" } };
+  answer: { kind: "choice", choice_keys: ["A"], final: "A" },
+  solution: "(1) m=\\frac{4}{5}" };
+const parsed = src.parseExamSource(src.buildExamSource(doc));
 const once = src.ensureChoiceBracket(stem, false);
+const imgStem = "则 $m = (\\quad)$\n\n$![](/static/pending/a.jpg)$\\paren";
+const imgOnce = src.ensureChoiceBracket(imgStem, false);
 process.stdout.write("RESULT:" + JSON.stringify({
   hand: once,
   handIdem: src.ensureChoiceBracket(once, false) === once,
@@ -264,9 +338,16 @@ process.stdout.write("RESULT:" + JSON.stringify({
   qquad: src.ensureChoiceBracket("则 $m = (\\qquad)$", false),
   leftright: src.ensureChoiceBracket("则 $m = \\left(\\quad\\right)$", false),
   empty: src.ensureChoiceBracket("则 $m = ( )", false),
+  img: imgOnce,
+  imgIdem: src.ensureChoiceBracket(imgOnce, false) === imgOnce,
+  display: src.displayStem(imgStem, "single_choice"),
+  displayIdem: src.displayStem(imgOnce, "single_choice") === imgOnce,
+  displayNonChoice: src.displayStem(imgStem, "solution"),
   source: src.buildExamSource(doc).split("\n").filter(function (line) {
     return line.indexOf("f[f(-1)]") >= 0;
   })[0] || "",
+  analysis: parsed.analysis,
+  analysisHasStem: parsed.analysis.indexOf("若函数") >= 0,
 }));
 """
 
@@ -295,6 +376,18 @@ class ExamSourceNodeTest(unittest.TestCase):
         self.assertEqual(result["qquad"], "则 $m = (\\qquad)$")
         self.assertEqual(result["leftright"], "则 $m = \\left(\\quad\\right)$")
         self.assertEqual(result["empty"], "则 $m = \\paren", "真正空的括号仍走老口径")
+        self.assertEqual(result["img"], "则 $m = $\\paren\n\n![](/static/pending/a.jpg)",
+                         "末尾图块：手绘空括号让位，只留一个 \\paren，图块独占一行")
+        self.assertTrue(result["imgIdem"], "带图题干连跑两次必须不变")
+        self.assertEqual(result["display"], result["img"],
+                         "渲染栏显示口径必须与落库口径一致")
+        self.assertTrue(result["displayIdem"], "渲染栏显示口径必须幂等")
+        self.assertIn("(\\quad)", result["displayNonChoice"],
+                      "非选择题显示时不许把作答位改掉")
+        self.assertEqual(result["analysis"], "(1) m=\\frac{4}{5}",
+                         "解析只装 solution，不许把题干再拼进来")
+        self.assertFalse(result["analysisHasStem"],
+                         "解析开头重复出现题干：" + result["analysis"][:60])
         self.assertIsNone(DOUBLED.search(result["source"]),
                           "建出的 exam-zh 源码里还留着重复作答位：" + result["source"][-40:])
 

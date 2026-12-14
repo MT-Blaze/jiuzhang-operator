@@ -42,6 +42,7 @@ __all__ = [
     "find_blanks",
     "count_blanks",
     "collapse_trailing_slots",
+    "strip_trailing_hand_slots",
     "trailing_filled_paren",
     "remove",
     "rewrite",
@@ -276,6 +277,26 @@ def trailing_filled_paren(text: object) -> int:
         if before.isascii() and (before.isalnum() or before == "_"):
             return -1
     return match.start()
+
+
+def strip_trailing_hand_slots(text: object) -> str:
+    r"""删掉末尾连续的手绘空括号（``(\quad)`` 一族），保留其后的句读与公式定界符。
+
+    只认与 :func:`collapse_trailing_slots` 同款的空白口径；括号里有内容
+    （``(1,2)``）不是作答位，原样保留。给「末尾带图块」的选择题收口用：作答位
+    统一落成 ``\paren`` 之前，先把原卷手绘空括号摘掉，避免渲染成两对括号。
+    """
+    source = str(text or "")
+    if not source:
+        return source
+    # 同一段手绘空括号后面只允许跟空白/句读/公式定界符，避免误删题面里的括号。
+    trailing = re.compile(_TRAILING_SLOT + rf"(?=(?:{_TAIL_GAP})*\Z)")
+    out = source
+    while True:
+        match = trailing.search(out)
+        if match is None:
+            return out
+        out = out[:match.start()] + out[match.end():]
 
 
 def _warnings(blanks: list[Blank]) -> list[str]:
