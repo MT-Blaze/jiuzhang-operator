@@ -150,5 +150,200 @@ class HostDdlStatementListTest(unittest.TestCase):
             self.assertTrue(sqlite3.complete_statement(statement), statement)
 
 
+_V1_QUESTIONS_DDL = """
+CREATE TABLE questions (
+    id              TEXT PRIMARY KEY,
+    schema_version  TEXT NOT NULL,
+    type            TEXT NOT NULL,
+    stem            TEXT NOT NULL,
+    options_json    TEXT,
+    answer_json     TEXT,
+    solution        TEXT,
+    difficulty      TEXT NOT NULL,
+    tags_json       TEXT,
+    taxonomy_json   TEXT,
+    source_json     TEXT,
+    images_json     TEXT,
+    extensions_json TEXT,
+    status          TEXT NOT NULL,
+    revision        INTEGER NOT NULL,
+    author          TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+"""
+
+
+def _seed_v1_db(path: Path, rows: list[tuple[str, str]]) -> None:
+    """造一个 user_version=1 的旧库；difficulty 故意不设 CHECK，便于塞脏值触发迁移失败。"""
+    con = sqlite3.connect(path)
+    try:
+        con.execute(_V1_QUESTIONS_DDL)
+        for question_id, difficulty in rows:
+            con.execute(
+                "INSERT INTO questions (id, schema_version, type, stem, difficulty, "
+                "status, revision, created_at, updated_at) "
+                "VALUES (?, '1.0', 'single_choice', ?, ?, 'draft', 1, "
+                "'2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+                (question_id, f"题干 {question_id}", difficulty),
+            )
+        con.execute("PRAGMA user_version = 1")
+        con.commit()
+    finally:
+        con.close()
+
+
+class InitDbTransactionTest(unittest.TestCase):
+    """init_db 的建表/迁移必须真正处于显式事务，失败回滚后还能重新迁移。"""
+
+    def setUp(self) -> None:
+        from app.core.config import settings
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self._saved = (os.environ.get("JZO_DATA_DIR"), settings.workspace_id)
+        os.environ["JZO_DATA_DIR"] = self.tmp.name
+        settings.workspace_id = None
+        self.addCleanup(self._restore)
+        self.db_path = Path(db.database_path())
+
+    def _restore(self) -> None:
+        from app.core.config import settings
+
+        settings.workspace_id = self._saved[1]
+        if self._saved[0] is None:
+            os.environ.pop("JZO_DATA_DIR", None)
+        else:
+            os.environ["JZO_DATA_DIR"] = self._saved[0]
+
+    def _tables(self) -> set[str]:
+        con = sqlite3.connect(self.db_path)
+        try:
+            return {row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        finally:
+            con.close()
+
+    def _version(self) -> int:
+        con = sqlite3.connect(self.db_path)
+        try:
+            return int(con.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            con.close()
+
+    def test_01_fresh_init_builds_schema_with_pragmas_intact(self) -> None:
+        db.init_db()
+        self.assertEqual(self._version(), db.SCHEMA_VERSION)
+        self.assertEqual(self._tables(), {"questions", "question_tombstones"})
+        self.assertEqual(db.BUSY_TIMEOUT_MS, int(db.BUSY_TIMEOUT_SECONDS * 1000))
+        con = db.connect()
+        try:
+            self.assertEqual(con.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(con.execute("PRAGMA busy_timeout").fetchone()[0],
+                             db.BUSY_TIMEOUT_MS)
+            self.assertEqual(
+                str(con.execute("PRAGMA journal_mode").fetchone()[0]).lower(), "wal")
+        finally:
+            con.close()
+
+    def test_02_failed_v1_migration_rolls_back_ddl_and_retries_after_data_fix(self) -> None:
+        _seed_v1_db(self.db_path, [("q_ok", "basic"), ("q_bad", "L9")])
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.init_db()
+
+        self.assertEqual(self._version(), 1, "失败后 user_version 必须还是旧值")
+        tables = self._tables()
+        self.assertNotIn("questions__v2", tables,
+                         "失败后残留 questions__v2，下次启动会撞 table exists 永久打不开")
+        self.assertIn("questions", tables)
+        con = sqlite3.connect(self.db_path)
+        try:
+            rows = dict(con.execute("SELECT id, difficulty FROM questions"))
+        finally:
+            con.close()
+        self.assertEqual(rows, {"q_ok": "basic", "q_bad": "L9"},
+                         "回滚后旧表数据必须原样还在")
+
+        # 不修数据再跑一遍：仍失败在 CHECK 上，而不是 table questions__v2 already exists
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.init_db()
+        self.assertNotIn("questions__v2", self._tables())
+
+        con = sqlite3.connect(self.db_path)
+        try:
+            con.execute("UPDATE questions SET difficulty = 'hard' WHERE id = 'q_bad'")
+            con.commit()
+        finally:
+            con.close()
+
+        db.init_db()
+        self.assertEqual(self._version(), db.SCHEMA_VERSION)
+        tables = self._tables()
+        self.assertNotIn("questions__v2", tables)
+        con = sqlite3.connect(self.db_path)
+        try:
+            migrated = dict(con.execute("SELECT id, difficulty FROM questions"))
+            versions = {row[0] for row in con.execute("SELECT schema_version FROM questions")}
+            indexes = {row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'")}
+        finally:
+            con.close()
+        self.assertEqual(migrated, {"q_ok": "L1", "q_bad": "L3"})
+        self.assertEqual(versions, {"2.0"})
+        for index in ("idx_questions_created_at", "idx_questions_type",
+                      "idx_questions_difficulty", "idx_questions_status"):
+            self.assertIn(index, indexes)
+        stamp = Path(str(self.db_path) + ".pre-v2.bak")
+        self.assertTrue(db._backup_is_sound(stamp), "迁移前备份必须是可用库")
+
+    def test_03_empty_old_backup_is_replaced_atomically(self) -> None:
+        _seed_v1_db(self.db_path, [("q1", "basic")])
+        stamp = Path(str(self.db_path) + ".pre-v2.bak")
+        stamp.write_bytes(b"")
+        db.init_db()
+        self.assertGreater(stamp.stat().st_size, 0)
+        self.assertTrue(db._backup_is_sound(stamp))
+        con = sqlite3.connect(stamp)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
+        finally:
+            con.close()
+        self.assertEqual([p.name for p in self.root.iterdir()
+                          if p.name.startswith(f".{stamp.name}.")], [])
+
+    def test_04_corrupt_old_backup_is_replaced_atomically(self) -> None:
+        _seed_v1_db(self.db_path, [("q1", "basic")])
+        stamp = Path(str(self.db_path) + ".pre-v2.bak")
+        stamp.write_bytes(b"not a sqlite database")
+        db.init_db()
+        self.assertTrue(db._backup_is_sound(stamp), "损坏的旧 .bak 必须被有效备份替换")
+        con = sqlite3.connect(stamp)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
+        finally:
+            con.close()
+        self.assertEqual([p.name for p in self.root.iterdir()
+                          if p.name.startswith(f".{stamp.name}.")], [])
+
+    def test_05_failed_atomic_replace_cleans_tmp_and_leaves_v1_intact(self) -> None:
+        _seed_v1_db(self.db_path, [("q1", "basic")])
+        stamp = Path(str(self.db_path) + ".pre-v2.bak")
+        with mock.patch.object(db.os, "replace", side_effect=OSError("模拟替换失败")):
+            with self.assertRaises(OSError):
+                db.init_db()
+        self.assertFalse(stamp.exists(), "原子替换失败不得留下半截 .bak")
+        self.assertEqual([p.name for p in self.root.iterdir()
+                          if p.name.startswith(f".{stamp.name}.")], [],
+                         "临时备份文件必须清理干净")
+        self.assertEqual(self._version(), 1)
+        self.assertNotIn("questions__v2", self._tables())
+        con = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
+        finally:
+            con.close()
+
+
 if __name__ == "__main__":
     unittest.main()
