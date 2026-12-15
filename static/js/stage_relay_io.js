@@ -248,7 +248,8 @@
 
     if (method === "pending.save_draft" || method === "pending.approve"
         || method === "pending.delete" || method === "pending.delete_batch"
-        || method === "pending.purge_duplicates" || method === "pending.set_pages") {
+        || method === "pending.purge_duplicates" || method === "pending.set_pages"
+        || method === "pending.exam_force") {
       // 写中转站与写主库同权：必须先声明 questions:write，令牌仍留在宿主侧。
       var pendingPermissions = (tab.plugin && tab.plugin.permissions) || [];
       if (pendingPermissions.indexOf("questions:write") < 0) {
@@ -288,6 +289,24 @@
         }).then(function (result) {
           var gone = (result && Array.isArray(result.deleted)) ? result.deleted : purgeDrops;
           emitPendingUpdated("delete", gone, result);
+          done(result);
+        }, fail);
+        return true;
+      }
+      if (method === "pending.exam_force") {
+        // 试卷级内容查重拦截后的显式放行：老师确认这套卷子仍要录入。
+        var forceExamBatchId = textValue(payload, "batch_id", 40);
+        if (!/^B-\d{3,}$/.test(forceExamBatchId)) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "批次编号不合法" });
+          return true;
+        }
+        withWriteToken("/api/pending/batches/" + encodeURIComponent(forceExamBatchId)
+          + "/exam-force", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({})
+        }).then(function (result) {
+          emitPendingUpdated("exam_force", [], result);
           done(result);
         }, fail);
         return true;

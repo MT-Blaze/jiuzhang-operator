@@ -461,7 +461,8 @@ payload = { command_id, context, from, trace }
 | ✍ `POST /api/meta/schools/suggest` | AI 补全：`{"short_name"}` → `{full_name, confidence, mock}`；**只回建议不落库**，老师确认后再走上一行建档；简称空串直接 400 |
 | ~~`GET /api/meta/tags?scene=&q=`~~ | **已移除（2026-12-04，回 404）**：题目标签维度已下架（0 题使用）；`exam_types` 表结构保留但不再读写 |
 | ~~✍ `POST /api/meta/tags`~~ | **已移除（2026-12-04，回 404）**：标签记忆一并下线 |
-| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。2026-12-15 起录题阶段已取消题级后台初查：卡片不再带 `dedupe` 字段、`save_draft` 的 `dedupe_queued` 恒为 `false` |
+| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。2026-12-15 起录题阶段已取消题级后台初查：卡片不再带 `dedupe` 字段、`save_draft` 的 `dedupe_queued` 恒为 `false`。卡片另带 `exam_duplicate`（试卷级内容查重结论，可能为 `null`）：`{duplicate, matched, total, ratio, main_matched, prior_batch_id, prior_matched, source: "main"|"prior_batch", forced, checked_at}`；`duplicate=true` 且未 `forced` 时该批默认被拦下，存入主库会被拒 |
+| ✍ `POST /api/pending/batches/{batch_id}/exam-force` | 试卷级查重【仍要录入】：把该批 `exam_duplicate.forced` 置真以解除存入拦截（没有拦截记录回 400，批次不存在回 404） |
 | `GET /api/pending/batches/{batch_id}/questions` | 某批次池内题目（每条带完整题目文档，可直接渲染） |
 | `GET /api/pending/meta/history` | 最近用过的地区 / 主体 / 考试类型 / 学科 / 明细学校，开新批次自动带出 |
 | ✍ `POST /api/ingest/files` | 【开始解析】才调用：`{"files":[{"name","data_url"}]}` → 201 立起批次（先占位、后台解析后原地替换），返回 `batch_id` / 占位题 / `parsing` |

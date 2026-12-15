@@ -52,6 +52,8 @@
     "pending.batch_duplicates", "pending.purge_duplicates",
     // 军令 #32 · 第五步：重题池。列表 / 单条只读（渲染对比的原料），四个动作走写令牌。
     "pending.pool_list", "pending.pool_get", "pending.pool_act", "pending.pool_save",
+    // 试卷级内容查重（2026-12-15）：同一套试卷换了文件格式也认得出；【仍要录入】显式解除拦截。
+    "pending.exam_force",
     // 军令 #28：全域数据字典。读学校，写学校（写走一次性令牌）。
     "meta.schools", "meta.school_create", "meta.school_suggest",
     // 学校使用频次（2026-12-05）：选中即记一次，只影响候选排序，不建档。
