@@ -36,8 +36,8 @@ class HostGuardTest(unittest.TestCase):
 
     def test_02_ai_only_methods_are_listed(self) -> None:
         ai_only = _array("AI_ONLY_METHODS")
-        self.assertIn("agent.refine", ai_only)
         self.assertIn("ai.recognize", ai_only)
+        self.assertNotIn("agent.refine", ai_only, "AI 副驾改写已随 2026-12-15 精简退役")
         self.assertTrue(ai_only <= _array("RELAY_METHODS"), "AI 方法必须在总白名单里")
 
     def test_03_permission_comes_from_the_manifest_not_the_payload(self) -> None:

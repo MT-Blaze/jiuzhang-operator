@@ -1369,10 +1369,9 @@ class StageRelayContractTest(unittest.TestCase):
 
     def test_stage_relay_whitelist_and_plugin_scoping(self) -> None:
         source = stage_source()
-        for method in ("bank.list", "bank.stats", "bank.get", "bank.random", "bank.create",
-                       "bank.topics", "bank.topic_notes", "bank.review", "bank.update",
-                       "bank.sources",
-                       "basket.list", "basket.add", "basket.remove", "basket.clear"):
+        for method in ("bank.list", "bank.stats", "bank.get", "bank.update",
+                       "bank.engine_create", "bank.engine_meta", "bank.engine_knowledge",
+                       "basket.list", "basket.remove", "basket.clear"):
             self.assertIn(f'"{method}"', source)
         self.assertNotIn('payload.plugin_id', source)
         self.assertIn("/api/bank/plugins/\" + encodeURIComponent(pluginId)", source)
@@ -1389,7 +1388,7 @@ class StageRelayContractTest(unittest.TestCase):
                          "插件 id 不许再写进宿主运行时")
         self.assertIn("bankProviderBase()", source)
         self.assertNotIn("CANONICAL_BANK_ID", source, "宿主里不该再有写死的公共题库常量")
-        self.assertIn('permissions.indexOf("questions:write")', source)
+        self.assertIn('.indexOf("questions:write")', source)
         self.assertIn('emit("system.question_updated"', source)
 
     def test_three_end_editing_protocol(self) -> None:
@@ -1402,7 +1401,7 @@ class StageRelayContractTest(unittest.TestCase):
         self.assertIn("function isEditorPluginId(", source)
         # 公共真题库的只读通道也归到 canonical，录题端才不会查自己的空库
         self.assertIn("var sharedBase = ", source)
-        for channel in ('sharedBase + "/review?', 'sharedBase + "/questions/', 'sharedBase + "/topics'):
+        for channel in ('sharedBase + "/questions/',):
             self.assertIn(channel, source)
         # 题库三合一（4.0.0，撤销 #SPLIT-03 的纯后台断言）：引擎、字典、看板同包，
         # 看板即入口，改题仍一律发 system.open_editor 跳录题端。

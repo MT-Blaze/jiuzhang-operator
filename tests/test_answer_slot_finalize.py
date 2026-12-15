@@ -296,21 +296,17 @@ class FourEntrancesTest(unittest.TestCase):
         self.assertEqual(self._stored(pending_id)["answer"]["content"],
                          "\\frac{1}{2}")
 
-    def test_03_resplit_reidentify_back_collapses(self) -> None:
-        """重切（重认）：recognize/reidentify.py 写回用的同一个 save_back。"""
-        from app.core.ingest.recognize import shared, reidentify
+    def test_03_resave_back_collapses(self) -> None:
+        """写回：同一个 save_back 收口，回填后作答位合并。"""
+        from app.core.ingest.recognize import shared
 
-        source = Path(reidentify.__file__).read_text(encoding="utf-8")
-        self.assertIn('recognize_shared.save_back(item, document, batch_id, '
-                      '"review.reidentify")', source,
-                      "重切入口必须走同一个回填收口，不许另起一条写库路")
         batch_id = self._batch()
         item = self._place_broken_row(batch_id)
         document = dict(item.get("question") or {})
         document["stem"] = BROKEN_STEM + "\\paren"
         self.assertTrue(shared.save_back(item, document, batch_id, "review.reidentify"))
         self._settle_dedupe_threads()
-        self._assert_collapsed(item["id"], "重切")
+        self._assert_collapsed(item["id"], "写回")
 
 
 _EXAM_SOURCE_DRIVER = r"""

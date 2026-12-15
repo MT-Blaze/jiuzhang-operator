@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
 from app.core.config import plugin_source_root  # noqa: E402
 
 UI_INTAKE = (plugin_source_root() or (ROOT / "plugins")) / "org.jiuzhang.editor" / "dist" / "ui_intake.js"
+UI_ROUTE = UI_INTAKE.with_name("ui_intake_route.js")
 UI_FAILURE = UI_INTAKE.with_name("ui_failure_surface.js")
 
 HARNESS_JS = r"""
@@ -138,7 +139,7 @@ class WatchRouteContractTest(unittest.TestCase):
     """静态判据：阈值、退避、文案、停表条件都在源码里钉住。"""
 
     def test_stall_line_is_longer_than_backend_limit(self) -> None:
-        js = UI_INTAKE.read_text(encoding="utf-8")
+        js = UI_ROUTE.read_text(encoding="utf-8")
         hit = re.search(r"ROUTE_STALL_MS\s*=\s*(\d+)", js)
         self.assertIsNotNone(hit, "找不到停表阈值")
         value = int(hit.group(1))
@@ -146,7 +147,7 @@ class WatchRouteContractTest(unittest.TestCase):
         self.assertGreater(value, 900000, "停表线必须长于后端 900 秒识别上限")
 
     def test_retry_chain_and_banner_are_present(self) -> None:
-        js = UI_INTAKE.read_text(encoding="utf-8")
+        js = UI_ROUTE.read_text(encoding="utf-8")
         self.assertIn("ROUTE_RETRY_MS = [1000, 2000, 4000, 8000, 15000]", js)
         self.assertIn(LINK_TEXT, js)
         self.assertIn("routeLinkError", js)
@@ -211,6 +212,7 @@ class WatchRouteBrowserTest(unittest.TestCase):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.set_content("<!doctype html><html><body></body></html>")
+        page.add_script_tag(path=str(UI_ROUTE))
         page.add_script_tag(path=str(UI_INTAKE))
         page.evaluate(HARNESS_JS)
         return page

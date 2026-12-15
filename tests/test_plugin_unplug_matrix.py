@@ -38,11 +38,11 @@ PLUGIN_IDS = (
 )
 UNIQUE_PROBES = {
     "org.jiuzhang.bank-engine": "/api/bank/textbooks",
-    "org.jiuzhang.editor": "/api/questions",
+    "org.jiuzhang.editor": "/api/meta/schools",
 }
 CORE_PROBES = {
     "org.jiuzhang.bank-engine": "/api/bank/textbooks",
-    "org.jiuzhang.editor": "/api/questions",
+    "org.jiuzhang.editor": "/api/meta/schools",
 }
 
 

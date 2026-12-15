@@ -673,22 +673,23 @@ frontend = "dist/index.html"
 ```
 
 
+> **2026-12-15 精简**：官方插件零调用的 Host API 方法已从宿主中继与白名单移除：
+> `bank.random` / `bank.create` / `bank.delete` / `bank.review` / `bank.topic_notes` / `bank.sources` / `bank.topics` / `bank.engine_exam_points` /
+> `basket.add` / `basket.active_add` / `meta.scenes` / `meta.tags` / `meta.tag_remember` / `pending.reidentify` / `pending.reidentify_spans` /
+> `agent.refine` / `plugins.list` / `workspace.state` / `plugin.install_url` / `stage.open_editor` / `norm.*`。
+> 写题走 `bank.engine_create` / `bank.update`（HTTP 兼容端点按原路径保留，详见 `API_REFERENCE.md` 顶部变更说明）。
+
 | 方法 | 用途 | 关键约束 |
 | --- | --- | --- |
 | `bank.list` | 分页取题 | `grade` / `difficulty` / `type` / `chapter` / `textbook` / `q` / `page` / `page_size`；`page_size` ≤100，搜索词 ≤100 字；面板的展示值「全部」由宿主翻译为「不过滤」 |
 | `bank.stats` | 年级/难度/题型/章节计数 | 只读 |
 | `bank.get` | 单题全文 | `id` 必须匹配 `^[A-Za-z0-9_-]{1,80}$` |
-| `bank.sources` | 一题挂的全部原卷（一题多卷，军令 #21） | `payload.id` 同上；按挂载先后返回 `{question_id, items[]}`，第一项即主来源；`bank.get` 只给主来源，编辑态靠这里回填整组 |
-| `bank.random` | 按条件随机一题 | 无匹配时返回 404 |
-| `bank.create` | 新增一道题（v0.6.2） | 需 `questions:write` 权限；`payload.question` 必须符合 Question dataclass 契约；**只能写入当前活跃题库 provider**（默认 `org.jiuzhang.bank-engine`），插件自报目标无效；ID / 时间戳由底座生成。`payload.sources` 可选：额外原卷（≤8 条，字段只收 `paper_title` / `year` / `exam_type` / `school` / `question_no`），走关系表，不进题目文档 |
 | `bank.update` | 修改一道题 | 需 `questions:write`；`payload.sources` 给了就整组重挂（空数组只留主来源），`question.source: null` 清空主来源；其余口径见 `API_REFERENCE.md` §2.7 |
 | `basket.list` | 读题篮 | `expand: true` 时附带题目全文 |
-| `basket.add` | 加题（批量） | 最多 200 个 id；全部必须存在于**当前插件自己的题库**，否则整批拒绝 |
-| `basket.active_add` | 加题到题篮（记在**当前活跃题库**名下） | 参数与 `basket.add` 相同；供浏览型插件使用，避免题目被记到一个空库名下导致读题篮时取不到全文 |
 | `basket.remove` | 移除一题 | 需要题目 id |
 | `basket.clear` | 清空 | 无参数 |
 | `asset.upload` | 上传框选/切出的题目配图（军令 #13） | 需 `assets:write` 权限；`payload.data_url` 只接受 PNG / JPEG / WebP 的 base64 data URL，解码后 ≤8 MiB；文件名由底座生成，返回 `{id, uri, mime, bytes, sha256}`，`uri` 可直接写进 `\includegraphics{...}` 与 `images[].uri` |
-| `text.clean_latex` | 脏 LaTeX 规则清洗（军令 #21） | `payload.text` ≤20000 字，超长直接回 `BAD_REQUEST`，**不截断**；返回 `{ok, text, changed, rules[], options[]}`。底座实现只有 `app/core/question_parser.py` 的 `clean_dirty_latex` 一处：定界符、等价记号、`\displaystyle`、`\fillin`、文本宏转 Markdown、列表与 `choices` 环境；同一输入永远同一输出，不调模型、不碰题库 |
+| `text.clean_latex` | 脏 LaTeX 规则清洗（军令 #21） | `payload.text` ≤20000 字，超长直接回 `BAD_REQUEST`，**不截断**；返回 `{ok, text, changed, rules[], options[]}`。底座实现只有 `app/core/content/question_parser.py` 的 `clean_dirty_latex` 一处：定界符、等价记号、`\displaystyle`、`\fillin`、文本宏转 Markdown、列表与 `choices` 环境；同一输入永远同一输出，不调模型、不碰题库 |
 | `layout.model_status` | 本地 YOLO 模型仓库快照 | 只读；返回 `{hardware:{ready,providers,gpu,hardware_label}, models:{...}, download}`，`models` 的键按插件目录 `model_config.toml` 实际配置的型号返回（当前发行只有 `full`）。不出网、不碰库，插件据此决定是否弹下载窗与播报哪一路硬件 |
 | `layout.model_download` | 按需下载本地 YOLO 模型 | 需 `questions:write`；`payload.kind` 只认 `model_config.toml` 已配置的型号（当前发行只有 `full`），未配置的型号直接回 400，下载地址只来自该文件的镜像，**请求体不能带 URL**；必须由界面点击发起，禁止启动时自动拉取；先写 `.tmp`，只有大小达到 `min_bytes` 且与 `Content-Length` 一致才原子改名为 `.onnx`，半截文件直接丢弃；后台线程落盘到当前工作区 `plugins/org.jiuzhang.editor/models/`，失败零残留。模型目录与 `.onnx` 等后缀一律不进插件发行包（打包硬上限 10MB） |
 | `dict.catalog` | 字典导航分类目录 | 只读**插件清单贡献的** `contributes.dict_panels`：按启用插件的贡献逐个取 `catalog_url` 并合并返回分类键、标题、说明与表清单；不碰库、不出网 |
@@ -701,25 +702,24 @@ frontend = "dist/index.html"
 - 每次调用限流 80 次 / 10 秒 / 页签，单次转发 20 秒超时；超限回 `RATE_LIMITED`，不会把本机 SQLite 打满；
 - 方法白名单之外一律回 `UNSUPPORTED_METHOD`，插件无法借宿主访问任意 URL；
 - `text.clean_latex` 是**任何插件**都能用的确定性工具，不属于智能体专属那排，也不需要 `ai:invoke`；
-- **智能体专属的那一排**（`agent.chat` / `agent.refine` / `plugin.install_url` / `ui.params.set` /
-  `editor.apply_patch` / `stage.open_editor`）除白名单外还要查页签插件清单里的
+- **智能体专属的那一排**（`ui.params.set` / `editor.apply_patch` / `ai.center` / `ai.account_*` / `ai.assign` / `ai.models` / `ai.recognize`）除白名单外还要查页签插件清单里的
   `ai:invoke` 权限，未声明一律 `PERMISSION_DENIED`——助手插件的完整边界见 §2.10；
-- 写入类方法（`bank.create` / `bank.update` / `bank.delete` / `asset.upload`）在宿主侧先查页签插件的 `permissions`，未声明 `questions:write` / `assets:write` 直接回 `FORBIDDEN`，不进入后端。
+- 写入类方法（`bank.update` / `bank.engine_create` / `asset.upload` / `pending.*` 写）在宿主侧先查页签插件的 `permissions`，未声明 `questions:write` / `assets:write` 直接回 `FORBIDDEN`，不进入后端。
 
-当前使用方：[`org.jiuzhang.bank-engine`](../plugins/org.jiuzhang.bank-engine/plugin.toml) 是题库三合一包——同时声明 `bank.provider` / `bank.dict` / `question.render`，承接 `/api/bank/*` 全部读写、字典页 `/bank-console` 与左栏看板，另对外声明三条只读数据命令；纯净发版只随包冻结 `schema.sql`，不携带真题，见 ADR-003；[`org.jiuzhang.editor`](../plugins/org.jiuzhang.editor/plugin.toml) 经 `bank.create` / `bank.update` 写入新题与多来源、经 `bank.sources` 回填整组来源卷、经 `asset.upload` 落地框选或本地上传的配图，并经 `text.clean_latex` 调用底座统一清洗（【清洗当前题 LaTeX】按钮，辅助栏 `#epAiClean`）。后续组卷、讲义插件复用同一通道，不新增协议。
+当前使用方：[`org.jiuzhang.bank-engine`](../plugins/org.jiuzhang.bank-engine/plugin.toml) 是题库三合一包——同时声明 `bank.provider` / `bank.dict` / `question.render`，承接 `/api/bank/*` 全部读写、字典页 `/bank-console` 与左栏看板，另对外声明两条只读数据命令；纯净发版只随包冻结 `schema.sql`，不携带真题，见 ADR-003；[`org.jiuzhang.editor`](../plugins/org.jiuzhang.editor/plugin.toml) 经 `bank.engine_create` / `bank.update` 写入新题与多来源、经 `asset.upload` 落地框选或本地上传的配图，并经 `text.clean_latex` 调用底座统一清洗（【清洗当前题 LaTeX】按钮，辅助栏 `#epAiClean`）。后续组卷、讲义插件复用同一通道，不新增协议。
 
 #### 2.6.1 题库 provider 可替换（v0.8.2，军令 #20 拆分后）——底座不写死存储引擎
 
 官方引擎 `bank-engine` 只是**默认的**题库 provider，不是唯一的。任何第三方插件只要满足三条，就能被底座当作活跃题库使用：
 
 1. **清单声明能力** `capabilities: ["bank.provider"]`，并在 `permissions` 里声明 `questions:read`（要接受写入再加 `questions:write`）；
-2. **实现标准读方法**：`bank.list` / `bank.stats` / `bank.get` / `bank.random`（可选 `bank.topics` / `bank.topic_notes` / `bank.review`），出参结构必须逐字符合 Question dataclass 契约（含 `id` 全局身份、Markdown + LaTeX 文本、`extensions` 反向域名键）；
+2. **实现标准读方法**：`bank.list` / `bank.stats` / `bank.get` / `bank.update`，出参结构必须逐字符合 Question dataclass 契约（含 `id` 全局身份、Markdown + LaTeX 文本、`extensions` 反向域名键）；
 3. **不越界**：数据只经 Host API 与总线进出，插件不得直连数据库、文件系统、环境变量或密钥（AGENTS 铁律二）。
 
 路由口径（缺一即违规）：
 
-- **谁在用**：宿主（`static/js/stage.js`）启动时向 `GET /api/bank/provider` 取「当前活跃 provider」，把 `bank.get` / `bank.topics` / `bank.create` 等**跨页签共享**的通道指向它；`bank.list` / `bank.stats` / `bank.random` 与题篮仍按**页签自己的 plugin.id** 走 `/api/bank/plugins/{plugin_id}/…`，天然多库并存。
-- **谁在选**：活跃 provider 落在本机 `data/workspaces/<id>/bank_provider.json`（按工作区隔离），由用户在【设置与控制台 → 工作区管理】里选；写入接口需带一次性写令牌。旧版 `org.jiuzhang.core-bank` 的配置在引擎已安装时自动映射为 `bank-engine`，读取结果带 `migrated_from` 如实回报。
+- **谁在用**：宿主（`static/js/stage.js`）启动时向 `GET /api/bank/provider` 取「当前活跃 provider」，把 `bank.get` / `bank.update` 等**跨页签共享**的通道指向它；`bank.list` / `bank.stats` 与题篮仍按**页签自己的 plugin.id** 走 `/api/bank/plugins/{plugin_id}/…`。
+- **谁在选**：活跃 provider 落在本机 `data/workspaces/<id>/bank_provider.json`（按工作区隔离）；界面切换入口已于 2026-12-15 随无调用路由一并退役。旧版 `org.jiuzhang.core-bank` 的配置在引擎已安装时自动映射为 `bank-engine`，读取结果带 `migrated_from` 如实回报。
 - **怎么选得上**：被设置的 id 必须**已安装**且**声明了 `bank.provider` 能力**，否则底座拒绝写入并回 400；读取时若配置的 provider 已卸载或不合规，**回退默认 provider 并如实回报 `fallback_reason`**——「插件坏了，底座还能用」（AGENTS §2）。
 - **不许写死**：底座与插件代码里不得出现官方题库插件 id 作为路由目标（打包/索引/测试夹具除外）。默认值只允许出现在 `app/core/bank_provider.py` 的 `DEFAULT_PROVIDER_ID` 与 `LEGACY_PROVIDER_IDS` 两处；录题画布不设默认 id，一律按插件清单能力（`question.edit`）解析，解析不到就显式报缺，不猜。
 - **契约不变**：换 provider 不换协议。`question.json` 是唯一标准结构（§2.5 与 AGENTS §3），provider 私有数据只能写进 `extensions`，底座不解释。
@@ -735,7 +735,7 @@ frontend = "dist/index.html"
 3. **路由按声明找提供者**：底座按 `models.catalog` 能力发现已启用插件，读其安装目录 `plugins/<id>/catalog.toml`；目录缺失或损坏＝空目录，引擎下拉只剩 auto。版面/识别的具体档队列（`plan_layout`/`plan_recognize`）、旧名兼容（`aliases_layout`/`aliases_recognize`）与路由人话注记（`route_note_layout`/`route_note_recognize`）同样由目录声明，底座只认步骤实现名（python/yolo/cloud/ocr/local/ai/mineru/mineru_local/vlm_local），不认模型 id。
 4. **勾选代笔只写请求插件自己的目录**：`models.prefs_save` 按页签 `plugin.id` 落盘，未声明 `models.catalog` 的插件回 FORBIDDEN（宿主 relay 与后端双重校验）；写令牌鉴权不变。`data/` 全树不得出现 `model_prefs.toml`。
 5. **三态规则是通用契约留底座**：Python 录题路由同步要用三态闸口，问不了沙箱 iframe，所以规则解释器与闸口（`_gate` 不静默）留在底座；模型清单/说明/门槛/勾选全归插件 catalog＋prefs。
-6. **自动分流与重认取席也归目录（T6）**：catalog 可带 `[auto]` 段（`image_seat`/`text_formula_seat`）声明自动分流的默认座；老师在配置页「自动分流默认」改座经 `models.prefs_save` 落 `auto_image_seat`/`auto_text_formula_seat`（选「自动」沿用 `[auto]`）。entry 可声明 `capability = "formula"`：不进识别下拉，只供审核重认与组合路公式座取席。默认座未就绪＝显性失败清单＋人话引导，绝不静默换座。配套宿主转发：`models.vlm_status`（只读安装进度）/`models.vlm_install`（点击发起，写令牌＋questions:write）/`pending.reidentify`（审核重认写口，同权限），实现在 `static/js/stage_relay_t6.js`（整块下架：删该文件＋workspace.html script 行＋stage.js 两处点名）。
+6. **自动分流与重认取席也归目录（T6）**：catalog 可带 `[auto]` 段（`image_seat`/`text_formula_seat`）声明自动分流的默认座；老师在配置页「自动分流默认」改座经 `models.prefs_save` 落 `auto_image_seat`/`auto_text_formula_seat`（选「自动」沿用 `[auto]`）。entry 可声明 `capability = "formula"`：不进识别下拉，只供审核重认与组合路公式座取席。默认座未就绪＝显性失败清单＋人话引导，绝不静默换座。配套宿主转发：`models.vlm_status`（只读安装进度）/`models.vlm_install`（点击发起，写令牌＋questions:write）/`pending.return_batch`，实现在 `static/js/stage_relay_t6.js`（审核重认 `pending.reidentify` 已于 2026-12-15 退役）（整块下架：删该文件＋workspace.html script 行＋stage.js 两处点名）。
 
 ### 2.7 多版本教材与考点并集（v0.8.2 地基）
 

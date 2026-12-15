@@ -226,7 +226,7 @@
   var relayPending = stageRelayIo.relayPending;
   var relayText = stageRelayIo.relayText;
   var relayLayout = stageRelayIo.relayLayout;
-  var relayModels = stageRelayIo.relayModels; var stageRelayT6 = window.JzoStageRelayT6.create({ fetchJson: fetchJson, intValue: intValue, replyHost: replyHost, textValue: textValue, withWriteToken: withWriteToken }); var relayT6 = stageRelayT6.relayT6; var stageRelayNorm = window.JzoStageRelayNorm.create({ fetchJson: fetchJson, intValue: intValue, replyHost: replyHost, textValue: textValue, withWriteToken: withWriteToken }); var relayNorm = stageRelayNorm.relayNorm;
+  var relayModels = stageRelayIo.relayModels; var stageRelayT6 = window.JzoStageRelayT6.create({ fetchJson: fetchJson, intValue: intValue, replyHost: replyHost, textValue: textValue, withWriteToken: withWriteToken }); var relayT6 = stageRelayT6.relayT6;
   var stageRelayBank = window.JzoStageRelayBank.create({
     ID_RE: ID_RE,
     EXAM_POINT_ID_RE: EXAM_POINT_ID_RE,
@@ -253,7 +253,6 @@
     broadcast: broadcast,
     dock: dock,
     fetchJson: fetchJson,
-    openEditor: openEditor,
     plainObject: plainObject,
     textValue: textValue,
     urlValue: urlValue,
@@ -468,7 +467,7 @@
       base: base, sharedBase: sharedBase,
       done: done, fail: fail, failWith: failWith, emitPendingUpdated: emitPendingUpdated,
     };
-    var families = [relayText, relayPending, relayMeta, relayIngest, relayBank, relayBasket, relayLayout, relayModels, relayT6, relayNorm];
+    var families = [relayText, relayPending, relayMeta, relayIngest, relayBank, relayBasket, relayLayout, relayModels, relayT6];
     for (var f = 0; f < families.length; f += 1) {
       if (families[f](ctx)) return;
     }

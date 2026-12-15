@@ -25,12 +25,10 @@
   // 插件不直连数据库、也不联网；只能申请下列方法，由宿主按当前页签的 plugin.id 查接口，
   // payload 里自报 plugin_id 一律不认。读接口开放；写操作由宿主代取一次性令牌。
   var RELAY_METHODS = [
-    "bank.list", "bank.stats", "bank.get", "bank.random", "bank.create",
-    "bank.topics", "bank.topic_notes", "bank.review", "bank.update", "bank.delete",
-    "bank.sources",
-    "bank.engine_meta", "bank.engine_exam_points", "bank.engine_knowledge", "bank.engine_create",
+    "bank.list", "bank.stats", "bank.get", "bank.update",
+    "bank.engine_meta", "bank.engine_knowledge", "bank.engine_create",
     "bank.dashboard_stats", "bank.dashboard_heatmap",
-    "basket.list", "basket.add", "basket.active_add", "basket.remove", "basket.clear",
+    "basket.list", "basket.remove", "basket.clear",
     "asset.upload",
     // 图片黑名单（按 sha256）：只有托管配图地址能进，写令牌由宿主代取。
     "asset.blacklist",
@@ -52,9 +50,8 @@
     "pending.batch_duplicates", "pending.purge_duplicates",
     // 军令 #32 · 第五步：重题池。列表 / 单条只读（渲染对比的原料），四个动作走写令牌。
     "pending.pool_list", "pending.pool_get", "pending.pool_act", "pending.pool_save",
-    // 军令 #28：全域数据字典。读场景/学校/标签，写学校与标签（写走一次性令牌）。
-    "meta.scenes", "meta.schools", "meta.tags",
-    "meta.school_create", "meta.school_suggest", "meta.tag_remember",
+    // 军令 #28：全域数据字典。读学校，写学校（写走一次性令牌）。
+    "meta.schools", "meta.school_create", "meta.school_suggest",
     // 学校使用频次（2026-12-05）：选中即记一次，只影响候选排序，不建档。
     "meta.school_pick",
     // 参考地区使用频次（2026-12-06）：与学校同一套规矩，读写两个口子。
@@ -66,17 +63,16 @@
     // 模型注册表：目录 × 运行时三态（只读），配置页与引擎下拉的单源。
     "models.registry_status",
     // MinerU 本地一键装（老师点击才出网）＋安装进度只读＋启用/停用与默认选择代笔。
-    "models.mineru_install", "models.mineru_status", "models.prefs_save", "models.vlm_install", "models.vlm_status", "models.ocr_install", "models.ocr_status", "models.uninstall_vlm", "models.uninstall_mineru", "models.uninstall_ocr", "models.vlm_intern_install", "models.vlm_intern_status", "models.uninstall_vlm_intern", "models.vlm_minicpm_install", "models.vlm_minicpm_status", "models.uninstall_vlm_minicpm", "pending.reidentify", "pending.reidentify_spans", "pending.return_batch",
+    "models.mineru_install", "models.mineru_status", "models.prefs_save", "models.vlm_install", "models.vlm_status", "models.ocr_install", "models.ocr_status", "models.uninstall_vlm", "models.uninstall_mineru", "models.uninstall_ocr", "models.vlm_intern_install", "models.vlm_intern_status", "models.uninstall_vlm_intern", "models.vlm_minicpm_install", "models.vlm_minicpm_status", "models.uninstall_vlm_minicpm", "pending.return_batch",
     "draft.save", "draft.load",
     // 军令 #21：脏 LaTeX 清洗是确定性规则，不调模型也不碰题库；
     // 单独开一个通道，是为了让录题端与底座共用同一份清洗实现。
     "text.clean_latex",
-    // 插件能用的口子只有这一排：改写、读清单、读工作区快照、装插件、设面板参数、开页签
-    // 全部由宿主代办；数据库、写令牌与宿主 DOM 一道门都没开。常驻对话助手已下架。
-    "agent.refine", "plugins.list", "workspace.state",
-    "plugin.install_url", "ui.params.set", "editor.apply_patch",
-    "stage.overlay", "stage.portal", "stage.open_editor",
-    "dict.catalog", "dict.open", "dict.globals_get", "dict.globals_save", "norm.list", "norm.choose", "norm.reset", "norm.corrections", "norm.decide",
+    // 插件能用的口子只有这一排：回填、设面板参数，全部由宿主代办；
+    // 数据库、写令牌与宿主 DOM 一道门都没开。常驻对话助手已下架。
+    "ui.params.set", "editor.apply_patch",
+    "stage.overlay", "stage.portal",
+    "dict.catalog", "dict.open", "dict.globals_get", "dict.globals_save",
     // 军令 #19：能力路由字典。任何插件都能查表与调度；目标未安装/未声明
     // 一律回明确错误，绝不悄悄落到别的插件上。
     "command.list", "command.execute",
@@ -88,15 +84,12 @@
   // 智能体接口只对清单里声明了 ai:invoke 的插件开放：
   // 别的插件即使猜对方法名，也只会拿到 PERMISSION_DENIED。
   var AI_ONLY_METHODS = [
-    "agent.refine", "plugin.install_url",
-    "ui.params.set", "editor.apply_patch", "stage.open_editor",
+    "ui.params.set", "editor.apply_patch",
     "ai.center", "ai.account_save", "ai.account_delete",
     "ai.assign", "ai.models", "ai.recognize"
   ];
-  // 助手要读的两种清单：实现写在 relayAgent 里，分发就必须走到 relayAgent。
-  // 它们不在 AI_ONLY_METHODS 里（任何插件都可以读清单），所以得单独点名——
-  // 漏点一次，请求就会一路掉到 relay 末尾的分支上（真机曾因此把题篮清空）。
-  var AGENT_READ_METHODS = ["plugins.list", "workspace.state"];
+  // 预留：任何插件都可以读的宿主清单类方法（当前没有，保留分发判断口）。
+  var AGENT_READ_METHODS = [];
   var AGENT_TIMEOUT_MS = 60000;      // 模型一轮回答可以慢，但不能无限等
   var CLEAN_TEXT_MAX = 20000;        // 与 /api/agent/clean_latex 的入参上限一致
 

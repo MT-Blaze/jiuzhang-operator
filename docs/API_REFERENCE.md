@@ -9,6 +9,12 @@
 > 军令 #19 新增能力路由字典 `command.list` / `command.execute`，见 §2.18；
 > 终极军令把底座 `app/` 与 `static/js` 按功能拆到单文件 ≤800 行，接口与消息协议不变，仅升次版本号）。
 
+> **2026-12-15 精简变更**：以下官方插件零调用的 Host API 方法已从宿主中继与白名单移除（对应后端 HTTP 端点见 §3，仍按原路径保留）：
+> `bank.random` / `bank.create` / `bank.delete` / `bank.review` / `bank.topic_notes` / `bank.sources` / `bank.topics` / `bank.engine_exam_points` /
+> `basket.add` / `basket.active_add` / `meta.scenes` / `meta.tags` / `meta.tag_remember` / `pending.reidentify` / `pending.reidentify_spans` /
+> `agent.refine` / `plugins.list` / `workspace.state` / `plugin.install_url` / `stage.open_editor` / `norm.*`。
+> 同时退役的后端路由：`/api/questions`、`/api/tikz/*`、`/api/pending/reidentify*`、`/api/pending/pool/collect`、`/api/bank/provider/candidates`、`POST /api/bank/provider`、`/api/bank/engine/questions/{id}`、`/api/bank/engine/focus-trees/*`、`/api/bank/engine/linkage/chapter-tree` 与考点/考向挂接兼容路由。
+
 ---
 
 ## 0. 三十秒上手（给 AI 的硬约束）
@@ -17,7 +23,7 @@
    一切数据都要经 `window.parent.postMessage` 向宿主申请（协议 `jzo-plugin/1`）。
 2. 请求封包的 `id` 必须匹配 `^[A-Za-z0-9_-]{1,80}$`——**不要拿带点号的插件 id 拼请求 id**
    （会被宿主当场拒发 `BAD_REQUEST_ID`）。官方写法：`"p" + 自增序号 + "_" + Date.now().toString(36)`。
-3. 写操作（`bank.create` / `bank.update` / `bank.delete` / `basket.*` 写）需要清单里声明
+3. 写操作（`bank.update` / `bank.engine_create` / `pending.*` 写 / `basket.*` 写等）需要清单里声明
    `permissions: ["questions:write"]`；写令牌由宿主代取代填，插件永远看不到令牌。
 4. 只用原生 JS/CSS；公式一律 Markdown + LaTeX（`$...$` / `$$...$$`）；不引 CDN（CSP 会拦死）。
 5. 通知（notification）必须幂等；请求（request）必须回响应，不认识的方法回 `UNSUPPORTED_METHOD`。
@@ -111,8 +117,8 @@
 
 两类题库要分清：
 
-- **插件自带库**（随包放 `bank/schema.sql` 与 `bank/bank.db`）：`bank.list` / `bank.stats` / `bank.random`，按页签自己的 id 路由，天然多库并存；
-- **活跃公共题库**（provider，默认 `org.jiuzhang.bank-engine`）：`bank.get` / `bank.sources` / `bank.topics` / `bank.topic_notes` / `bank.review` / `bank.create` / `bank.update` / `bank.delete` / `bank.dashboard_stats` / `bank.dashboard_heatmap`，跨页签共享。
+- **插件自带 / 页签路由**：`bank.list` / `bank.stats` 按页签自己的 id 路由；
+- **活跃公共题库**（provider，默认 `org.jiuzhang.bank-engine`）：`bank.get` / `bank.update` / `bank.engine_meta` / `bank.engine_knowledge` / `bank.engine_create` / `bank.dashboard_stats` / `bank.dashboard_heatmap`，跨页签共享。
 
 ### 2.1 题目标准结构（出参逐字符合 Question dataclass 契约 3.0，见 `/spec/question`）
 
@@ -185,18 +191,13 @@ payload：无。result：
 
 payload：`{"id": "q_..."}`（须匹配 `^[A-Za-z0-9_-]{1,80}$`）。result：题目标准结构。查无回 `HOST_404`。
 
-### 2.5 `bank.random` — 随机一题（插件自带库）
+### ~~2.5 `bank.random`~~（已退役）
 
-payload：同 `bank.list` 的筛选字段（无分页）。无匹配回 `HOST_404`。
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-### 2.6 `bank.create` — 新增题目（活跃公共题库，需 `questions:write`）
+### ~~2.6 `bank.create`~~（已退役）
 
-payload：`{"question": {题目标准结构}, "sources": [{来源卷}]}`。`id` / `meta` 由底座生成，请求里带的会被覆盖。
-`sources` 可选，是不属于题目文档的**额外原卷**（一题多卷，每条只收
-`paper_title`（必填，≤120）/ `year`（1900–2100 整数）/ `exam_type` / `school` / `question_no`（≤20），最多 8 条）；
-主来源仍写进 `question.source`，额外原卷落到 `question_sources` 关系表。
-result：落库后的完整题目。宿主随后广播 `system.question_updated`（`action:"create"`）。
-校验失败回 `HOST_422`（`message` 里带逐字段错误）。
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
 ### 2.7 `bank.update` — 修改题目（活跃公共题库，需 `questions:write`）
 
@@ -207,54 +208,25 @@ payload：`{"id": "q_...", "question": {补丁字段, "clear_flags": ["answer_ab
 `textbook` / `chapter` / `section` 名称，没挂考点时这三个名字会随题保留。
 result：更新后的完整题目；宿主广播 `system.question_updated`（`action:"update"`）。
 
-### 2.8 `bank.delete` — 删除题目（活跃公共题库，需 `questions:write`）
+### ~~2.8 `bank.delete`~~（已退役）
 
-payload：`{"id": "q_..."}`。关联表级联摘净，共享的来源/学校/大纲节点保留；删后自动从题篮摘除。
-result：`{"id": "...", "deleted": true}`；宿主广播 `system.question_updated`（`action:"delete"`）。
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-### 2.9 `bank.topics` — 大纲树懒展开（活跃公共题库）
+### ~~2.9 `bank.topics`~~（已退役）
 
-payload：`{"parent_id": "tp_bo...", "q": "搜索词"}`（两者皆可选；不给 `parent_id` 取册层）。
-result：
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-```json
-{ "items": [{ "id": "tp_ch...", "parent_id": "tp_bo...", "name": "1. 集合与常用逻辑用语",
-              "layer": "chapter", "path": "tp_bo.../tp_ch...", "sort_order": 0, "status": "active",
-              "has_children": true, "question_count": 23, "note_count": 2 }],
-  "total": 18, "parent_id": "tp_bo..." }
-```
+### ~~2.10 `bank.topic_notes`~~（已退役）
 
-`layer` ∈ `textbook`（册）/ `chapter`（章）/ `section`（节）/ `topic`（考点）。
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-### 2.10 `bank.topic_notes` — 考点教研笔记（活跃公共题库）
+### ~~2.10.1 `bank.sources`~~（已退役）
 
-payload：`{"topic_id": "tp_kx..."}`。result：
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-```json
-{ "topic": { "id": "...", "name": "...", "path": "...", "status": "active" },
-  "notes": [{ "id": 1, "note_type": "method | pitfall | knowledge | insight",
-              "content": "...", "sort_order": 0 }] }
-```
+### ~~2.11 `bank.review`~~（已退役）
 
-### 2.10.1 `bank.sources` — 一题挂的全部原卷（活跃公共题库）
-
-payload：`{"id": "q_..."}`。一题多卷的完整列表只在 `question_sources` 关系表里，
-`bank.get` 只给主来源；编辑态要回填整组来源卷时读这里。
-
-```json
-{ "question_id": "q_...",
-  "items": [{ "source_id": 7, "paper_title": "2024 届高三一模·数学", "question_no": "7",
-              "grade": "高三", "year": 2024, "exam_type": "一模", "school": "九章中学" }] }
-```
-
-按挂载先后返回，第一项即主来源（与 `bank.get` 的 `source` 同一条）。题目不存在回 `HOST_404`。
-
-### 2.11 `bank.review` — 待审队列（活跃公共题库）
-
-payload：`{"flag": "", "page": 1, "page_size": 20}`。`flag` 取 `""`（=any，全部待审）或
-`answer_absent` / `answer_region_empty` / `type_manual_review` / `structure_conflict` /
-`topic_unmapped` / `needs_conclusion` / `solution_absent` 之一。
-result：`{items, total, page, page_size, total_pages, summary: {total, flags: [{name, count}], known_flags}}`。
+2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
 ### 2.12 `bank.dashboard_stats` — 数据看板四数 + 最近录入（军令 #11 新增，只读）
 
@@ -272,7 +244,7 @@ payload：无。result：
 
 
 口径：`total_questions` = 题库总行数；`today_added` = 按 `created_at`（东八区本地日）等于今天的入库数；
-`pending_review` = 仍带未清审核标记的题数（与 `bank.review` 的 `flag=any` 同判据）；
+`pending_review` = 仍带未清审核标记的题数；
 `stored_total` = `total_questions − pending_review`（已清审正式落库数）；`recent` 恒为最近 5 条摘要。
 
 ### 2.13 `bank.dashboard_heatmap` — 365 天入库热力图（军令 #11 新增，只读）
@@ -284,14 +256,13 @@ payload：无（HTTP 直连时可带 `?days=N`，1–3650，默认 365）。resu
   { "date": "2026-10-23", "count": 5 } ]
 ```
 
-### 2.14 `basket.list` / `basket.add` / `basket.remove` / `basket.clear` — 工作区题篮
+### 2.14 `basket.list` / `basket.remove` / `basket.clear` — 工作区题篮
 
 题篮是**工作区级**的易失集合（组卷/讲义的取料筐），与具体哪个库无关。
 
 | 方法 | payload | result |
 | --- | --- | --- |
 | `basket.list` | `{"expand": true}`（可选，附题目全文） | `{items: [{question_id, plugin_id, question?}], total, missing?}` |
-| `basket.add` | `{"plugin_id": "自己", "ids": ["q_..."]}` 或 `{"id": "q_..."}` | `{items, total}`；≤200 个 id，全部必须存在于该插件自己的题库，否则整批拒绝 |
 | `basket.remove` | `{"question_id": "q_..."}` | `{items, total}` |
 | `basket.clear` | 无 | `{items: [], total: 0}` |
 
@@ -402,8 +373,6 @@ payload = { command_id, context, from, trace }
 | `GET /api/bank/dashboard/stats` | 看板四数 + 最近 5 题（活跃题库；字段同 §2.12） |
 | `GET /api/bank/dashboard/heatmap?days=365` | 按日入库裸数组（`days` 1–3650，默认 365；字段同 §2.13） |
 | `GET /api/bank/provider` | 当前活跃题库 provider（含 `fallback_reason`） |
-| `GET /api/bank/provider/candidates` | 可被选为题库的已装插件 |
-| ✍ `POST /api/bank/provider` | 切换活跃题库：`{"plugin_id": "..."}` |
 | `GET /api/bank/textbooks` | 教材版本清单 + 当前工作区生效版本（`active_textbook_id`） |
 | `GET /api/bank/plugins/{plugin_id}/stats` | 题库统计 |
 | `GET /api/bank/plugins/{plugin_id}/questions?grade=&difficulty=&type=&chapter=&textbook=&topic=&q=&page=&page_size=` | 分页取题 |
@@ -482,12 +451,11 @@ payload = { command_id, context, from, trace }
 
 ### 3.6 AI Agent（宿主自用，插件不经此通道）
 
-`POST /api/agent/chat`（对话）、`POST /api/agent/refine`（AI 副驾改写题干/解析，只回候选文本不落库）、
-`POST /api/agent/split`（拆题）、`POST /api/agent/review`（审题）。缺密钥时 Mock 原样回显、`mock: true`，绝不编造。
+### 3.6.1 规则清洗
 
-`POST /api/agent/clean_latex`（军令 #21 任务四）是这条通道里唯一不进模型的接口：
+`POST /api/agent/clean_latex`（军令 #21 任务四）是这条通道里唯一留下的接口（不调模型）：
 `{"text": "≤20000 字"}` → `{type:"complete", data:{text, changed, rules[], options[]}, task_id, mock:false}`。
-规则实现只有 [`app/core/question_parser.py`](../app/core/question_parser.py) 的 `clean_dirty_latex` 一处
+规则实现只有 [`app/core/content/question_parser.py`](../app/core/content/question_parser.py) 的 `clean_dirty_latex` 一处
 （`\(...\)` / `\[...\]` 定界符、`\dfrac` 等记号、`\displaystyle`、`\fillin`→`＿＿＿＿`、
 `\textbf`/`\textit`/`\emph`→Markdown 强调、`itemize`/`enumerate` 列表、`\begin{choices}`→结构化选项），
 同一段输入永远得到同一段输出。插件经宿主 `text.clean_latex` 调用（见 PLUGIN_SPEC §2.17），
@@ -583,7 +551,7 @@ zip 顶层目录名即插件 id，纯 zip 解压即用。
 
 ---
 
-## 6. Agent Prompt 契约（对话 / 拆题 / 审题）
+## 6. Agent Prompt 契约（历史存档：对话 / 拆题 / 审题 Agent 与改写接口均已下架/退役）
 
 本章并入自原 `PROMPT_SPEC.md`（该文件已退役）。它描述的是**宿主自己的三个 Agent** 怎么拼 Prompt，
 端点见 §3.6；沙箱插件不经此通道，插件要用 AI 只能走 `ai:invoke` 与 `text.clean_latex`（PLUGIN_SPEC §2.17）。

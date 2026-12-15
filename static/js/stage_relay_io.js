@@ -616,19 +616,14 @@
 
     if (method.indexOf("meta.") !== 0) return false;
 
-    if (method === "meta.scenes" || method === "meta.schools" || method === "meta.tags"
-        || method === "meta.region_picks") {
-      // 字典读：场景、学校、交叉标签。任何有 questions:read 的插件都能查。
+    if (method === "meta.schools" || method === "meta.region_picks") {
+      // 字典读：学校、参考地区频次。任何有 questions:read 的插件都能查。
       var dictPerms = (tab.plugin && tab.plugin.permissions) || [];
       if (dictPerms.indexOf("questions:read") < 0) {
         replyHost(tab, message, false, {
           code: "FORBIDDEN",
           message: "插件未声明 questions:read 权限，不能读数据字典"
         });
-        return true;
-      }
-      if (method === "meta.scenes") {
-        fetchJson("/api/meta/scenes").then(done, fail);
         return true;
       }
       if (method === "meta.region_picks") {
@@ -638,22 +633,14 @@
       }
       var dictQuery = textValue(payload, "q", 60);
       var dictLimit = intValue(payload, "limit", 30, 1, 50);
-      if (method === "meta.schools") {
-        fetchJson("/api/meta/schools?limit=" + dictLimit
-          + (dictQuery ? "&q=" + encodeURIComponent(dictQuery) : "")).then(done, fail);
-        return true;
-      }
-      var dictScene = textValue(payload, "scene", 40);
-      fetchJson("/api/meta/tags?limit=" + dictLimit
-        + (dictScene ? "&scene=" + encodeURIComponent(dictScene) : "")
+      fetchJson("/api/meta/schools?limit=" + dictLimit
         + (dictQuery ? "&q=" + encodeURIComponent(dictQuery) : "")).then(done, fail);
       return true;
     }
 
     if (method === "meta.school_create" || method === "meta.school_suggest"
-        || method === "meta.school_pick" || method === "meta.tag_remember"
-        || method === "meta.region_pick") {
-      // 字典写：建档、AI 补全、记一次使用频次、记住手打标签。令牌照旧只在宿主手里。
+        || method === "meta.school_pick" || method === "meta.region_pick") {
+      // 字典写：建档、AI 补全、记一次使用频次。令牌照旧只在宿主手里。
       var dictWrites = (tab.plugin && tab.plugin.permissions) || [];
       if (dictWrites.indexOf("questions:write") < 0) {
         replyHost(tab, message, false, {
@@ -707,19 +694,6 @@
             short_name: suggestName,
             region: textValue(payload, "region", 60)
           })
-        }).then(done, fail);
-        return true;
-      }
-      if (method === "meta.tag_remember") {
-        var tagName = textValue(payload, "name", 32);
-        if (!tagName) {
-          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "标签不能为空" });
-          return true;
-        }
-        withWriteToken("/api/meta/tags", {
-          method: "POST",
-          headers: dictHeaders,
-          body: JSON.stringify({ name: tagName, scene: textValue(payload, "scene", 40) })
         }).then(done, fail);
         return true;
       }

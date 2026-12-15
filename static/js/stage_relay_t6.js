@@ -1,4 +1,4 @@
-/* T6 转发家族（转码七链路路由与审核重认）：本地 VLM 安装/进度＋审核重认＋整批打回。
+/* T6 转发家族：本地 VLM 安装/进度＋整批打回。
  *
  * 与 stage_relay_io.js 同一套 create(deps) 口径，独立成文件是为了整块下架：
  * 删本文件＋workspace.html 的 script 行＋stage.js 里 relayT6 两处点名即可，
@@ -14,7 +14,7 @@
     var textValue = deps.textValue;
     var withWriteToken = deps.withWriteToken;
 
-    /** relay() 的「T6」分支族：VLM 安装只读/点击发起＋审核重认写口。 */
+    /** relay() 的「T6」分支族：本地 VLM / OCR 安装只读与点击发起＋整批打回写口。 */
     function relayT6(ctx) {
       var tab = ctx.tab, message = ctx.message, method = ctx.method, payload = ctx.payload;
       var done = ctx.done, fail = ctx.fail;
@@ -40,24 +40,6 @@
       if (method === "models.ocr_status") {
         // 只读：RapidOCR·准权重安装进度（2.20.0 卡§6），配置页轮询用。
         fetchJson("/api/models/ocr/status").then(done, fail);
-        return true;
-      }
-
-      if (method === "pending.reidentify_spans") {
-        // 只读：公式块清单（坐标来源 MinerU 公式块/文字层），审核渲染列画块级钮用。
-        var readPerms = (tab.plugin && tab.plugin.permissions) || [];
-        if (readPerms.indexOf("questions:read") < 0) {
-          replyHost(tab, message, false, { code: "FORBIDDEN",
-            message: "插件未声明 questions:read 权限，不能读取重认公式块" });
-          return true;
-        }
-        var spanPid = textValue(payload || {}, "pending_id", 80);
-        if (!/^p_[A-Za-z0-9_-]{8,64}$/.test(spanPid)) {
-          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "中转站编号不合法" });
-          return true;
-        }
-        fetchJson("/api/pending/reidentify/spans?pending_id=" + encodeURIComponent(spanPid))
-          .then(done, fail);
         return true;
       }
 
@@ -130,27 +112,6 @@
           "models.uninstall_vlm_minicpm": "/api/models/vlm_minicpm/uninstall" };
         withWriteToken(uninstallPaths[method], { method: "POST",
           headers: { "Content-Type": "application/json" }, body: "{}" }).then(done, fail);
-        return true;
-      }
-
-      if (method === "pending.reidentify") {
-        // 写口：同张题图裁块/整题送选中席，原位替换；失败进批次失败清单。
-        var perms = (tab.plugin && tab.plugin.permissions) || [];
-        if (perms.indexOf("questions:write") < 0) {
-          replyHost(tab, message, false, { code: "FORBIDDEN",
-            message: "插件未声明 questions:write 权限，不能发起审核重认" });
-          return true;
-        }
-        var body = {
-          pending_id: textValue(payload || {}, "pending_id", 80),
-          seat: textValue(payload || {}, "seat", 80),
-          target: textValue(payload || {}, "target", 20) || "question",
-          span_index: intValue(payload || {}, "span_index", 0, 0, 31)
-        };
-        // 单题重认最长等 15 分钟（MinerU/VLM 排队属预期）：转发超时放宽到 16 分钟。
-        withWriteToken("/api/pending/reidentify", { method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body), timeout: 960000 }).then(done, fail);
         return true;
       }
 

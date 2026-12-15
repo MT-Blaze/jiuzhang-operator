@@ -66,12 +66,6 @@ class _Isolated(unittest.TestCase):
             else:
                 os.environ[key] = value
 
-    def _strip_capability(self, plugin_id: str) -> None:
-        manifest = self.plugins_dir / plugin_id / "plugin.toml"
-        data = toml_io.load(manifest, {})
-        data["capabilities"] = [c for c in data["capabilities"] if c != CAP]
-        toml_io.write(manifest, data)
-
 
 class ProviderResolutionTest(_Isolated):
     def test_01_default_is_bank_engine_and_says_so(self) -> None:
@@ -106,26 +100,6 @@ class ProviderResolutionTest(_Isolated):
         self.assertEqual(BANK, info["plugin_id"])
         self.assertTrue(services.state_path().is_file())
         self.assertEqual(BANK, services.configured(CAP))
-
-    def test_05_rejects_uninstalled_and_undeclared(self) -> None:
-        import sys
-
-        from fastapi import HTTPException
-
-        from tests import bank_v2_support
-
-        backend = bank_v2_support._load_backend(BANK)
-        routes = sys.modules[backend.__name__ + ".compat_routes"]
-        with self.assertRaises(HTTPException) as caught:
-            routes.bank_provider_set({"plugin_id": "com.example.never-installed"})
-        self.assertEqual(caught.exception.status_code, 400)
-        self._strip_capability(BANK)
-        with self.assertRaises(HTTPException) as caught:
-            routes.bank_provider_set({"plugin_id": BANK})
-        self.assertEqual(caught.exception.status_code, 400)
-        with self.assertRaises(HTTPException) as caught:
-            routes.bank_provider_set({"plugin_id": "../escape"})
-        self.assertEqual(caught.exception.status_code, 400, "非法 id 也要拒，不能落盘")
 
     def test_06_stale_config_falls_back_to_default_with_reason(self) -> None:
         """被选中的库卸载后：回退默认库 + 如实报原因，不静默换成别的插件。"""
@@ -187,9 +161,9 @@ class ProviderChannelTest(unittest.TestCase):
         backend = bank_v2_support._load_backend(BANK)
         routes = sys.modules[backend.__name__ + ".compat_routes"]
         self.assertIn("bank.get", routes.SHARED_METHODS)
-        self.assertIn("bank.create", routes.SHARED_METHODS)
+        self.assertIn("bank.update", routes.SHARED_METHODS)
         self.assertIn("bank.list", routes.PER_TAB_METHODS)
-        self.assertIn("basket.add", routes.PER_TAB_METHODS)
+        self.assertIn("bank.stats", routes.PER_TAB_METHODS)
         # 题库视图退役后，浏览型兼容命令不再出现在 provider 回报里
         self.assertNotIn("bank.active_list", routes.SHARED_METHODS)
         self.assertNotIn("bank.active_stats", routes.SHARED_METHODS)
@@ -204,10 +178,8 @@ class ProviderChannelTest(unittest.TestCase):
         # 取不到配置时由底座回报缺失，宿主不内置官方 id 兜底
         self.assertNotIn("BANK_PROVIDER_DEFAULT", source)
 
-    def test_11_switching_provider_requires_a_write_token(self) -> None:
+    def test_11_provider_switching_routes_retired(self) -> None:
         import sys
-
-        from jzo_plugin_sdk import require_write_token
 
         from tests import bank_v2_support
 
@@ -221,19 +193,10 @@ class ProviderChannelTest(unittest.TestCase):
             return None
 
         read = route_for("/api/bank/provider", "GET")
-        write = route_for("/api/bank/provider", "POST")
-        candidates = route_for("/api/bank/provider/candidates", "GET")
-        self.assertIsNotNone(read)
-        self.assertIsNotNone(write)
-        self.assertIsNotNone(candidates)
-
-        def guards(route) -> list:
-            return [dep.call for dep in route.dependant.dependencies if hasattr(dep, "call")]
-
-        self.assertIn(require_write_token, guards(write),
-                      "切换活跃题库是修改类操作，必须鉴权")
-        self.assertNotIn(require_write_token, guards(read), "只读当前 provider 不该要令牌")
-        self.assertNotIn(require_write_token, guards(candidates), "只读候选清单不该要令牌")
+        self.assertIsNotNone(read, "当前活跃题库只读查询必须保留")
+        self.assertIsNone(route_for("/api/bank/provider", "POST"),
+                          "活跃题库切换已退役（宿主无入口）")
+        self.assertIsNone(route_for("/api/bank/provider/candidates", "GET"))
 
     def test_12_missing_bank_is_404_not_400(self) -> None:
         """`BankNotFound` 是 `BankError` 的子类：except 写反序就永远回 400。"""

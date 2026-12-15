@@ -26,7 +26,6 @@ _ALIASES = {
     "pending": "app.core.pending",
     "ai": "app.core.ai",
     "questions.store": "app.core.question_store",
-    "questions.models": "app.core.question_models",
 }
 
 _installed: ModuleType | None = None
@@ -107,8 +106,6 @@ def _register() -> None:
     for old, module in list(sys.modules.items()):
         if old == "app.core.question_store":
             setattr(core_pkg, "question_store", module)
-        elif old == "app.core.question_models":
-            setattr(core_pkg, "question_models", module)
         elif old.startswith("app.api.") and old.count(".") == 2:
             setattr(api_pkg, old.rsplit(".", 1)[1], module)
 

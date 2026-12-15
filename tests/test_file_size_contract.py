@@ -61,7 +61,6 @@ DEV_ONLY = ("tools",)
 LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.editor/dist/ui_ai_copilot.js": 808,
     "plugins/org.jiuzhang.editor/dist/plugin.js": 844,
-    "plugins/org.jiuzhang.editor/dist/layout_canvas.css": 836,
     # 2026-12-07：列表渲染 / 排序筛选 / 日期 / 徽标整块拆去同目录 ui_batch_view.js，
     # 本文件 1109 → 715 行；台账条目留着（只减不增），行数按拆分后实测更新。
     "plugins/org.jiuzhang.editor/dist/ui_batches.js": 715,
@@ -71,16 +70,13 @@ LEGACY_OVER_CEILING = {
     "plugins/org.jiuzhang.editor/backend/pending/pool/service.py": 782,
     "plugins/org.jiuzhang.editor/backend/pending/db.py": 679,
     "plugins/org.jiuzhang.editor/backend/pending/service.py": 661,
-    "plugins/org.jiuzhang.editor/dist/ui_split_board.js": 779,
     "static/js/stage.js": 781,
     "plugins/org.jiuzhang.editor/dist/ui_crop.js": 771,
     "static/css/settings.css": 743,
-    "plugins/org.jiuzhang.editor/dist/layout.css": 748,
     "app/core/plugins/lifecycle/update.py": 742,
     "app/core/plugins/registry.py": 829,
     "plugins/org.jiuzhang.paper-gen/dist/core_layout.js": 695,
     "static/js/stage_relay_io.js": 770,
-    "plugins/org.jiuzhang.editor/dist/ui_intake.js": 725,
     "static/js/st_workspace.js": 564,
     "plugins/org.jiuzhang.paper-gen/dist/plugin.css": 563,
     "static/js/stage_command.js": 521,

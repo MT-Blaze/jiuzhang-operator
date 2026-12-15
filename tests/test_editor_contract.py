@@ -2223,7 +2223,8 @@ class EditorSplitBoardContractTest(unittest.TestCase):
         self.assertLess(html.index('id="edAddIllustration"'), html.index('id="edSplitBoardBtn"'),
                         "【重新切题】排在【添加配图】右边，工具条一律靠左追加")
         # 纸带坐标、骨架 DOM、缩放记忆三块拆出去，且都要先于画板加载。
-        for module in ("split_board_geom.js", "split_board_dom.js", "split_board_zoom.js"):
+        for module in ("split_board_geom.js", "split_board_dom.js", "split_board_zoom.js",
+                       "split_board_ops.js"):
             self.assertIn('<script src="%s"></script>' % module, html)
             self.assertLess(html.index(module), html.index("ui_split_board.js"),
                             module + " 必须在画板之前加载")
@@ -2340,7 +2341,7 @@ class EditorSplitBoardContractTest(unittest.TestCase):
         self.assertNotIn("localStorage", zoom)
 
     def test_04_confirm_reuses_pending_and_discard_never_writes(self) -> None:
-        module = read("ui_split_board.js")
+        module = read("ui_split_board.js") + "\n" + read("split_board_ops.js")
         self.assertIn('hostCall("pending.set_pages"', module)
         self.assertIn('hostCall("pending.delete"', module)
         self.assertIn("splitPageRegion(pseudo, pieces[0].region", module)

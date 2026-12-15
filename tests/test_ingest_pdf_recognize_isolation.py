@@ -1,17 +1,14 @@
 # -*- coding: utf-8 -*-
-"""recognize/ 下五个 PDFium 入口的崩溃隔离（2026-12-07 卡）。
+"""recognize/ 下 PDFium 入口的崩溃隔离（2026-12-07 卡；重认/公式定位入口已于 2026-12-15 退役）。
 
 背景：08:24:38 那次原生崩溃来自 recognize/ 里直接在 uvicorn 进程里开 PDF 的
-路径。本卡把五处入口全部搬进 pdf_worker 子进程（复用 render.pdf_isolation）：
+路径。本卡把入口搬进 pdf_worker 子进程（复用 render.pdf_isolation）：
 
 - OCR 切题页图渲染（ocr.detect）；
-- 公式文字层坐标（formula._textlayer_spans）；
-- 行内位图公式（inline_formula_images.discover）；
-- 缺字公式图（missing_math_images.discover）；
 - 整卷 MinerU 判页数（mineru_whole.decide_pdf）。
 
 判据：
-- 五个入口的生产路径都不再自己开 PdfDocument，也不再 import pypdfium2；
+- 入口的生产路径都不再自己开 PdfDocument，也不再 import pypdfium2；
 - 真起一个 sys.exit(3) 的子进程：主进程存活、入口退空结果、回调记一次崩溃；
 - 真 PDF 走子进程，快照与在主进程里读 PDFium 的结果逐字段一致（改造前后等价）；
 - crosspage 第二次裁图也带 on_crash：崩了记 pdf_crash 而不是只留 warning。
@@ -48,15 +45,11 @@ from app.core.ingest.layout import router as layout_router  # noqa: E402
 from app.core.ingest.render import pdf as page_pdf  # noqa: E402
 from app.core.ingest.render import pdf_isolation, pdf_jobs  # noqa: E402
 from app.core.ingest.render import service as page_render  # noqa: E402
-from app.core.ingest.recognize import (  # noqa: E402
-    crosspage, formula, inline_formula_images as inline, mineru_whole,
-    missing_math_images as mm, ocr, reidentify,
-)
+from app.core.ingest.recognize import crosspage, mineru_whole, ocr  # noqa: E402
 from app.core.pending import service as pending_service  # noqa: E402
 
 RECOGNIZE_DIR = Path(page_render.__file__).resolve().parents[1] / "recognize"
-ENTRY_FILES = ("ocr.py", "formula.py", "inline_formula_images.py",
-               "mineru_whole.py", "missing_math_images.py")
+ENTRY_FILES = ("ocr.py", "mineru_whole.py")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -139,9 +132,6 @@ class NoDirectPdfiumTest(unittest.TestCase):
     def test_entries_go_through_the_child_jobs(self) -> None:
         expected = {
             "ocr.py": "pdf_page_pngs",
-            "formula.py": "pdf_page_digest",
-            "inline_formula_images.py": "pdf_page_digest",
-            "missing_math_images.py": "pdf_page_digest",
             "mineru_whole.py": "pdf_page_count",
         }
         for name, api in expected.items():
@@ -190,79 +180,6 @@ class OcrCrashTest(unittest.TestCase):
         self.assertTrue(layout["ok"], layout)
         self.assertEqual(len(layout["pages"].get(1) or []), 1)
         self.assertEqual(layout["engine"], "ocr")
-
-
-class FormulaCrashTest(unittest.TestCase):
-    """公式坐标崩了：这一题退空坐标并记账，别的题照跑。"""
-
-    def setUp(self) -> None:
-        if page_render._pdfium is None:
-            self.skipTest("本机没装 pypdfium2")
-        patcher = mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                                   return_value=_item_png())
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _context(self) -> tuple[dict, list]:
-        item = {"id": "p_crash", "page_no": 1, "question": {"stem": "占位"}}
-        pages = [{"page": 1, "width": 1700.0, "height": 2200.0,
-                  "regions": [{"pending_id": "p_crash", "no": 1,
-                               "x": 0.0, "y": 0.0, "w": 1700.0, "h": 800.0}]}]
-        return item, pages
-
-    def test_discover_spans_degrades_and_records(self) -> None:
-        _RealCrashWorker(self)
-        item, pages = self._context()
-        seen: list = []
-        spans = formula.discover_spans(item, pages, b"%PDF-1.7", on_crash=seen.append)
-        self.assertEqual(spans, [])
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0].returncode, 3)
-        self.assertIn("pdfium 崩了", seen[0].note())
-        self.assertEqual(seen[0].as_dict()["code"], "pdf_crash")
-
-    def test_inline_and_missing_degrade_and_record(self) -> None:
-        _RealCrashWorker(self)
-        item, pages = self._context()
-        seen: list = []
-        self.assertEqual(inline.discover(item, pages, b"%PDF-1.7",
-                                         on_crash=seen.append), [])
-        self.assertEqual(mm.discover(item, pages, b"%PDF-1.7",
-                                     on_crash=seen.append), [])
-        self.assertEqual([crash.returncode for crash in seen], [3, 3])
-
-    def test_next_question_still_processed_after_a_crash(self) -> None:
-        worker = _RealCrashWorker(self)
-        item, pages = self._context()
-        seen: list = []
-        self.assertEqual(formula.discover_spans(item, pages, b"%PDF-1.7",
-                                                on_crash=seen.append), [])
-        self.assertEqual(len(seen), 1)
-        # 主进程还活着：换回正常子进程，下一道题照常出坐标。
-        worker.stop()
-        snapshot = {"page": 1, "width": 595.0, "height": 842.0,
-                    "lines": [{"text": "x = 2", "left": 10.0, "bottom": 10.0,
-                               "right": 40.0, "top": 20.0, "missing": 0}],
-                    "chars": [["x", [10.0, 10.0, 18.0, 20.0]],
-                              [" ", [18.0, 10.0, 22.0, 10.0]],
-                              ["=", [22.0, 12.0, 30.0, 18.0]],
-                              [" ", [30.0, 10.0, 34.0, 10.0]],
-                              ["2", [34.0, 10.0, 40.0, 20.0]]],
-                    "char_boxes": [], "has_text": True, "objects": []}
-        with mock.patch.object(formula.pdf_render, "pdf_page_digest",
-                               return_value=snapshot):
-            spans = formula.discover_spans(item, pages, b"%PDF-1.7")
-        self.assertEqual(len(spans), 1, spans)
-        self.assertIn("x = 2", spans[0]["text"])
-
-    def test_one_child_per_question_not_three(self) -> None:
-        item, pages = self._context()
-        snapshot = {"page": 1, "width": 595.0, "height": 842.0, "lines": [],
-                    "chars": [], "char_boxes": [], "has_text": False, "objects": []}
-        with mock.patch.object(formula.pdf_render, "pdf_page_digest",
-                               return_value=snapshot) as digest:
-            formula.discover_spans(item, pages, b"%PDF-1.7")
-        digest.assert_called_once()
 
 
 class MineruWholeCrashTest(unittest.TestCase):
@@ -337,7 +254,7 @@ class CrosspageCrashTest(unittest.TestCase):
 
         seen: dict = {}
 
-        def fake_cross(name, data, pages, lines, columns, crops, on_crash=None):
+        def fake_cross(name, data, pages, lines, columns, crops, on_crash=None, **kwargs):
             seen["on_crash"] = on_crash
             return {}, {}, []
 
@@ -368,37 +285,6 @@ class RunScanOnCrashTest(unittest.TestCase):
                 "卷.pdf", b"", [{"page": 1}], "auto", {"has_text_layer": False},
                 {}, on_crash=callback))
         self.assertIs(detect.call_args.kwargs.get("on_crash"), callback)
-
-
-class ReidentifyCrashLedgerTest(unittest.TestCase):
-    """重认路崩了：这道题在 route.failures 里落一条 code=pdf_crash。"""
-
-    def test_pdf_crash_entry_shape_and_dedupe(self) -> None:
-        # 批次级已经有一条 pdf_crash（某份文件渲染崩了）：重认的崩溃不许顶掉它。
-        route: dict = {"failures": [{
-            "file": "崩坏卷.pdf", "page_no": 0, "step": "pdf_crash",
-            "reason": "pdfium 崩了", "detail": "整份文件", "retryable": True,
-            "code": "pdf_crash"}]}
-        crash = pdf_isolation.PdfCrash("page_digest", 3, stderr="boom", page_no=2)
-        setter = lambda _b, payload: route.update(payload)
-        with mock.patch.object(pending_service, "read_batch_route",
-                               return_value=route):
-            with mock.patch.object(pending_service, "set_batch_route",
-                                   side_effect=setter):
-                reidentify._attach_pdf_crash("B-001", "p_test", crash)
-                reidentify._attach_pdf_crash("B-001", "p_test", crash)
-                reidentify._attach_pdf_crash("B-001", "p_other", crash)
-        failures = route["failures"]
-        self.assertEqual(len(failures), 3, "文件级一条；两道题各一条；同题不重复")
-        self.assertEqual(failures[0]["file"], "崩坏卷.pdf", "批次级崩溃账必须留着")
-        mine = [entry for entry in failures if "p_test" in entry["detail"]]
-        self.assertEqual(len(mine), 1)
-        entry = mine[0]
-        self.assertEqual(entry["step"], "pdf_crash")
-        self.assertEqual(entry["code"], "pdf_crash")
-        self.assertEqual(entry["page_no"], 2)
-        self.assertIn("pdfium 崩了", entry["reason"])
-        self.assertEqual(len([e for e in failures if "p_other" in e["detail"]]), 1)
 
 
 class NormalPathRegressionTest(unittest.TestCase):
@@ -448,60 +334,6 @@ class NormalPathRegressionTest(unittest.TestCase):
         finally:
             document.close()
         self.assertEqual(rendered[1]["png"], local_png)
-
-    def test_inline_and_missing_snapshot_paths_match_page_paths(self) -> None:
-        data = _text_pdf()
-        digest = page_pdf.pdf_page_digest(data, 1)
-        region = {"no": 1, "x": 0.0, "y": 0.0, "w": 1653.0, "h": 2339.0}
-        document = page_render._pdfium.PdfDocument(data)
-        try:
-            page = document[0]
-            try:
-                from_page = inline.detect(page, region, 595.0, 842.0, 1653.0, 2339.0)
-                missing_page = mm.detect(page, region, 595.0, 842.0, 1653.0, 2339.0)
-            finally:
-                page.close()
-        finally:
-            document.close()
-        self.assertEqual(
-            inline.spans_from_snapshot(digest, region, 595.0, 842.0, 1653.0, 2339.0),
-            from_page)
-        self.assertEqual(
-            mm.spans_from_lines(digest["lines"], region, 595.0, 842.0, 1653.0, 2339.0),
-            missing_page)
-
-    def test_textlayer_spans_unchanged_for_real_pdf(self) -> None:
-        data = _text_pdf()
-        digest = page_pdf.pdf_page_digest(data, 1)
-        region = {"no": 1, "x": 0.0, "y": 0.0, "w": 1653.0, "h": 2339.0}
-        # 改造前的读法：在主进程里逐字读 textpage，再按同一套规则算 span。
-        document = page_render._pdfium.PdfDocument(data)
-        try:
-            page = document[0]
-            try:
-                textpage = page.get_textpage()
-                try:
-                    chars = [[textpage.get_text_range(i, 1),
-                              [float(v) for v in textpage.get_charbox(i)]]
-                             for i in range(textpage.count_chars())]
-                finally:
-                    textpage.close()
-            finally:
-                page.close()
-        finally:
-            document.close()
-        local = formula._spans_from_chars(chars, 595.0, 842.0, region, 1653.0, 2339.0)
-        item = {"id": "p_text", "page_no": 1,
-                "question": {"stem": "1. x = 2 + 3"}}
-        pages = [{"page": 1, "width": 1653.0, "height": 2339.0,
-                  "regions": [dict(region, pending_id="p_text")]}]
-        with mock.patch.object(formula.recognize_shared, "item_image_bytes",
-                               return_value=_item_png()):
-            child = formula._textlayer_spans(item, pages, data)
-        self.assertEqual(child, local)
-        self.assertTrue(child, "真 PDF 的文字层公式坐标不许为空")
-        self.assertTrue(any("x = 2 + 3" in str(span.get("text") or "")
-                            for span in child), child)
 
     def test_whole_decision_counts_pages_in_child(self) -> None:
         decision = mineru_whole.decide_pdf("文本卷.pdf", _text_pdf())

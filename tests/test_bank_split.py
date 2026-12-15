@@ -127,7 +127,6 @@ class ManifestBoundaryTest(unittest.TestCase):
         self.assertEqual({
             "org.jiuzhang.action.data.bank_stats",
             "org.jiuzhang.action.data.bank_search",
-            "org.jiuzhang.action.data.bank_topics",
         }, ids)
         self.assertEqual(["bank"], [panel["key"] for panel in info["dict_panels"]])
 

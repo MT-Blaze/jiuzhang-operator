@@ -1,5 +1,5 @@
 /**
- * stage_relay_agent.js —— stage.js 的「智能体接口」小节抽出来的独立模块
+ * stage_relay_agent.js —— stage.js 的「AI 配置中心 / 回填」小节抽出来的独立模块
  * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
  *
  * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
@@ -12,109 +12,22 @@
     var broadcast = deps.broadcast;
     var dock = deps.dock;
     var fetchJson = deps.fetchJson;
-    var openEditor = deps.openEditor;
     var plainObject = deps.plainObject;
     var textValue = deps.textValue;
     var urlValue = deps.urlValue;
     var withWriteToken = deps.withWriteToken;
 
-  // 四个任务键与底座 ai_center.TASKS 同名单；账号 id 形状与底座 ACCOUNT_ID_RE 一致。
-  var AI_TASKS = ["ocr", "solve", "meta", "tikz", "mineru"];
+  // 任务键与底座 ai_center.TASKS 同名单；账号 id 形状与底座 ACCOUNT_ID_RE 一致。
+  var AI_TASKS = ["ocr", "solve", "meta", "mineru"];
   var ACCOUNT_ID_RE = /^acc_[0-9a-f]{10}$/;
   var AI_RECOGNIZE_TIMEOUT_MS = 125000;
 
   /**
    * 智能体接口（2026-11-05 起只保留 AI 帮改与配置中心）。插件不能读库、不能碰宿主 DOM、
-   * 更没有鼠标键盘——所有「改写 / 装插件 / 开页签 / 改面板」都只能到这里，
-   * 由宿主用它自己的身份去做，做完把结果摘要回给插件。
+   * 更没有鼠标键盘——「改写 / 改面板」都只能到这里，由宿主用它自己的身份去做。
    */
   function relayAgent(method, payload, done, fail, failWith) {
     var jsonHeaders = { "Content-Type": "application/json" };
-
-    if (method === "agent.refine") {
-      var instruction = textValue(payload, "instruction", 400);
-      if (!instruction) { failWith("BAD_REQUEST", "instruction 不能为空"); return; }
-      fetchJson("/api/agent/refine", {
-        method: "POST",
-        headers: jsonHeaders,
-        timeout: AGENT_TIMEOUT_MS,
-        body: JSON.stringify({
-          question: plainObject(payload.question),
-          instruction: instruction,
-          field: textValue(payload, "field", 20) === "solution" ? "solution" : "stem",
-          task_id: textValue(payload, "task_id", 60) || "refine_" + Date.now()
-        })
-      }).then(function (response) {
-        // 后端把正文埋在 data / fallback 里：摊平成 {value, note, field}，插件不必猜信封
-        var data = plainObject(response && response.data);
-        var envelope = data.value === undefined ? plainObject(response && response.fallback) : data;
-        done({
-          ok: !(response && response.type === "error"),
-          field: textValue(envelope, "field", 20) || "stem",
-          value: textValue(envelope, "value", 20000),
-          note: textValue(envelope, "note", 300)
-        });
-      }, fail);
-      return;
-    }
-
-    if (method === "plugins.list") {
-      fetchJson("/api/plugins").then(function (data) {
-        done({
-          plugins: ((data && data.plugins) || []).map(function (item) {
-            return {
-              id: item.id,
-              name: item.name,
-              version: item.version,
-              kind: item.kind,
-              description: textValue(item, "description", 200),
-              capabilities: item.capabilities || [],
-              slots: item.slots || [],
-              enabled: item.enabled !== false
-            };
-          })
-        });
-      }, fail);
-      return;
-    }
-
-    if (method === "workspace.state") {
-      var snapshot = window.JzoWorkspace && typeof window.JzoWorkspace.stateSnapshot === "function"
-        ? window.JzoWorkspace.stateSnapshot() : null;
-      if (!snapshot) { failWith("NOT_READY", "宿主工作区快照尚未就绪"); return; }
-      done(snapshot);
-      return;
-    }
-
-    if (method === "plugin.install_url") {
-      // 与索引页【在线安装】完全同款的落地校验；令牌仍由宿主代取，插件不可见。
-      var zipUrl = urlValue(payload.url, 500);
-      if (!zipUrl) { failWith("BAD_URL", "只允许 http(s) 直链"); return; }
-      var mirrors = (Array.isArray(payload.mirrors) ? payload.mirrors : [])
-        .map(function (item) { return urlValue(item, 500); })
-        .filter(Boolean).slice(0, 6);
-      withWriteToken("/api/plugins/install-url", {
-        method: "POST",
-        headers: jsonHeaders,
-        timeout: AGENT_TIMEOUT_MS,
-        body: JSON.stringify({
-          url: zipUrl, mirrors: mirrors, replace: payload.replace === true
-        })
-      }).then(function (result) {
-        if (window.JzoWorkspace && typeof window.JzoWorkspace.refreshPlugins === "function") {
-          window.JzoWorkspace.refreshPlugins();
-        }
-        done(result);
-      }, function (error) {
-        if (error && error.status === 409) {
-          failWith("PLUGIN_EXISTS",
-            String((error.detail && error.detail.message) || error.message || "插件已安装"), false);
-          return;
-        }
-        fail(error);
-      });
-      return;
-    }
 
     if (method === "ui.params.set") {
       if (!window.JzoWorkspace || typeof window.JzoWorkspace.applyAiParams !== "function") {
@@ -145,14 +58,6 @@
       var patchLabel = patch.field === "solution" ? "解析" : patch.field === "answer" ? "答案" : "题干";
       dock("辅助栏请求把改写的" + patchLabel + "回填到录题表单。", "agent.patch");
       done({ ok: true, field: patch.field, id: patch.id });
-      return;
-    }
-
-    if (method === "stage.open_editor") {
-      var editorQuestionId = textValue(payload, "question_id", 80);
-      if (!editorQuestionId) { failWith("BAD_REQUEST", "question_id 不能为空"); return; }
-      openEditor({ pluginId: "agent", raw: { question_id: editorQuestionId } });
-      done({ ok: true, question_id: editorQuestionId });
       return;
     }
 

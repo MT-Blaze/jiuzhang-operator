@@ -237,14 +237,6 @@ class HostRelayV071Test(unittest.TestCase):
     读选区靠宿主转发的 notification，改写与回填一律走 Host API。
     """
 
-    def test_01_bank_delete_is_relayed_with_write_permission(self) -> None:
-        self.assertIn('"bank.delete"', STAGE, "宿主未开放 bank.delete")
-        block = STAGE[STAGE.index('if (method === "bank.delete")'):STAGE.index('if (method === "bank.review")')]
-        self.assertIn("questions:write", block, "删题必须先声明写权限")
-        self.assertIn('method: "DELETE"', block)
-        self.assertIn("bankProviderBase()", block, "删题只能作用于当前活跃的公共题库 provider")
-        self.assertIn('action: "delete"', block, "删库成功要广播回流刷新")
-
     def test_02_draft_is_hosted_locally_never_fetched(self) -> None:
         # 草稿走宿主本地 localStorage，插件侧不碰；宿主先分好区再答复，仍不发题库请求
         self.assertIn('"draft.save", "draft.load"', STAGE)

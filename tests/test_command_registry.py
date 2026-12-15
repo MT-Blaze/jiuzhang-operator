@@ -485,7 +485,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
             "commands": [
                 "org.jiuzhang.action.data.bank_stats",
                 "org.jiuzhang.action.data.bank_search",
-                "org.jiuzhang.action.data.bank_topics",
             ],
             "requires_user": [],
             "headless": False,
@@ -586,7 +585,6 @@ class OfficialPluginCommandsTest(unittest.TestCase):
         self.assertEqual({
             "org.jiuzhang.action.data.bank_stats",
             "org.jiuzhang.action.data.bank_search",
-            "org.jiuzhang.action.data.bank_topics",
         }, ids, "数据命令保持不变，界面命令随旧视图退役")
         self.assertFalse(any(".view." in item for item in ids))
         # headless 包仍不许被中转：先查字典再判 headless，未知命令回 COMMAND_NOT_FOUND

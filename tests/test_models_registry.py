@@ -646,8 +646,6 @@ class RegistryApiTest(CatalogIsolated):
         self.assertIn("/api/models/ocr/install", paths)
         self.assertIn("/api/models/ocr/status", paths)
         self.assertIn("/api/models/ocr/uninstall", paths)
-        self.assertIn("/api/pending/reidentify", paths)
-        self.assertIn("/api/pending/reidentify/spans", paths)
         self.assertIn("/api/pending/return_batch", paths)
 
     def test_write_routes_declare_write_token(self) -> None:
