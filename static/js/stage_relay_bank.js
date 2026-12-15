@@ -104,7 +104,8 @@
       var engineParams = new URLSearchParams();
       var engineQuery = textValue(payload, "q", 100);
       if (engineQuery) engineParams.set("q", engineQuery);
-      engineParams.set("limit", String(intValue(payload, "limit", 20, 1, 60)));
+      engineParams.set("limit", String(intValue(payload, "limit", 20, 1, 200)));
+      engineParams.set("offset", String(intValue(payload, "offset", 0, 0, 1000000)));
       var engineSubject = intValue(payload, "subject_id", 0, 0, 9999);
       if (engineSubject) engineParams.set("subject_id", String(engineSubject));
       fetchJson("/api/bank/engine/knowledge-points?" + engineParams.toString()).then(done, fail);
