@@ -55,6 +55,16 @@ plugins/org.jiuzhang.core-bank/bank/v063_migrated.db
 # 结构升级备份（user_version 1→2 自动落盘）：只留本机回滚用，绝不进 git 与发行包。
 *.pre-v082.bak
 
+# 本机更新/切题/区域探测临时产物：一次性脚本、暂存目录与快照只留本机，绝不入库。
+# （jzo_update_*.bat / jzo_restart_*.bat 由 %TEMP% 生成；测试或沙箱落进仓库也不得提交。）
+jzo_host_update_*/
+jzo_update_*.bat
+jzo_restart_*.bat
+jz-pdf-job-*/
+region-l3-*/
+sneaky/
+.tmp-build-editor-*/
+
 # 六工序流水线资产（.qoder/agents|rules|skills|records + skill-bank.json、scripts/check-*）随仓库走，必须入库。
 # 只把本机生成的 RepoWiki 缓存挡在外面，wiki_plan.yaml 是配置、要留。
 .qoder/repowiki/*
