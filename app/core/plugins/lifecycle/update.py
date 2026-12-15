@@ -45,6 +45,7 @@ from app.core.plugins.lifecycle.install import (
     MAX_ENTRIES,
     PluginInstallError,
     _check_entry,
+    replace_staged_directory,
     staged_plugin_from_zip,
 )
 
@@ -355,10 +356,7 @@ def apply_plugin_update(entry: dict[str, Any], *, local_version: str = "",
 
         kept = _preserve_local_files(destination, staged_root) if destination.is_dir() else {
             "carried": [], "data_overridden": []}
-        if destination.exists():
-            shutil.rmtree(destination)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(staged_root), str(destination))
+        replace_staged_directory(staged_root, destination)
 
     return {
         "id": plugin_id,

@@ -13,6 +13,7 @@ _sys.path.insert(0, str(_path(__file__).resolve().parents[1]))
 
 import io
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -508,6 +509,73 @@ class ApplyPluginUpdateTest(IsolatedDirsMixin):
         self.assertEqual(result["from"], "")
         self.assertEqual(result["preserved"], [])
         self.assertTrue((self.plugins_dir / PLUGIN_ID / "plugin.toml").is_file())
+
+
+class ApplyPluginUpdateCommitTest(IsolatedDirsMixin):
+    """落地两阶段提交：旧目录改名备份 → 新目录落地 → 失败反向恢复、成功后删备份。"""
+
+    def _assert_old_plugin_intact(self) -> None:
+        root = self.plugins_dir / PLUGIN_ID
+        self.assertEqual(toml_io.load(root / "plugin.toml", {})["version"], "1.0.0")
+        self.assertEqual((root / "dist" / "plugin.js").read_text(encoding="utf-8"),
+                         "console.log('v1.0.0');")
+        self.assertEqual((root / "bank" / "bank.db").read_text(encoding="utf-8"),
+                         "老师的真题库")
+        entries = sorted(p.name for p in self.plugins_dir.iterdir())
+        self.assertEqual(entries, [PLUGIN_ID], f"失败后不得残留备份/半成品目录：{entries}")
+        self.assertEqual([p.name for p in root.rglob("*") if p.name == "half-written.txt"], [])
+
+    def test_01_move_failure_restores_old_directory_without_backup_leftovers(self):
+        self.install_local("1.0.0", files={"bank/bank.db": "老师的真题库"})
+        real_move = shutil.move
+        calls = []
+
+        def flaky_move(src, dst, *args, **kwargs):
+            target = Path(dst)
+            if target.parent == self.plugins_dir and target.name == PLUGIN_ID:
+                calls.append((src, dst))
+                raise OSError("模拟落地失败")
+            return real_move(src, dst, *args, **kwargs)
+
+        with mock.patch.object(plugin_update.shutil, "move", side_effect=flaky_move):
+            with self.assertRaises(OSError):
+                apply_plugin_update(entry("2.0.0"), local_version="1.0.0",
+                                    data=build_zip("2.0.0"))
+        self.assertEqual(len(calls), 1, "注入必须命中落地那一次 move，而不是暂存区内部搬运")
+        self._assert_old_plugin_intact()
+
+    def test_02_partial_move_failure_removes_half_written_tree_and_restores_old(self):
+        self.install_local("1.0.0", files={"bank/bank.db": "老师的真题库"})
+        real_move = shutil.move
+
+        def half_move(src, dst, *args, **kwargs):
+            target = Path(dst)
+            if target.parent == self.plugins_dir and target.name == PLUGIN_ID:
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "half-written.txt").write_text("半截新代码", encoding="utf-8")
+                raise OSError("模拟 move 写了一半")
+            return real_move(src, dst, *args, **kwargs)
+
+        with mock.patch.object(plugin_update.shutil, "move", side_effect=half_move):
+            with self.assertRaises(OSError):
+                apply_plugin_update(entry("2.0.0"), local_version="1.0.0",
+                                    data=build_zip("2.0.0"))
+        self._assert_old_plugin_intact()
+
+    def test_03_successful_update_removes_backup_and_keeps_local_data(self):
+        root = self.install_local("1.0.0", files={"bank/bank.db": "老师的真题库",
+                                                  "dist/old-helper.js": "旧代码"})
+        apply_plugin_update(entry("2.0.0"), local_version="1.0.0",
+                            data=build_zip("2.0.0"))
+        entries = sorted(p.name for p in self.plugins_dir.iterdir())
+        self.assertEqual(entries, [PLUGIN_ID], f"成功后不得残留备份目录：{entries}")
+        self.assertEqual(toml_io.load(root / "plugin.toml", {})["version"], "2.0.0")
+        self.assertEqual((root / "dist" / "plugin.js").read_text(encoding="utf-8"),
+                         "console.log('v2.0.0');")
+        self.assertEqual((root / "dist" / "old-helper.js").read_text(encoding="utf-8"),
+                         "旧代码")
+        self.assertEqual((root / "bank" / "bank.db").read_text(encoding="utf-8"),
+                         "老师的真题库")
 
 
 class ApplyUpdatesBatchTest(IsolatedDirsMixin):

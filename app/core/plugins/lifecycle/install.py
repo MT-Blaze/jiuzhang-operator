@@ -329,6 +329,45 @@ def _commit_plugins(
         shutil.rmtree(backup, ignore_errors=True)
 
 
+def replace_staged_directory(staged_root: Path, destination: Path) -> None:
+    """单目录两阶段提交：旧目录改名备份 → 新目录落地 → 失败反向恢复 → 成功后删备份。
+
+    插件热更新只替换一个目录，但里面住着老师的题库与备份，不能先 ``rmtree`` 再搬：
+    用 ``rename`` 把旧目录挪成临时备份，新目录落地中途失败（``shutil.move`` 抛错、
+    磁盘满、文件被占）时清掉可能写了一半的新目录、再把备份原样放回；只有落地
+    成功后才删备份，任何时刻都不留残缺目录或孤儿备份。套件安装要整包同进同退，
+    仍由 :func:`_commit_plugins` 统一记录备份。
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    backup: Path | None = None
+    if destination.exists():
+        if destination.is_symlink() or not destination.is_dir():
+            raise PluginInstallError(f"plugins/{destination.name} 不是目录，拒绝覆盖")
+        backup = destination.parent / f".{destination.name}.backup-{uuid.uuid4().hex}"
+        destination.rename(backup)
+    try:
+        shutil.move(str(staged_root), str(destination))
+    except BaseException:
+        if destination.exists() or destination.is_symlink():
+            if destination.is_symlink() or destination.is_file():
+                try:
+                    destination.unlink()
+                except OSError:
+                    pass
+            else:
+                shutil.rmtree(destination, ignore_errors=True)
+            if destination.exists():
+                # 半成品删不掉（如文件被占用）时先改名让路，旧目录必须能回原位
+                quarantine = destination.parent / f".{destination.name}.failed-{uuid.uuid4().hex}"
+                destination.rename(quarantine)
+                shutil.rmtree(quarantine, ignore_errors=True)
+        if backup is not None and backup.exists() and not destination.exists():
+            backup.rename(destination)
+        raise
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
 def install_plugin_from_zip(data: bytes, replace: bool = False) -> dict[str, Any]:
     """校验并安装一个插件或套件，返回全部落地插件的发现接口同款信息。
 
