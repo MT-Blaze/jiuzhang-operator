@@ -11,7 +11,7 @@
 判据来自 2026-10-23 军令 #06 与 #07：
   1. 模板 zip 解进插件目录后被底座发现、零拒收；
   2. 点左栏入口开画布页签，iframe 沙箱为 allow-scripts allow-modals，``plugin.activate`` 30s 内回 ready；
-  3. 沙箱内点【取一页公共真题】→ ``bank.review`` 请求真的走到宿主并拿到同 id 回执（不是超时）；
+  3. 沙箱内点【取一页公共真题】→ ``bank.list`` 请求真的走到宿主并拿到同 id 回执（不是超时）；
   4. 沙箱内点【向底栏广播】→ ``region.dock`` 经 bus.publish 白名单落进底栏日志；
   5. 全程宿主页无未捕获 JS 错误；
   6.（#07 批复 2）从沙箱手造一条带点号 id 的 request：宿主必须**当场**回 ``ok:false`` +

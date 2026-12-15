@@ -223,13 +223,10 @@ def main() -> int:
                 """async () => {
                     const provider = await (await fetch('/api/bank/provider', {cache:'no-store'})).json();
                     const books = await (await fetch('/api/bank/textbooks', {cache:'no-store'})).json();
-                    const topics = await (await fetch('/api/bank/plugins/' + encodeURIComponent(provider.plugin_id)
-                        + '/topics', {cache:'no-store'})).json();
-                    return { provider: provider.plugin_id, books: books, topics: topics };
+                    return { provider: provider.plugin_id, books: books };
                 }""")
             active = scope["books"].get("active_textbook_id") or ""
             books = scope["books"].get("items") or []
-            items = scope["topics"].get("items") or []
             # 多版本清单已搬进新引擎 dim_textbook_versions；旧 textbooks 表为空时，
             # 设置页按设计不渲染内联下拉，工作区只能「跟随默认版本」。
             check("已有工作区内联教材版本下拉与清单同现",
@@ -239,11 +236,6 @@ def main() -> int:
                   (not books and active == "")
                   or (bool(active) and any(item["id"] == active for item in books)),
                   {"active": active, "ids": [item["id"] for item in books]})
-            check("大纲根层不串版本（启用版本过滤时按生效版本收口）",
-                  (not books and not items)
-                  or (scope["topics"].get("textbook_id") == active
-                      and all(item.get("textbook_id") in (active, None) for item in items)),
-                  {"active": active, "roots": [(item["id"], item.get("textbook_id")) for item in items[:8]]})
             check("教材下拉与后端清单同源",
                   all(item["id"] in textbook["values"] for item in books),
                   {"backend": [item["id"] for item in books],

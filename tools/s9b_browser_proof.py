@@ -198,11 +198,7 @@ def main() -> int:
         cwd=str(ROOT), env=env, stdout=handle, stderr=subprocess.STDOUT, text=True)
     try:
         pcp.wait_health(base, proc, log_path)
-        _, tt = pcp.GET(base + f"/api/bank/plugins/{pcp.BANK_ID}/topics")
-        items = (tt.get("items") if isinstance(tt, dict) else tt) or []
-        first = items[0] if items else {}
-        pcp.LIVE_TOPIC["id"] = str((first or {}).get("id")
-                                   or (first or {}).get("topic_id") or "") or None
+        pcp.LIVE_TOPIC["id"] = None
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch()

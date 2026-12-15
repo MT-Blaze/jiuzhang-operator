@@ -253,12 +253,7 @@ def main() -> int:
     try:
         wait_health(base, proc, log_path)
         # ---- 造现场：先主库两道原题，再一批近形题自动进重题池 ----
-        try:
-            _, topics = GET(base + f"/api/bank/plugins/{BANK_ID}/topics")
-            items = (topics.get("items") if isinstance(topics, dict) else topics) or []
-            topic_id = str((items[0] or {}).get("id") or "") or None if items else None
-        except Exception:
-            topic_id = None
+        topic_id = None
         NOTES["topic_id"] = topic_id
         _, b_orig = POST(base + "/api/pending/batches",
                          {"questions": [doc(S1, ["基础"], "甲卷", "1", topic_id),

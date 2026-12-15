@@ -8,7 +8,6 @@ import unicodedata
 from typing import Any
 
 from app.core.content import latex_style_dict
-from jzo_plugin_sdk.dedupe_ext import extension_entry, extensions_to_object
 from jzo_plugin_sdk.dedupe_normalize import (
     COMMAND_MARK, FRACTION_OPERATOR, GROUP_CLOSE, GROUP_OPEN, MAX_FRACTION_DEPTH,
     LEVEL_CEILING, LEVEL_FLOOR, LEVEL_LABELS, LEVEL_ORDER, SKELETON_LEVELS,
@@ -330,49 +329,3 @@ def normalize_tier(tier: Any) -> str:
 
 # ------------------------------------------------------------------ 组内差异
 
-def _topic_ids_from(con: Any, question_ids: Iterable[str]) -> dict[str, list[str]]:
-    result: dict[str, list[str]] = {}
-    ids = list(question_ids)
-    if not ids:
-        return result
-    for row in con.execute(
-        f"SELECT question_id, topic_id FROM question_topics"
-        f" WHERE question_id IN ({', '.join('?' for _ in ids)}) ORDER BY question_id, topic_id", ids
-    ):
-        result.setdefault(row["question_id"], []).append(str(row["topic_id"]))
-    return {key: sorted(value) for key, value in result.items()}
-
-
-def _source_keys_from(con: Any, question_ids: Iterable[str]) -> dict[str, list[str]]:
-    result: dict[str, list[str]] = {}
-    ids = list(question_ids)
-    if not ids:
-        return result
-    for row in con.execute(
-        f"SELECT qs.question_id AS qid, qs.source_id, qs.question_no FROM question_sources qs"
-        f" WHERE qs.question_id IN ({', '.join('?' for _ in ids)}) ORDER BY qs.id", ids
-    ):
-        result.setdefault(row["qid"], []).append(f"{row['source_id']}#{row['question_no']}")
-    return {key: sorted(value) for key, value in result.items()}
-
-
-def _grade_of(row: Any) -> str:
-    entry = extension_entry(row["extensions"], "grade")
-    return normalize_text(entry.get("grade")) if entry else ""
-
-
-def _diff_fields(row: Any, fields: dict[str, str], mounts: dict[str, list[str]],
-                 links: dict[str, list[str]]) -> None:
-    """把一行的各维度取值塞进 ``fields``；同一维度出现两种取值，出参就点亮这个字段。"""
-    values = {
-        "answer": normalize_text(row["answer"]),
-        "solution": normalize_text(row["solution"]),
-        "difficulty": str(row["difficulty"] or ""),
-        "grade": _grade_of(row),
-        "topics": ",".join(mounts.get(row["id"], [])),
-        "sources": ",".join(links.get(row["id"], [])),
-        "extensions": ",".join(sorted(extensions_to_object(row["extensions"]))),
-    }
-    for key, value in values.items():
-        seen = fields.setdefault(key, {value})
-        seen.add(value)

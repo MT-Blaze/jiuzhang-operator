@@ -124,8 +124,8 @@
 
   // 走公共真题库通道取一页题（底座装了题库插件就有数据，空库时如实显示 0 题）
   document.getElementById("load-btn").addEventListener("click", function () {
-    ui.status = "正在向宿主请求 bank.review …";
-    host.callHost("bank.review", { page: 1, page_size: 10 }).then(function (result) {
+    ui.status = "正在向宿主请求 bank.list …";
+    host.callHost("bank.list", { page: 1, page_size: 10 }).then(function (result) {
       var items = (result && result.items) || [];
       setRows("question", items.map(function (q) {
         return (q.id || "") + " ｜ " + String(q.stem || "").slice(0, 80);

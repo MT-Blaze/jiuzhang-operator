@@ -714,26 +714,6 @@ def launch_host_update(script_path: str) -> dict[str, Any]:
     return {"launched": True, "script_path": str(path), "log_path": str(log_path)}
 
 
-def stage_plugin_zip(entry: dict[str, Any]) -> dict[str, Any]:
-    """把一个条目的 zip 下载到本机临时目录，供「重启续更」离线补齐用。
-
-    只在用户当场点击的批量任务里调用；下载失败如实抛出，由上层记进失败清单。
-    """
-    zip_url = str(entry.get("zip_url") or "")
-    if not zip_url:
-        raise UpdateRejected(f"{entry.get('id')} 没有 zip_url")
-    data, used = download_plugin_zip_sources(zip_url, list(entry.get("mirrors") or []))
-    stage_dir = Path(tempfile.gettempdir()) / STAGE_DIR_NAME
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    version = str(entry.get("version") or "")
-    if parse_version(version) is None:
-        version = "unversioned"
-    target = stage_dir / f"{entry.get('id')}_{version}.zip"
-    target.write_bytes(data)
-    return {"id": entry.get("id"), "to": version if version != "unversioned" else "",
-            "zip_path": str(target), "source": used, "bytes": len(data)}
-
-
 def terminate_self() -> None:  # pragma: no cover - 只在真机重启路径上执行
     """结束底座自身进程（交给 update.bat 接管）。测试里绝不调用。"""
     sys.stdout.flush()

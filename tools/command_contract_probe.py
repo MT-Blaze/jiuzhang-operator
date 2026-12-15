@@ -56,7 +56,6 @@ OFFICIAL = [
 EXPECTED_IDS = [
     "org.jiuzhang.action.data.bank_search",
     "org.jiuzhang.action.data.bank_stats",
-    "org.jiuzhang.action.data.bank_topics",
     "org.jiuzhang.action.input.open_question",
     "org.jiuzhang.action.input.save_question",
     "org.jiuzhang.action.output.export_paper",
@@ -66,7 +65,6 @@ EXPECTED_IDS = [
 ]
 DATA_CMD = "org.jiuzhang.action.data.bank_stats"
 SEARCH_CMD = "org.jiuzhang.action.data.bank_search"
-TOPICS_CMD = "org.jiuzhang.action.data.bank_topics"
 CONFIRM_CMD = "org.jiuzhang.action.input.save_question"
 OPEN_CMD = "org.jiuzhang.action.input.open_question"
 HOST_VERSION = re.search(
@@ -404,16 +402,13 @@ def run(tag: str) -> dict:
         stats_run, stats_outer, stats = run_command(DATA_CMD, {})
         search_run, search_outer, search = run_command(
             SEARCH_CMD, {"query": "函数", "limit": 3})
-        topics_run, topics_outer, topics = run_command(TOPICS_CMD, {})
         evidence["data_commands"] = {
             "stats": {"outer": stats_outer, "body_keys": sorted(stats)},
             "search": {"outer": search_outer, "body": search},
-            "topics": {"outer": topics_outer, "body": topics},
         }
-        runs = (stats_run, search_run, topics_run)
+        runs = (stats_run, search_run)
         search_items = search.get("items") if isinstance(search.get("items"), list) else []
-        topics_items = topics.get("items") if isinstance(topics.get("items"), list) else []
-        check("11 三条数据命令经宿主转发到引擎 iframe 真执行（统计/检索/考点）",
+        check("11 两条数据命令经宿主转发到引擎 iframe 真执行（统计/检索）",
               all(run.get("ok") is True for run in runs)
               and all((run.get("error") or {}).get("code") != "COMMAND_HEADLESS" for run in runs)
               and type(stats.get("total")) is int
@@ -423,11 +418,8 @@ def run(tag: str) -> dict:
               and all(set(item) <= {"id", "type", "difficulty", "stem"}
                       and isinstance(item.get("stem"), str) and len(item["stem"]) <= 120
                       for item in search_items)
-              and len(search_items) <= 3
-              and isinstance(topics.get("items"), list)
-              and topics.get("total") == len(topics_items),
+              and len(search_items) <= 3,
               {"stats_total": stats.get("total"), "search_n": len(search_items),
-               "topics_n": len(topics_items),
                "codes": [(run.get("error") or {}).get("code") for run in runs]})
 
         bad_id = caller.evaluate(

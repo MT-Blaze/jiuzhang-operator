@@ -294,19 +294,6 @@ class AutoScanTest(DedupeScanCase):
                          "池与主库行数差值 == 入池题数：初查一个字节都不写")
         self.assertEqual(self._bank_count(), before_bank, "初查不许往主库写一行")
 
-    def test_07_group_counts_split_batch_and_bank(self) -> None:
-        """补漏 7：_group_counts 按 reason 拆两栏；reason 缺失或其它值一律归主库栏。"""
-        counts = self.dedupe._group_counts
-        self.assertEqual(counts([{"reason": "batch", "drop": ["p_1", "p_2"]},
-                                 {"reason": "bank", "drop": ["p_3"]}]), (2, 1))
-        self.assertEqual(counts([{"drop": ["p_4"]}]), (0, 1), "缺 reason 只能当主库命中")
-        self.assertEqual(counts([{"reason": "", "drop": ["p_4"]}]), (0, 1))
-        self.assertEqual(counts([{"reason": "identical", "drop": ["p_5"]}]), (0, 1))
-        self.assertEqual(counts([{"reason": "batch"}]), (0, 0), "只数 drop 不数保留者")
-        self.assertEqual(counts([{"reason": "batch", "drop": None}]), (0, 0))
-        self.assertEqual(counts([]), (0, 0))
-        self.assertEqual(counts(None), (0, 0))
-
     def test_07b_real_engine_split_matches_two_columns(self) -> None:
         """补漏 7（引擎同源）：批内 3 条 + 主库命中 1 条 → 批内 2 / 主库 1 / 合并 3。"""
         self._seed_bank(_doc(STEM_A), _doc(STEM_B))
@@ -371,7 +358,7 @@ class AutoScanTest(DedupeScanCase):
     def test_13_g2_c2_redundant_is_the_partition_sum_on_three_reads(self) -> None:
         """军令 #32 · G2 · C2：重复条数收敛成**一把尺子**＝``groups`` 两个 drop 分区之和。
 
-        选的是「``_group_counts(groups)`` 那套」，不是「``len(recompute)`` 那套」：
+        直接按 ``groups`` 两个分区（``batch`` / 主库）的 drop 条数求和，不拿 ``len(recompute)``：
         卡片要同时印「疑似重复 N（批内 X ／ 主库 Y）」，N 必须**恒等于** X＋Y，
         而 ``recompute`` 是「两组 drop 的并集」——它今天是同一个数，靠的是
         「一条 ``p_`` 只进一个组」这条不变量；一旦哪个分区允许重复计数，
@@ -383,7 +370,10 @@ class AutoScanTest(DedupeScanCase):
         batch_id = saved["batch_id"]
         self._drain()
         plan = self.dedupe.batch_duplicate_groups(batch_id, PLUGIN_ID)
-        batch_count, bank_count = self.dedupe._group_counts(plan["groups"])
+        batch_count = sum(len(group.get("drop") or []) for group in plan["groups"]
+                          if str(group.get("reason") or "") == "batch")
+        bank_count = sum(len(group.get("drop") or []) for group in plan["groups"]
+                         if str(group.get("reason") or "") != "batch")
         self.assertEqual((batch_count, bank_count), (2, 1), "本用例的形状：批内 2／主库 1")
         for label, view in (("缓存", self.dedupe.scan_state(batch_id)),
                             ("库", self._load_scan_from_db(batch_id)),

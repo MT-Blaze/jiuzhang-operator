@@ -378,7 +378,7 @@ def wait_height(locator, predicate, timeout: float = 12) -> float:
 
 
 class StubProvider:
-    """本机 OpenAI 兼容桩：把 /api/agent/refine 变成确定性回包，探针一律不出网。"""
+    """本机 OpenAI 兼容桩：把 AI 识别/解析请求变成确定性回包，探针一律不出网。"""
 
     MARKER = "探针AI改写"
 

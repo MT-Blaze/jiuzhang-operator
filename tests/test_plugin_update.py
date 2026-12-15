@@ -999,25 +999,6 @@ class LaunchGuardTest(IsolatedDirsMixin):
                         "日志文件应已落盘，失败时据此追查")
 
 
-class StagePluginZipTest(IsolatedDirsMixin):
-    def test_01_downloaded_zip_is_kept_for_the_offline_resume_pass(self):
-        payload = build_zip("2.0.0")
-        with tempfile.TemporaryDirectory() as temp:
-            with mock.patch("tempfile.gettempdir", return_value=temp):
-                with mock.patch.object(plugin_update, "download_plugin_zip_sources",
-                                       return_value=(payload, "https://example.invalid/p.zip")):
-                    result = plugin_update.stage_plugin_zip(entry("2.0.0"))
-                self.assertEqual(Path(result["zip_path"]).read_bytes(), payload)
-        self.assertEqual(result["id"], PLUGIN_ID)
-        self.assertEqual(result["to"], "2.0.0")
-        self.assertEqual(result["source"], "https://example.invalid/p.zip")
-        self.assertEqual(result["bytes"], len(payload))
-
-    def test_02_entry_without_url_is_refused(self):
-        with self.assertRaises(UpdateRejected):
-            plugin_update.stage_plugin_zip({"id": PLUGIN_ID, "zip_url": ""})
-
-
 class NoSilentNetworkTest(unittest.TestCase):
     """出网铁律（AGENTS §2 / PLUGIN_SPEC §1.7 裁决 1、2）的静态守卫。"""
 
@@ -1057,7 +1038,7 @@ class ModuleSurfaceTest(unittest.TestCase):
     def test_01_public_names_are_exported(self):
         for name in ("check_updates", "apply_plugin_update", "apply_updates", "read_pending",
                      "write_pending", "clear_pending", "resume_pending", "prepare_host_update",
-                     "launch_host_update", "build_update_script", "stage_plugin_zip",
+                     "launch_host_update", "build_update_script",
                      "compare_versions", "host_satisfies", "UpdateRejected"):
             self.assertTrue(hasattr(plugin_update, name), f"缺少 {name}")
 

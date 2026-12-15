@@ -9,11 +9,18 @@
 > 军令 #19 新增能力路由字典 `command.list` / `command.execute`，见 §2.18；
 > 终极军令把底座 `app/` 与 `static/js` 按功能拆到单文件 ≤800 行，接口与消息协议不变，仅升次版本号）。
 
-> **2026-12-15 精简变更**：以下官方插件零调用的 Host API 方法已从宿主中继与白名单移除（对应后端 HTTP 端点见 §3，仍按原路径保留）：
+> **2026-12-15 精简变更（第一批）**：以下官方插件零调用的 Host API 方法已从宿主中继与白名单移除：
 > `bank.random` / `bank.create` / `bank.delete` / `bank.review` / `bank.topic_notes` / `bank.sources` / `bank.topics` / `bank.engine_exam_points` /
 > `basket.add` / `basket.active_add` / `meta.scenes` / `meta.tags` / `meta.tag_remember` / `pending.reidentify` / `pending.reidentify_spans` /
 > `agent.refine` / `plugins.list` / `workspace.state` / `plugin.install_url` / `stage.open_editor` / `norm.*`。
 > 同时退役的后端路由：`/api/questions`、`/api/tikz/*`、`/api/pending/reidentify*`、`/api/pending/pool/collect`、`/api/bank/provider/candidates`、`POST /api/bank/provider`、`/api/bank/engine/questions/{id}`、`/api/bank/engine/focus-trees/*`、`/api/bank/engine/linkage/chapter-tree` 与考点/考向挂接兼容路由。
+>
+> **2026-12-15 精简变更（第二批）**：无前端入口的旧题库/题篮兼容面一并退役，宿主中继已移除对应 `bank.*`/`basket.*` 方法与 HTTP 路由：
+> `GET /api/bank/plugins/{plugin_id}/topics`、`.../topics/{topic_id}/notes`、`.../review`、`.../random`、`.../questions/{question_id}/sources`、
+> `POST /api/bank/plugins/{plugin_id}/questions`、`DELETE /api/bank/plugins/{plugin_id}/questions/{question_id}`、`POST /api/basket`、
+> `GET /api/bank/engine/dict/{table}/{row_id}` 与 `.../references`。
+> 引擎内部 provider 能力 `create_question` / `delete_question` / `update_question`（含 `sources`）/ `question_sources` 仍保留：
+> 查重池合并追加来源依赖 `question_sources` 与 `update_question(sources=...)`。
 
 ---
 
@@ -377,14 +384,7 @@ payload = { command_id, context, from, trace }
 | `GET /api/bank/plugins/{plugin_id}/stats` | 题库统计 |
 | `GET /api/bank/plugins/{plugin_id}/questions?grade=&difficulty=&type=&chapter=&textbook=&topic=&q=&page=&page_size=` | 分页取题 |
 | `GET /api/bank/plugins/{plugin_id}/questions/{question_id}` | 单题详情 |
-| `GET /api/bank/plugins/{plugin_id}/questions/{question_id}/sources` | 一题挂的全部原卷（一题多卷；同 §2.10.1） |
-| ✍ `POST /api/bank/plugins/{plugin_id}/questions` | 新增：`{"question": {...}, "sources": [...]}` → 201 |
 | ✍ `PATCH /api/bank/plugins/{plugin_id}/questions/{question_id}` | 审核回写：`{"question": {..., "clear_flags": [...], "source": {...}\|null}, "sources": [...]}` |
-| ✍ `DELETE /api/bank/plugins/{plugin_id}/questions/{question_id}` | 删题（级联摘关联、保留共享节点） |
-| `GET /api/bank/plugins/{plugin_id}/topics?parent_id=&q=&textbook_id=` | 大纲树懒展开；根层与搜索按教材版本过滤，考点并集照常出现 |
-| `GET /api/bank/plugins/{plugin_id}/topics/{topic_id}/notes` | 考点教研笔记 |
-| `GET /api/bank/plugins/{plugin_id}/review?flag=&page=&page_size=` | 待审队列 |
-| `GET /api/bank/plugins/{plugin_id}/random?...筛选同 list` | 随机一题（无匹配 404） |
 | `GET /api/bank/export` | 导出当前工作区题库为标准交换包 `.json`（`Content-Disposition: attachment`；`{format, format_version, schema_version, exported_at, plugin_id, count, questions}`） |
 | ✍ `POST /api/bank/import` | 批量导入题目包：`{"filename", "content_base64", "mode": "upsert"\|"skip"}`；`.json`（单题/数组/`questions` 交换包）或 `.zip`（内含 `.json`）。宿主逐题按 Question dataclass 契约校验，一题不过整批回滚并逐题报错（422） |
 
@@ -393,7 +393,6 @@ payload = { command_id, context, from, trace }
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/basket?expand=true` | 读题篮 |
-| ✍ `POST /api/basket` | 加题：`{"plugin_id", "ids": [...], "mode": "append"|"replace"}` |
 | ✍ `DELETE /api/basket/{question_id}` | 移除一题 |
 | ✍ `DELETE /api/basket` | 清空 |
 

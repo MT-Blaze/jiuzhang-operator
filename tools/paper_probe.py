@@ -340,16 +340,14 @@ def main() -> int:
     try:
         wait_health(base, process)
 
-        # ---------- 数据准备：50 道最长真题 ----------
+        # ---------- 数据准备：50 道最长真题（直接落题篮状态文件；POST /api/basket 已退役） ----------
         seeded = longest_questions(50)
-        token = http_json(base + "/api/settings").get("local_token")
-        added = http_json(
-            base + "/api/basket",
-            method="POST",
-            body={"plugin_id": BANK_ID, "ids": seeded},
-            token=token,
-        )
-        check("题篮灌入 50 道长题", added.get("total") == 50, {"total": added.get("total")})
+        toml_io.write(data_dir / "basket.toml", {
+            "updated_at": "2026-12-15T00:00:00+08:00",
+            "items": [{"question_id": qid, "plugin_id": BANK_ID,
+                       "added_at": "2026-12-15T00:00:00+08:00"} for qid in seeded],
+        })
+        check("题篮灌入 50 道长题", len(seeded) == 50, {"total": len(seeded)})
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch()

@@ -198,16 +198,8 @@ def textbooks(plugin_id: str) -> Any:
     return _call(plugin_id, "textbooks")
 
 
-def topics(plugin_id: str, **filters: Any) -> Any:
-    return _call(plugin_id, "topics", **filters)
-
-
 def get_many(plugin_id: str, ids: Any) -> Any:
     return _call(plugin_id, "get_many", ids)
-
-
-def random_question(plugin_id: str, **filters: Any) -> Any:
-    return _call(plugin_id, "random_question", **filters)
 
 
 def duplicate_groups(plugin_id: str) -> Any:
@@ -245,9 +237,7 @@ __all__ = [
     "plugin_source_dir",
     "prepare_plugins_dir",
     "question_sources",
-    "random_question",
     "textbooks",
-    "topics",
     "uninstall",
     "update_question",
 ]

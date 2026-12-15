@@ -48,7 +48,6 @@ os.environ["JZO_LOCAL_TOKEN"] = TOKEN
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.core.bank import basket  # noqa: E402
 from app.core.bank import service as bank  # noqa: E402
 from app.core.bank.questions import validate_question  # noqa: E402
 
@@ -208,7 +207,6 @@ def http_phase(threads: int) -> dict:
             ),
             f"/api/bank/plugins/{PLUGIN_ID}/questions?q=%25",
             f"/api/bank/plugins/{PLUGIN_ID}/stats",
-            f"/api/bank/plugins/{PLUGIN_ID}/random?grade=%E9%AB%98%E4%B8%89",
         ]
 
         def worker(worker_id: int) -> None:
@@ -247,28 +245,6 @@ def http_phase(threads: int) -> dict:
             else:
                 errors.append(f"page {page} -> HTTP {status}")
 
-        # 题篮：50 道真实长题
-        status, page = http_get(
-            base,
-            f"/api/bank/plugins/{PLUGIN_ID}/questions?"
-            + urllib.parse.urlencode({"page_size": 50, "difficulty": "hard"}, encoding="utf-8"),
-        )
-        basket_total = 0
-        if status == 200:
-            ids = [item["id"] for item in page.get("items", [])][:50]
-            request = urllib.request.Request(
-                base + "/api/basket",
-                data=wire.dumps({"plugin_id": PLUGIN_ID, "ids": ids, "mode": "replace"}).encode("utf-8"),
-                method="POST",
-                headers={"Content-Type": "application/json", "X-JZO-Token": TOKEN},
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    basket_total = wire.loads(response.read().decode("utf-8"))["total"]
-            except urllib.error.HTTPError as error:
-                error.close()
-                errors.append(f"basket add -> HTTP {error.code}")
-
         latencies.sort()
         p95 = latencies[int(len(latencies) * 0.95)] if latencies else None
         return {
@@ -279,7 +255,6 @@ def http_phase(threads: int) -> dict:
             "seconds": round(elapsed, 3),
             "p95_ms": round(p95 * 1000, 1) if p95 else None,
             "pages_covered": covered,
-            "basket_total": basket_total,
         }
     finally:
         process.terminate()
@@ -345,7 +320,6 @@ def main(argv: list[str] | None = None) -> int:
         and insert["integrity"] == "ok"
         and http["error_count"] == 0
         and http["pages_covered"] == 456
-        and http["basket_total"] == 50
         and not latex["mismatches"]
         and not latex["odd_dollar_rows"]
         and not schema_errors
@@ -354,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{'PASS' if ok else 'FAIL'} · 写入 {insert['writes']} 次/{insert['seconds']}s "
         f"({insert['writes_per_second']}/s) · HTTP {http['requests']} 请求/{http['seconds']}s "
         f"(p95 {http['p95_ms']}ms) · 分页覆盖 {http['pages_covered']}/456 · "
-        f"题篮 {http['basket_total']} · LaTeX 差异 {len(latex['mismatches'])} · "
+        f"LaTeX 差异 {len(latex['mismatches'])} · "
         f"结构错误 {len(schema_errors)}"
     )
     print(f"报告：{out}")

@@ -111,14 +111,3 @@ def download_plugin_zip_sources(url: str, mirrors: list[str] | None = None) -> t
     )
 
 
-def download_plugin_zip(url: str) -> bytes:
-    """按用户点选的地址取回一个 zip 包本体（单地址兼容入口）。
-
-    阻塞网络 IO——调用方必须放线程池执行（同步端点或 run_in_threadpool），
-    否则会卡死事件循环，主程序跟着一起停摆。
-
-    Raises:
-        PluginInstallError: 地址不合法（400）、网络失败（502）、超过 50 MB（413）。
-    """
-    data, _ = download_plugin_zip_sources(url)
-    return data

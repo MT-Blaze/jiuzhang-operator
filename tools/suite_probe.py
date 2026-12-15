@@ -203,21 +203,21 @@ def main() -> int:
               (discovery or {}).get("dependency_blocked"))
 
         question = {
-            "question": {
-                "schema_version": "1.0",
-                "type": "fill_blank",
-                "stem": "套件验收题：$1+1=$ ＿＿＿＿。",
-                "answer": {"kind": "expression", "content": "$2$", "final": "2"},
-                "difficulty": "basic",
-                "extensions": {"org.jiuzhang.editor": {"grade": "高一"}},
-                "meta": {"status": "published", "author": "套件探针"},
-            }
+            "type": "fill_blank",
+            "stem": "套件验收题：$1+1=$ ＿＿＿＿。",
+            "difficulty": "L1",
+            "quality": "NORMAL",
+            "subject": "数学",
+            "grade": "高一",
+            "answer": {"kind": "expression", "content": "$2$", "final": "2"},
+            "solution": "直接计算可得。",
         }
         status, created = api_json(
-            base, f"/api/bank/plugins/{ENGINE_ID}/questions",
+            base, "/api/bank/engine/questions",
             method="POST", payload=question, token=True,
         )
-        check("经引擎写入一道题", status == 201, {"status": status, "body": created})
+        check("经引擎写入一道题", status == 200 and bool((created or {}).get("id")),
+              {"status": status, "body": created})
         status, listed = api_json(
             base, f"/api/bank/plugins/{ENGINE_ID}/questions?q=%E5%A5%97%E4%BB%B6%E9%AA%8C%E6%94%B6&page_size=10"
         )

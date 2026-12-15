@@ -404,20 +404,9 @@ def main() -> int:
     bank0 = 0
     try:
         wait_health(base, proc, log_path)
-        # S6e 修夹具：考点改用大纲树里真实存在的节点（旧 t_s6d_canvas 不存在→approve 422）
-        try:
-            _, tt = GET(base + f"/api/bank/plugins/{BANK_ID}/topics")
-            items = (tt.get("items") if isinstance(tt, dict) else tt) or []
-            first = items[0] if items else {}
-            tid = str((first or {}).get("id") or (first or {}).get("topic_id") or "") or None
-            LIVE_TOPIC["id"] = tid
-            NOTES["live_topic"] = {"via": f"GET /api/bank/plugins/{BANK_ID}/topics",
-                                   "count": len(items), "picked": tid,
-                                   "head": str(items[:1])[:180]}
-        except Exception as exc:
-            NOTES["live_topic_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
-        if not LIVE_TOPIC["id"]:
-            NOTES["live_topic_fallback"] = "取不到实节点，doc() 将不挂考点（s6damber3/census 实测 approve 200）"
+        # 旧大纲树 Host API 已于 2026-12-15 退役：夹具不再挂考点节点。
+        LIVE_TOPIC["id"] = None
+        NOTES["live_topic_fallback"] = "大纲树接口已退役，doc() 不挂考点"
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})

@@ -21,10 +21,10 @@
 
   /* —— 铁律 2：方法分三类，别混（PLUGIN_SPEC §2.6）——
    *   公共真题库（跨页签共享，读当前活跃 provider）：
-   *     bank.get / bank.review / bank.topics / bank.topic_notes / bank.create / bank.update / bank.delete
+   *     bank.get / bank.update / bank.engine_create / bank.engine_meta / bank.engine_knowledge
    *   插件自带的库（按本页签 plugin.id 走，需随包放 bank/schema.sql）：
-   *     bank.list / bank.stats / bank.random
-   *   工作区题篮（与具体哪个库无关）：basket.list / basket.add / basket.remove / basket.clear
+   *     bank.list / bank.stats
+   *   工作区题篮（与具体哪个库无关）：basket.list / basket.remove / basket.clear
    */
   var DEFAULT_TIMEOUT_MS = 20000;
 

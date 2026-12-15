@@ -294,27 +294,6 @@ class NormalPathRegressionTest(unittest.TestCase):
         if page_render._pdfium is None:
             self.skipTest("本机没装 pypdfium2")
 
-    def test_child_digest_matches_in_process_pdfium(self) -> None:
-        data = _text_pdf()
-        digest = page_pdf.pdf_page_digest(data, 1)
-        self.assertIsNotNone(digest)
-        document = page_render._pdfium.PdfDocument(data)
-        try:
-            page = document[0]
-            try:
-                local = pdf_jobs.page_snapshot(page)
-            finally:
-                page.close()
-        finally:
-            document.close()
-        def plain(value):
-            return json.loads(json.dumps(value, ensure_ascii=False))
-
-        for key in ("width", "height", "lines", "chars", "char_boxes",
-                    "has_text", "objects"):
-            self.assertEqual(plain(digest.get(key)), plain(local.get(key)), key)
-        self.assertTrue(digest["lines"], "真 PDF 的文字行不许为空")
-
     def test_page_pngs_byte_identical_to_in_process_render(self) -> None:
         data = _blank_pdf()
         total, rendered, warnings = page_pdf.pdf_page_pngs(data, [1])

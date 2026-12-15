@@ -677,7 +677,9 @@ frontend = "dist/index.html"
 > `bank.random` / `bank.create` / `bank.delete` / `bank.review` / `bank.topic_notes` / `bank.sources` / `bank.topics` / `bank.engine_exam_points` /
 > `basket.add` / `basket.active_add` / `meta.scenes` / `meta.tags` / `meta.tag_remember` / `pending.reidentify` / `pending.reidentify_spans` /
 > `agent.refine` / `plugins.list` / `workspace.state` / `plugin.install_url` / `stage.open_editor` / `norm.*`。
-> 写题走 `bank.engine_create` / `bank.update`（HTTP 兼容端点按原路径保留，详见 `API_REFERENCE.md` 顶部变更说明）。
+> 写题走 `bank.engine_create` / `bank.update`；第二批同时退役了无前端入口的旧兼容 HTTP 面（大纲/教研笔记/待审/随机一题/
+> 旧新增与删题/一题多卷来源列表/`POST /api/basket`/旧字典单行与引用 GET），详见 `API_REFERENCE.md` 顶部变更说明。
+> 引擎内部 provider 能力 `question_sources` 与 `update_question(sources=...)` 保留给查重池合并追加来源。
 
 | 方法 | 用途 | 关键约束 |
 | --- | --- | --- |
@@ -772,8 +774,8 @@ INSERT INTO node_topic_map (outline_node_id, topic_id, textbook_id, sort_order, 
 映射可还原原树 / 映射行数对账）不过就整事务回滚。`topics` 用「建新表搬数据」而不是
 `ALTER ADD COLUMN`——ALTER 加不上 CHECK，那样新建库有不变量、迁移库没有，一份代码面对两套结构必出错。
 
-**展示口径**：`bank.topics` 目前返回**默认版本**的大纲树（现网只有人教A版）；带 `textbook=` 参数取指定版本
-是下一步（provider 反向 RPC 与多版本 UI 一起做），本轮只保证**地基能承载**，不假装 UI 已就绪。
+**展示口径**：多教材版本的地基由本节表结构承载；宿主 `bank.topics` 通道已随 2026-12-15 精简退役
+（无前端入口），后续如需多版本大纲 UI 再按新通道设计，本轮不假装 UI 已就绪。
 
 ---
 
@@ -787,7 +789,7 @@ INSERT INTO node_topic_map (outline_node_id, topic_id, textbook_id, sort_order, 
 | # | 铁律 | 契约依据 |
 | --- | --- | --- |
 | 1 | **严禁点对点耦合**：插件之间不直接调用、不共享全局状态、不互相找 iframe，所有跨插件通信必须且只能经底座中转——状态广播走事件总线，点名做事走能力路由字典（`command.list` / `command.execute`，§2.14）；第三方不得占用 `org.jiuzhang.*` 命令命名空间 | §2.5、§2.14、AGENTS 铁律二 |
-| 2 | **数据读写走宿主 API**：严禁插件直连底座数据库/文件系统/环境变量/密钥，题库数据只能经 `bank.*` / `basket.*` 请求-响应通道换取；注意**公共真题库**（`bank.get` / `bank.review` / `bank.topics` / `bank.create`）与**插件自带库**（`bank.list` / `bank.stats` / `bank.random`，需随包放 `bank/schema.sql`）是两类通道 | §2.6、§2.3.4 |
+| 2 | **数据读写走宿主 API**：严禁插件直连底座数据库/文件系统/环境变量/密钥，题库数据只能经 `bank.*` / `basket.*` 请求-响应通道换取；注意**公共真题库**（`bank.get` / `bank.update` / `bank.engine_create` / `bank.engine_meta` / `bank.engine_knowledge`）与**插件自带库**（`bank.list` / `bank.stats`，需随包放 `bank/schema.sql`）是两类通道 | §2.6、§2.3.4 |
 | 3 | **状态同步走事件总线**：改状态必须经 `kind:"notification"` 广播，事件名必须在清单 `bus.publish` 白名单内；严禁调用其他插件函数、严禁伪造 `ui.params.*` / `layout.*` | §2.5 |
 | 4 | **UI 隔离在沙箱 iframe**：视图封闭在专属沙箱内，严禁越权操作父窗口 DOM/Cookie/localStorage；与宿主唯一通道是 `window.parent.postMessage` | §2.3.4 |
 | 5 | **环境依赖只用原生 JS/CSS**：严禁引入重型前端框架与 CDN 资源（CSP `connect-src 'none'` 会拦死远程加载），公式一律 Markdown + LaTeX | §2.3.4、AGENTS §4 |
@@ -1300,14 +1302,14 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 | 插件 id | 名称 | 版本 | 形态 | 通道 | 命令数 |
 | --- | --- | --- | --- | --- | --- |
-| `org.jiuzhang.bank-engine` | 九章题库 | 4.0.1 | 引擎＋字典＋看板三合一，`bank.provider` / `bank.dict` / `question.render` | iframe（数据命令另走 Host API） | 3 |
+| `org.jiuzhang.bank-engine` | 九章题库 | 4.0.1 | 引擎＋字典＋看板三合一，`bank.provider` / `bank.dict` / `question.render` | iframe（数据命令另走 Host API） | 2 |
 | `org.jiuzhang.paper-gen` | 组卷排版 | 1.0.1 | iframe 视图 | iframe | 2 |
 | `org.jiuzhang.handout` | 讲义排版 | 1.0.1 | iframe 视图 | iframe | 3 |
 | `org.jiuzhang.editor` | 录题工作台 | 2.27.7 | iframe 视图 | iframe | 4 |
 
-合计 12 条命令。`bank-engine` 4.0.1 撤销 #SPLIT-03：字典页与数据看板并回同一插件，
+合计 11 条命令。`bank-engine` 4.0.1 撤销 #SPLIT-03：字典页与数据看板并回同一插件，
 插件 id 与库名 `org.jiuzhang.bank-engine.v2.db` 保持不变、零数据迁移；旧 `bank-ui`、
-`bank-console`、`dashboard` 目录均已删除（§2.6.1、§2.7）。三条 `data.*` 命令仍只读；
+`bank-console`、`dashboard` 目录均已删除（§2.6.1、§2.7）。两条 `data.*` 命令仍只读；
 4.0.1 补齐 command.execute 真执行，宿主转发给插件、插件转后端只读查询，不随界面改动。
 
 **3）`org.jiuzhang.bank-engine`（九章题库：引擎＋字典＋看板三合一）。**
@@ -1318,14 +1320,12 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 | --- | --- | --- | --- | --- |
 | `org.jiuzhang.action.data.bank_stats` | 题库统计 | 无（`{}`） | `{total, grades:[{id,name,count}], difficulties:[{id,name,count}], types:[{id,name,count}], chapters:[{id,name,count}], textbooks:[{id,name,count}]}` | 只读 |
 | `org.jiuzhang.action.data.bank_search` | 题库检索 | `query` string ≤100；`grade` enum `高一/高二/高三`；`difficulty` enum `L1/L2/L3/L4`；`type` enum `single_choice/multiple_choice/fill_blank/solution`；`limit` integer 1–20（缺省 5） | `{total, items:[{id, type, difficulty, stem}]}`；`stem` 截到 120 字，`total` 是命中总数而非返回条数 | 只读 |
-| `org.jiuzhang.action.data.bank_topics` | 考点大纲 | `parent_id` string ≤64；`textbook_id` string ≤64；`search` string ≤60 | `{items:[{id, parent_id, name, layer, has_children, question_count, note_count}]}`；不给 `parent_id` 返回顶层 | 只读 |
 
 - `bank_stats` 的 `grades` 来自来源表（没标注年级的题不计入），`chapters`/`textbooks`
   按大纲子树汇总题量；
 - `bank_search` 是**摘要检索**：调用方要读全文或答案，必须再走 `bank.get` 这类受权限
   约束的 Host API，不能指望从检索结果里拼出整题；
-- `bank_topics` 的 `textbook_id` 只约束根层与搜索结果；给定 `parent_id` 后不再按版本过滤
-  （父节点已经确定版本身份）。
+（考点大纲命令 `bank_topics` 已于 2026-12-15 精简退役，随无前端入口的大纲树一起移除。）
 
 **4）`org.jiuzhang.paper-gen`（组卷排版，iframe）。**
 
@@ -1396,7 +1396,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 
 1. `GET /api/plugins` 确认七个官方插件的 `version` 与本表一致、`commands_rejected` 为空；
 2. `callHost("command.list")`，用返回的 `params_schema` 生成表单或 AI 工具定义；
-3. 先调只读命令（`bank_stats`/`bank_search`/`bank_topics`）验证取数与摘要口径；
+3. 先调只读命令（`bank_stats`/`bank_search`）验证取数与摘要口径；
 4. 再调只改本插件状态的命令（`generate_paper`/`render_handout`）确认不动题目数据；
 5. 最后在人工确认后调写库/打印命令，核对 `requires_user` 确认卡与返回值；
 6. 故意多传一个键、把 `grade` 写成不存在的值、把 `question_id` 写成数据库行号——
@@ -1437,7 +1437,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 | --- | --- | --- |
 | 高 | `requires_user: true`；或官方 `output.*` | `clean_latex`、`save_question`、`export_paper` |
 | 中 | 官方 `input.*` / `process.*`（未标 `requires_user`） | `open_question`、`generate_paper`、`render_handout` |
-| 低 | 官方 `data.*` 只读 | `bank_stats`、`bank_search`、`bank_topics` |
+| 低 | 官方 `data.*` 只读 | `bank_stats`、`bank_search` |
 
 第三方命令未标 `requires_user` 时按「中」保守处理。
 
@@ -1473,7 +1473,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 **5）执行分流与返回。**
 
 - **无界面引擎**（`headless: true`，如纯数据引擎插件）：底座在本进程直接
-  执行 `bank_stats` / `bank_search` / `bank_topics`，结果按 §2.15 的出参裁剪后返回
+  执行 `bank_stats` / `bank_search`，结果按 §2.15 的出参裁剪后返回
   `executed: true` + `data`；不经过 iframe，也不给 AI 任何 SQL 入口；
 - **有界面插件**：底座返回 `pending: true` + `command_request`（命令 id、已校验的
   `context`、标题、插件、风险），由对话插件经宿主 `command.execute` 转发——目标页签
@@ -1626,11 +1626,11 @@ FastAPI + 原生前端底座，插件以 zip 包安装，运行在沙箱 iframe�
    先查表再请宿主转发（§2.14）。
 2. 数据读写：严禁插件直接访问底座数据库、文件系统、环境变量或密钥；题库数据必须调用
    标准宿主 API——向宿主 postMessage 一条 kind:"request" 消息，方法名只能取自白名单
-   （bank.get / bank.review / bank.topics / bank.create / bank.update / bank.delete /
-   bank.list / bank.stats / bank.random / basket.list / basket.add / basket.remove /
-   basket.clear），宿主查完回同 id 的 response。三类通道别混：bank.get / bank.review /
-   bank.topics / bank.create 读的是「公共真题库」（当前活跃 provider，底座自带数据）；
-   bank.list / bank.stats / bank.random 按插件自己的 plugin.id 读「插件自带的库」，要用就得随包
+   （bank.get / bank.update / bank.engine_create / bank.engine_meta / bank.engine_knowledge /
+   bank.list / bank.stats / basket.list / basket.remove / basket.clear 等，以宿主中继白名单为准），
+   宿主查完回同 id 的 response。三类通道别混：bank.get / bank.update / bank.engine_create /
+   bank.engine_meta / bank.engine_knowledge 读的是「公共真题库」（当前活跃 provider，底座自带数据）；
+   bank.list / bank.stats 按插件自己的 plugin.id 读「插件自带的库」，要用就得随包
    放 bank/schema.sql；basket.* 是工作区题篮，与具体哪个库无关。请求 id 必须匹配 ^[A-Za-z0-9_-]{1,80}$。
 3. 状态同步：改状态必须通过事件总线广播（向宿主发 kind:"notification" 消息，事件名必须在
    plugin.toml 的 bus.publish 白名单里，如 region.dock）；严禁直接调用其他插件的函数，

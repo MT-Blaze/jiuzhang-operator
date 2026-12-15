@@ -34,10 +34,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.core import toml_io  # noqa: E402
 from app.core.plugins.contract import manifests  # noqa: E402
-from app.core.plugins.lifecycle.download import (  # noqa: E402
-    download_plugin_zip,
-    download_plugin_zip_sources,
-)
+from app.core.plugins.lifecycle.download import download_plugin_zip_sources  # noqa: E402
 from app.core.plugins.lifecycle.install import PluginInstallError  # noqa: E402
 from app.core.plugins.registry import validate_plugin  # noqa: E402
 from tests.core_sources import stage_source, template_source  # noqa: E402
@@ -156,15 +153,15 @@ class DownloadGuardTest(unittest.TestCase):
         for bad in ["", "file:///etc/passwd", "data:application/zip,xx", "/relative.zip"]:
             with self.subTest(bad=bad):
                 with self.assertRaises(PluginInstallError) as ctx:
-                    download_plugin_zip(bad)
+                    download_plugin_zip_sources(bad)
                 self.assertEqual(ctx.exception.status, 400)
         with self.assertRaises(PluginInstallError) as ctx:
-            download_plugin_zip("https://user:secret@a.example.cn/p.zip")
+            download_plugin_zip_sources("https://user:secret@a.example.cn/p.zip")
         self.assertEqual(ctx.exception.status, 400)
 
     def test_02_unreachable_host_maps_to_502_with_readable_reason(self) -> None:
         with self.assertRaises(PluginInstallError) as ctx:
-            download_plugin_zip("http://127.0.0.1:%d/p.zip" % _free_port())
+            download_plugin_zip_sources("http://127.0.0.1:%d/p.zip" % _free_port())
         self.assertEqual(ctx.exception.status, 502)
         self.assertEqual(ctx.exception.code, "download_failed")
         self.assertTrue(ctx.exception.message.strip())
@@ -183,7 +180,7 @@ class DownloadGuardTest(unittest.TestCase):
             thread.start()
             try:
                 with self.assertRaises(PluginInstallError) as ctx:
-                    download_plugin_zip("http://127.0.0.1:%d/missing.zip" % port)
+                    download_plugin_zip_sources("http://127.0.0.1:%d/missing.zip" % port)
             finally:
                 httpd.shutdown()
         self.assertEqual(ctx.exception.status, 502)

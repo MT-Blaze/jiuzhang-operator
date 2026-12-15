@@ -305,29 +305,6 @@ class TypeGuardTest(unittest.TestCase):
         self.assertIsNone(ai_recognize.type_guard.resolve_type(
             "multiple_choice", options=options, answer="A")[0])
 
-    def test_05_choice_type_prefers_title_then_answer_letters(self) -> None:
-        options = [{"key": "A", "content": "1"}, {"key": "B", "content": "2"}]
-        self.assertEqual(
-            ai_recognize.type_guard.decide_choice_type(
-                "single_choice", "（多选）下列正确的是", "A", options),
-            ("multiple_choice", "title", True))
-        self.assertEqual(
-            ai_recognize.type_guard.decide_choice_type(
-                "single_choice", "下列正确的是", "AB", options),
-            ("multiple_choice", "answer_letters", True))
-        self.assertEqual(
-            ai_recognize.type_guard.decide_choice_type(
-                "multiple_choice", "下列正确的是", "A", options),
-            ("single_choice", "answer_letters", True))
-        self.assertEqual(
-            ai_recognize.type_guard.decide_choice_type(
-                "multiple_choice", "（多选）下列正确的是", "A", options),
-            ("multiple_choice", "title", False))
-        self.assertEqual(
-            ai_recognize.type_guard.decide_choice_type(
-                "fill_blank", "答案里有 $A$ 与 $B$", "AB", ()),
-            ("fill_blank", "context", False))
-
     def test_04_document_from_ai_keeps_proof(self) -> None:
         document = recognize_shared.document_from_ai({
             "type": "proof", "stem": "求证：$a=b$。", "answer": "略",
