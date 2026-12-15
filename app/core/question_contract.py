@@ -17,7 +17,6 @@ from app.core.contract import (
     CONTRACT_VERSION,
     DIFFICULTY_LEVELS,
     LEGACY_SCHEMA_VERSIONS,
-    SOURCE_KINDS,
     normalize_difficulty,
 )
 from app.core.contract_fields import (  # noqa: F401  契约错误类型在此再导出
@@ -293,6 +292,6 @@ __all__ = [
     "ANSWER_KINDS", "CHOICE_TYPES", "CONTRACT_VERSION", "ContractError",
     "DIFFICULTY_LEVELS", "IMAGE_ROLES", "Image", "ImageLayout",
     "LEGACY_SCHEMA_VERSIONS", "Meta", "OPTION_KEY_RE", "QUESTION_TYPES",
-    "Question", "QuestionOption", "SOURCE_KINDS", "STATUSES", "Source", "Stem",
+    "Question", "QuestionOption", "STATUSES", "Source", "Stem",
     "Taxonomy", "normalize_document", "validate", "validate_stem",
 ]

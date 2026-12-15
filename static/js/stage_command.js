@@ -28,6 +28,8 @@
     "bank.list", "bank.stats", "bank.get", "bank.update",
     "bank.engine_meta", "bank.engine_knowledge", "bank.engine_create",
     "bank.dashboard_stats", "bank.dashboard_heatmap",
+    // 全库查重合并（九章题库数据看板独立入口）：读分组只读，合并走写令牌。
+    "bank.dedupe_groups", "bank.dedupe_merge",
     "basket.list", "basket.remove", "basket.clear",
     "asset.upload",
     // 图片黑名单（按 sha256）：只有托管配图地址能进，写令牌由宿主代取。

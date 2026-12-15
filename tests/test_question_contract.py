@@ -15,9 +15,9 @@ STEM_KEY = "s_01J9Z3K4M5N6P7Q8R9S0T1V2W3"
 
 
 def _document(**overrides):
-    """当前 3.0 文档：题干（stem_key）与问法（prompt/ordinal）分层，无 score。"""
+    """当前 3.1 文档：题干（stem_key）与问法（prompt/ordinal）分层，无 score。"""
     document = {
-        "schema_version": "3.0",
+        "schema_version": "3.1",
         "id": "q_01J9Z3K4M5N6P7Q8R9S0T1V2W3",
         "type": "single_choice",
         "stem_key": STEM_KEY,
@@ -39,7 +39,7 @@ def _document(**overrides):
 
 
 def _legacy_document(**overrides):
-    """旧 1.0/2.0/2.1 文档：缺 stem_key/prompt/ordinal，归一后应补成 3.0 默认值。"""
+    """旧 1.0/2.0/2.1 文档：缺 stem_key/prompt/ordinal，归一后应补成当前版本默认值。"""
     document = {key: value for key, value in _document().items()
                 if key not in ("stem_key", "prompt", "ordinal")}
     document["schema_version"] = "2.1"
@@ -107,14 +107,14 @@ class QuestionContractTest(unittest.TestCase):
         self.assertIn("/spec/question",
                       (ROOT / "static" / "index.html").read_text(encoding="utf-8"))
 
-    def test_08_legacy_documents_normalize_to_30(self) -> None:
-        """旧 1.0/2.0/2.1 文档归一：版本升 3.0，缺省补 stem_key/prompt/ordinal 默认值。"""
-        for version in ("1.0", "2.0", "2.1"):
+    def test_08_legacy_documents_normalize_to_current(self) -> None:
+        """旧 1.0/2.0/2.1/3.0 文档归一：版本升当前版本，缺省补 stem_key/prompt/ordinal 默认值。"""
+        for version in ("1.0", "2.0", "2.1", "3.0"):
             with self.subTest(schema_version=version):
                 legacy = _legacy_document(schema_version=version)
                 self.assertEqual(question_contract.normalize_document(legacy), _document())
                 question = question_contract.validate(legacy)
-                self.assertEqual(question.schema_version, "3.0")
+                self.assertEqual(question.schema_version, "3.1")
                 self.assertEqual(question.stem_key, STEM_KEY)
                 self.assertEqual(question.prompt, "")
                 self.assertEqual(question.ordinal, 1)

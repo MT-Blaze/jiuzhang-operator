@@ -11,7 +11,6 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.core.contract import SOURCE_KINDS
 from app.core.contract_fields import (
     enum as _enum,
     integer as _integer,
@@ -113,9 +112,8 @@ class Taxonomy:
 
 @dataclass(frozen=True)
 class Source:
-    # 3.0 保留 kind 作可选题源标签（real_exam/mock/school_exam/competition/self_made）；
-    # 写库判据仍由 stem_exams → exams 推导，自编 = 不挂卷。契约里没有 score。
-    kind: str | None = None
+    # 题源类型（原 kind）已按用户口径移除：考试类型统一走 source.exam_type / 卷面 exam_type 字典。
+    # 契约里没有 score。
     year: int | None = None
     region: str | None = None
     body: str | None = None
@@ -132,12 +130,10 @@ class Source:
     question_no: str | None = None
     @classmethod
     def from_document(cls, data: Any, path: str, errors: list[str]) -> Source:
-        allowed = {"kind", "year", "region", "body", "school", "school_id", "school_ids",
+        allowed = {"year", "region", "body", "school", "school_id", "school_ids",
                    "scene_type", "exam_type", "exam_org_name", "month", "mock_round",
                    "semester", "paper_title", "question_no"}
         mapping = _mapping(data, path, errors, allowed) or {}
-        kind = (_enum(mapping["kind"], f"{path}.kind", errors, SOURCE_KINDS)
-                if "kind" in mapping else None)
         year = None
         if "year" in mapping:
             year = _integer(mapping["year"], f"{path}.year", errors, minimum=1900, maximum=2100)
@@ -170,12 +166,12 @@ class Source:
                     _text(item, f"{path}.school_ids[{index}]", errors, pattern=_SCHOOL_ID_RE)
                 _unique(items, f"{path}.school_ids", errors)
                 school_ids = tuple(items)
-        return cls(kind=kind, year=year, month=month, mock_round=mock_round,
+        return cls(year=year, month=month, mock_round=mock_round,
                    semester=semester, school_id=school_id, school_ids=school_ids,
                    **text_fields)
     def as_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {}
-        for key in ("kind", "year", "region", "body", "school", "school_id", "scene_type",
+        for key in ("year", "region", "body", "school", "school_id", "scene_type",
                     "exam_type", "exam_org_name", "month", "mock_round", "semester",
                     "paper_title", "question_no"):
             value = getattr(self, key)

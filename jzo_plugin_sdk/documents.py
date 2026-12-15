@@ -11,7 +11,6 @@ from jzo_plugin_sdk.contract import (
     CONTRACT_VERSION,
     DIFFICULTY_LEVELS,
     LEGACY_SCHEMA_VERSIONS,
-    SOURCE_KINDS,
     normalize_contract_version,
     normalize_difficulty,
 )
@@ -192,7 +191,6 @@ __all__ = [
     "LEGACY_SCHEMA_VERSIONS",
     "MAX_QUESTION_SOURCES",
     "SOURCE_FIELDS",
-    "SOURCE_KINDS",
     "STORAGE_YEAR_MAX",
     "STORAGE_YEAR_MIN",
     "answer_from_storage",

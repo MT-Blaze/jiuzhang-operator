@@ -125,13 +125,13 @@
 两类题库要分清：
 
 - **插件自带 / 页签路由**：`bank.list` / `bank.stats` 按页签自己的 id 路由；
-- **活跃公共题库**（provider，默认 `org.jiuzhang.bank-engine`）：`bank.get` / `bank.update` / `bank.engine_meta` / `bank.engine_knowledge` / `bank.engine_create` / `bank.dashboard_stats` / `bank.dashboard_heatmap`，跨页签共享。
+- **活跃公共题库**（provider，默认 `org.jiuzhang.bank-engine`）：`bank.get` / `bank.update` / `bank.engine_meta` / `bank.engine_knowledge` / `bank.engine_create` / `bank.dashboard_stats` / `bank.dashboard_heatmap` / `bank.dedupe_groups` / `bank.dedupe_merge`，跨页签共享。
 
-### 2.1 题目标准结构（出参逐字符合 Question dataclass 契约 3.0，见 `/spec/question`）
+### 2.1 题目标准结构（出参逐字符合 Question dataclass 契约 3.1，见 `/spec/question`）
 
 ```json
 {
-  "schema_version": "3.0",
+  "schema_version": "3.1",
   "id": "q_1a2b3c...",
   "type": "single_choice | multiple_choice | fill_blank | solution | proof",
   "stem_key": "s_1a2b3c...",
@@ -235,7 +235,7 @@ result：更新后的完整题目；宿主广播 `system.question_updated`（`ac
 
 2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-### 2.12 `bank.dashboard_stats` — 数据看板四数 + 最近录入（军令 #11 新增，只读）
+### 2.12 `bank.dashboard_stats` — 数据看板四数（军令 #11 新增，只读；最近录入已下架）
 
 payload：无。result：
 
@@ -245,14 +245,37 @@ payload：无。result：
   "total_questions": 0,
   "today_added": 0,
   "pending_review": 0,
-  "stored_total": 0,
-  "recent": [] }
+  "stored_total": 0 }
 ```
 
 
 口径：`total_questions` = 题库总行数；`today_added` = 按 `created_at`（东八区本地日）等于今天的入库数；
 `pending_review` = 仍带未清审核标记的题数；
-`stored_total` = `total_questions − pending_review`（已清审正式落库数）；`recent` 恒为最近 5 条摘要。
+`stored_total` = `total_questions − pending_review`（已清审正式落库数）。
+（「最近录入」面板与 `recent` 字段已于 2026-12-15 随看板精简一起移除。）
+
+### 2.12.1 `bank.dedupe_groups` — 全库查重分组（只读）
+
+payload：无。result：
+
+```json
+{ "scanned": 120, "group_count": 2, "redundant": 3, "truncated": 0,
+  "groups": [ { "fingerprint": "...", "count": 2, "type": "single_choice",
+                "ids": ["q_...", "q_..."], "differing_fields": ["answer"],
+                "documents": [ { "id": "q_...", "stem": "...", "source": {} } ] } ] }
+```
+
+按题型 + 归一题干 + 选项 + 配图指纹分组；只读，零副作用。最多返回 200 组、每组 20 条文档，
+超出的组数写在 `truncated`。
+
+### 2.12.2 `bank.dedupe_merge` — 合并重复题（写，需 `questions:write`）
+
+payload：`{"primary_id": "q_...", "copy_ids": ["q_...", ...]}`（1–20 道副本）。
+result：`{primary_id, merged:[...], same_fingerprint, fingerprint_mismatch:[...], moved:{topics, sources, extensions, conflict_extensions}, solution_appended_from:[...], questions_before, questions_after, primary}`。
+
+口径：保留项的题干/答案/难度/题型不动；副本的解析按去重追加为下一段解法，来源事实全部保留
+（每一条来源落成 `stem_exams` 一行，全部平等，无主来源），副本的考点/扩展/来源并入保留项后删除副本，
+整事务核对失败回滚。
 
 ### 2.13 `bank.dashboard_heatmap` — 365 天入库热力图（军令 #11 新增，只读）
 
@@ -377,8 +400,10 @@ payload = { command_id, context, from, trace }
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /api/bank/dashboard/stats` | 看板四数 + 最近 5 题（活跃题库；字段同 §2.12） |
+| `GET /api/bank/dashboard/stats` | 看板四数（活跃题库；字段同 §2.12） |
 | `GET /api/bank/dashboard/heatmap?days=365` | 按日入库裸数组（`days` 1–3650，默认 365；字段同 §2.13） |
+| `GET /api/bank/dedupe/groups` | 全库查重：按四要素指纹分组的重复题（字段同 §2.12.1） |
+| ✍ `POST /api/bank/dedupe/merge` | 合并重复题：`{"primary_id","copy_ids"}`（字段同 §2.12.2） |
 | `GET /api/bank/provider` | 当前活跃题库 provider（含 `fallback_reason`） |
 | `GET /api/bank/textbooks` | 教材版本清单 + 当前工作区生效版本（`active_textbook_id`） |
 | `GET /api/bank/plugins/{plugin_id}/stats` | 题库统计 |
@@ -436,12 +461,12 @@ payload = { command_id, context, from, trace }
 | ✍ `POST /api/meta/schools/suggest` | AI 补全：`{"short_name"}` → `{full_name, confidence, mock}`；**只回建议不落库**，老师确认后再走上一行建档；简称空串直接 400 |
 | ~~`GET /api/meta/tags?scene=&q=`~~ | **已移除（2026-12-04，回 404）**：题目标签维度已下架（0 题使用）；`exam_types` 表结构保留但不再读写 |
 | ~~✍ `POST /api/meta/tags`~~ | **已移除（2026-12-04，回 404）**：标签记忆一并下线 |
-| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。每张卡片另带 `dedupe`（军令 #31 · 3.1a 导入批次后台自动初查，进程内缓存派生注解、**不落库**）：`{"status":"pending"}`＝还没扫过或底座刚重启（**不等于没有重复**）；`{"status":"done","scanned","redundant","batch_redundant","bank_redundant","main_scanned","at"}`＝只读引擎 `batch_duplicate_groups` 的实扫结果，`redundant` 是批内组与主库组的并集条数、`batch_redundant`/`bank_redundant` 是两栏拆开的条数（与 3.5 弹窗默认勾选集同一把尺子）；`{"status":"failed","code":"dedupe_scan_bank_unavailable","retryable":true,"at"}`＝主库读不通，界面必须如实报「初查未完成」，**绝不降级成「没有重复」**。同一 `batch_id` 重复入池即重扫、后写覆盖先写（初查全程只读，池与主库一个字节都不写） |
+| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。2026-12-15 起录题阶段已取消题级后台初查：卡片不再带 `dedupe` 字段、`save_draft` 的 `dedupe_queued` 恒为 `false` |
 | `GET /api/pending/batches/{batch_id}/questions` | 某批次池内题目（每条带完整题目文档，可直接渲染） |
 | `GET /api/pending/meta/history` | 最近用过的地区 / 主体 / 考试类型 / 学科 / 明细学校，开新批次自动带出 |
 | ✍ `POST /api/ingest/files` | 【开始解析】才调用：`{"files":[{"name","data_url"}]}` → 201 立起批次（先占位、后台解析后原地替换），返回 `batch_id` / 占位题 / `parsing` |
 | ✍ `PATCH /api/pending/batches/{batch_id}/meta` | 改批次公共元数据并同步池内全部题：`{"year","region","body","exam_type","subject","schools":[...]}`；标准名不收（底座拼），同步不上的题一条不动并进 `warnings` |
-| ✍ `POST /api/pending/batches` | 存为待审：`{"questions":[{"question","assets"}], "batch_id"?, "source_backup"?, "source_name"?, "origin"?}` → 201；不给 `batch_id` 就新开一批（`B-001` 起），`p_` 号段与主库 `q_` 永不相交。回执另带 `dedupe_queued`（bool）：为真表示底座已在**响应发出之后**起了后台初查线程（daemon 线程，导入时长与主库行数解耦，结论只走批次卡片的 `dedupe` 异步回投，响应体从不带回判定结果）；拖拽两段式的**占位轮**（`origin=="ingest"` 且本次未传 `batch_id`）不回队列、`dedupe_queued` 为 `false`，免得卡片闪一次「冗余 0」的假象；初查失败不影响本次暂存（主库不可用不拦导入） |
+| ✍ `POST /api/pending/batches` | 存为待审：`{"questions":[{"question","assets"}], "batch_id"?, "source_backup"?, "source_name"?, "origin"?}` → 201；不给 `batch_id` 就新开一批（`B-001` 起），`p_` 号段与主库 `q_` 永不相交。回执里的 `dedupe_queued` 恒为 `false`（2026-12-15 起录题阶段不做题级查重，不再起后台初查线程） |
 | `GET /api/pending/items/{pending_id}/duplicate` | **入库前后台查重**（军令 #31）：`{hit, level, similarity, existing_id, scanned, truncated, blocked, answer:{same,existing,incoming}, incoming:{题目文档}, existing:{题目文档}}`。`level` 取 `identical` / `high` / `none`；两份文档都是标准结构，插件拿去做**渲染**对比（不比源码）；`answer.same` 为 `null` 表示有一边没写答案，此时不作裁决 |
 | ✍ `POST /api/pending/items/{pending_id}/approve` | 存入主库：`p_` → 底座新签发 `q_`，配图搬进 `uploads/`。主库已有同题时：不带 `action` 回 409 带 `existing_id`；`{"action":"overwrite"}`（或旧的 `{"force":true}`）以池子里这条为准覆盖、题目 id 不变；`{"action":"merge_solution"}` 主库那题不动、把这条解析并成「解法二」。**两边答案不同时这两种动作一律 409 且 `detail.answer_mismatch` 为真**——只许放弃（放弃是前端本地动作，不写库也不发请求） |
 | ✍ `POST /api/pending/items/{pending_id}/delete` | 彻底删除这一条（连同池内配图），主库不碰 |

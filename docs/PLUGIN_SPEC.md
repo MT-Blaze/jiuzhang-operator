@@ -1319,7 +1319,7 @@ GitHub 口径（刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 
 | 命令 id | 标题 | 参数 | 返回 | 风险 |
 | --- | --- | --- | --- | --- |
 | `org.jiuzhang.action.data.bank_stats` | 题库统计 | 无（`{}`） | `{total, grades:[{id,name,count}], difficulties:[{id,name,count}], types:[{id,name,count}], chapters:[{id,name,count}], textbooks:[{id,name,count}]}` | 只读 |
-| `org.jiuzhang.action.data.bank_search` | 题库检索 | `query` string ≤100；`grade` enum `高一/高二/高三`；`difficulty` enum `L1/L2/L3/L4`；`type` enum `single_choice/multiple_choice/fill_blank/solution`；`limit` integer 1–20（缺省 5） | `{total, items:[{id, type, difficulty, stem}]}`；`stem` 截到 120 字，`total` 是命中总数而非返回条数 | 只读 |
+| `org.jiuzhang.action.data.bank_search` | 题库检索 | `query` string ≤100；`grade` enum `高一/高二/高三`；`difficulty` enum `L1/L2/L3/L4`；`type` enum `single_choice/multiple_choice/fill_blank/solution`；`module` string ≤64；`limit` integer 1–20（缺省 5） | `{total, items:[{id, type, difficulty, difficulty_label, module_name, module_code, volume_code, usage_count, stem(≤120字)}]}`；`stem` 截到 120 字，`total` 是命中总数而非返回条数 | 只读 |
 
 - `bank_stats` 的 `grades` 来自来源表（没标注年级的题不计入），`chapters`/`textbooks`
   按大纲子树汇总题量；

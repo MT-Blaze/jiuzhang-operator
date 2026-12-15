@@ -135,13 +135,13 @@ class ExtensionRoundTripTest(_EngineCase):
         # 调用方的扩展命名空间必须逐字节原样往返。
         for namespace, value in document["extensions"].items():
             self.assertEqual(value, loaded_ext.get(namespace), namespace)
-        # v18：引擎把自己推导出的模块/引用次数/题源放在独立命名空间回显（不落库）。
-        # v19 删掉 exams.volume_code 后，引擎不再回显册次。
+        # v18：引擎把自己推导出的模块/引用次数放在独立命名空间回显（不落库）。
+        # v19 删掉 exams.volume_code 后，引擎不再回显册次；题源类型（source_kind）已移除。
         engine_meta = loaded_ext["org.jiuzhang.bank-engine"]
         self.assertEqual("", engine_meta["module_code"])
         self.assertNotIn("volume_code", engine_meta)
         self.assertEqual(0, engine_meta["usage_count"])
-        self.assertEqual("self_made", engine_meta["source_kind"])
+        self.assertNotIn("source_kind", engine_meta)
         # 同一题再写一次普通字段，扩展必须原样保留
         updated = bank.update_question(PLUGIN_ID, created["id"],
                                        {"stem": document["stem"] + "（改）"})

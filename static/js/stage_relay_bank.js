@@ -202,6 +202,58 @@
       return true;
     }
 
+    if (method === "bank.dedupe_groups") {
+      // 全库查重合并：只读列出重复题分组，合并写口另走写令牌。
+      fetchJson("/api/bank/dedupe/groups").then(done, fail);
+      return true;
+    }
+
+    if (method === "bank.dedupe_merge") {
+      var dedupePermissions = (tab.plugin && tab.plugin.permissions) || [];
+      if (dedupePermissions.indexOf("questions:write") < 0) {
+        replyHost(tab, message, false, {
+          code: "FORBIDDEN",
+          message: "插件未声明 questions:write 权限，不能合并重复题"
+        });
+        return true;
+      }
+      var dedupePrimary = textValue(payload, "primary_id", 80);
+      if (!ID_RE.test(dedupePrimary)) {
+        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "保留项 id 不合法" });
+        return true;
+      }
+      var rawCopies = payload.copy_ids;
+      if (!Array.isArray(rawCopies) || !rawCopies.length || rawCopies.length > 20) {
+        replyHost(tab, message, false, {
+          code: "BAD_REQUEST",
+          message: "copy_ids 必须是 1–20 项的题目 id 数组"
+        });
+        return true;
+      }
+      var dedupeCopies = [];
+      for (var ci = 0; ci < rawCopies.length; ci += 1) {
+        var copyId = typeof rawCopies[ci] === "string" ? rawCopies[ci] : "";
+        if (!ID_RE.test(copyId) || copyId === dedupePrimary || dedupeCopies.indexOf(copyId) >= 0) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "副本 id 不合法或重复" });
+          return true;
+        }
+        dedupeCopies.push(copyId);
+      }
+      withWriteToken("/api/bank/dedupe/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ primary_id: dedupePrimary, copy_ids: dedupeCopies })
+      }).then(function (result) {
+        emit("system.question_updated", {
+          action: "update",
+          id: dedupePrimary,
+          pluginId: tab.plugin.id
+        });
+        done(result);
+      }, fail);
+      return true;
+    }
+
     if (method === "bank.list") {
       var params = new URLSearchParams();
       params.set("grade", filterValue(payload, "grade", 32));

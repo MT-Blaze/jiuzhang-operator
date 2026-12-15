@@ -8,7 +8,7 @@
 
 事实来源：
 - ``CONTRACT_VERSION`` / ``DIFFICULTY_LEVELS`` / ``LEGACY_SCHEMA_VERSIONS`` /
-  ``LEGACY_DIFFICULTY`` / ``SOURCE_KINDS``：``app/core/contract.py``；
+  ``LEGACY_DIFFICULTY``：``app/core/contract.py``；
 - ``MAX_ERRORS``：``app/core/contract_fields.py``（契约字段原语所在叶子模块）。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_contract_doc_sync``
@@ -29,7 +29,6 @@ from app.core.contract import (  # noqa: E402
     DIFFICULTY_LEVELS,
     LEGACY_DIFFICULTY,
     LEGACY_SCHEMA_VERSIONS,
-    SOURCE_KINDS,
 )
 from app.core.contract_fields import MAX_ERRORS  # noqa: E402
 
@@ -105,17 +104,6 @@ class ContractDocSyncTest(unittest.TestCase):
                 f"代码事实来源：app/core/contract_fields.py:8 (MAX_ERRORS = {MAX_ERRORS})。"
                 "改 docs/QUESTION_CONTRACT.md「入口」节的错误条数。"
             )
-
-    def test_source_kinds_match_code(self) -> None:
-        for kind in SOURCE_KINDS:
-            needle = f"`{kind}`"
-            if needle not in self.text:
-                self.fail(
-                    f"docs/QUESTION_CONTRACT.md 没写题源种类 {needle}。"
-                    f"代码事实来源：app/core/contract.py:26 "
-                    f"(SOURCE_KINDS = {SOURCE_KINDS!r})。"
-                    "改 docs/QUESTION_CONTRACT.md 的「题源（source）」表。"
-                )
 
     # ---- 4. 废弃口径不许写成当前 -----------------------------------
     def test_no_deprecated_contract_version_claim(self) -> None:

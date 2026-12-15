@@ -1,4 +1,4 @@
-"""题目契约的版本、难度与题源口径（叶子模块，不依赖 app.core 任何其他模块）。
+"""题目契约的版本与难度口径（叶子模块，不依赖 app.core 任何其他模块）。
 
 为什么单独一层：``app/core/question_contract*.py`` 的 L1–L5 口径同时被存储自举（db.py）、
 仓储读写（questions.py）与插件题库（bank.py）使用，任何一处另写一份映射表都会
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-CONTRACT_VERSION = "3.0"
-LEGACY_SCHEMA_VERSIONS = ("1.0", "2.0", "2.1")
+CONTRACT_VERSION = "3.1"
+LEGACY_SCHEMA_VERSIONS = ("1.0", "2.0", "2.1", "3.0")
 # 1.0 的难度口径已废弃；novel 并入 L4（主公 2026-10-23 裁决），L5 只由新口径写入。
 LEGACY_DIFFICULTY = {
     "basic": "L1",
@@ -22,8 +22,6 @@ LEGACY_DIFFICULTY = {
     "novel": "L4",
 }
 DIFFICULTY_LEVELS = ("L1", "L2", "L3", "L4", "L5")
-# 题源五类：写库时由卷推导（自编 = 不挂卷），契约里只留可选标签，不作判据。
-SOURCE_KINDS = ("real_exam", "mock", "school_exam", "competition", "self_made")
 
 
 def normalize_difficulty(value: Any) -> Any:

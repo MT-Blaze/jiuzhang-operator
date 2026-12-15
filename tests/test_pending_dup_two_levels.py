@@ -166,19 +166,32 @@ class FileLevelDuplicateTest(WorkspaceCase):
                         msg=str(staged["warnings"]))
         self.assertEqual(self._count_rows(), 2)
 
-    def test_04_audited_batch_does_not_block_reimport(self) -> None:
+    def test_04_completed_batch_blocks_reimport_until_forced(self) -> None:
+        """已录完的历史批次同样算「已经录过」：默认拦下，确需重录走【仍要导入】。"""
         first = self._stage("卷子.md", "# 1. 求 x")
         con = db.connect()
         try:
             con.execute("DELETE FROM pending_questions WHERE batch_id = ?",
                         (first["batch_id"],))
+            con.execute(
+                "UPDATE batches SET approved_json = ? WHERE batch_id = ?",
+                ('[{"question_id": "q_approved01"}]', first["batch_id"]),
+            )
             con.commit()
         finally:
             con.close()
         second = self._stage("卷子.md", "# 1. 求 x")
-        self.assertEqual(len(second["batch_ids"]), 1,
-                         "未审归零的批次不该再把同一份卷子永久卡死")
-        self.assertNotEqual(second["batch_id"], first["batch_id"])
+        self.assertEqual(second["batch_ids"], [], "已录完的同一份卷子不该再建批")
+        self.assertEqual(len(second["skipped"]), 1)
+        entry = second["skipped"][0]
+        self.assertTrue(entry.get("done"))
+        self.assertEqual(entry.get("approved_count"), 1)
+        self.assertEqual(entry.get("batch_id"), first["batch_id"])
+        self.assertTrue(any("已经录过" in text for text in second["warnings"]),
+                        msg=str(second["warnings"]))
+        forced = self._stage("卷子.md", "# 1. 求 x", force=True)
+        self.assertEqual(len(forced["batch_ids"]), 1, "显式【仍要导入】仍可重录")
+        self.assertNotEqual(forced["batch_id"], first["batch_id"])
 
     def test_05_backfill_and_alter_path_migrate_v13_to_v14(self) -> None:
         source = Path(self.tmp.name) / "pending_sources" / "20260101-000000_abc_卷.md"

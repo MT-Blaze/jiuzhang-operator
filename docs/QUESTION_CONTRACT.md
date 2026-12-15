@@ -8,9 +8,10 @@
 契约文件（`tests/test_question_contract.py:100-101`）。
 本文档与代码冲突时，一律以代码为准并回来改本文档。
 
-- 结构版本：`3.0`（`CONTRACT_VERSION`，`app/core/contract.py:15`）；`as_document()`
-  恒写 `3.0`（`app/core/question_contract.py:243`、`app/core/question_contract.py:249`）。
-- 版本号、难度编码、题源五类只有一份常量表 `app/core/contract.py`，SDK 门面
+- 结构版本：`3.1`（`CONTRACT_VERSION`，`app/core/contract.py:15`）；`as_document()`
+  恒写 `3.1`（`app/core/question_contract.py:243`、`app/core/question_contract.py:249`）。
+  旧 `3.0` 文档收下并归一为 `3.1`（题源类型 `source.kind` 已于 3.1 移除）。
+- 版本号与难度编码只有一份常量表 `app/core/contract.py`，SDK 门面
   `jzo_plugin_sdk/contract.py:9-17` 原样转出。
 - 文本字段：Markdown + LaTeX，行内 `$...$`，独立公式 `$$...$$`
   （`app/core/question_contract.py:7`）。
@@ -73,7 +74,7 @@
 
 | 字段 | 必填 | 取值 / 上限 | 依据 |
 | --- | --- | --- | --- |
-| `schema_version` | 是 | 新文档写 `3.0`；旧值 `1.0` / `2.0` / `2.1` 收下并归一为 `3.0`；其余值报「必须是 3.0」 | `app/core/question_contract.py:135-141`、`app/core/contract.py:16` |
+| `schema_version` | 是 | 新文档写 `3.1`；旧值 `1.0` / `2.0` / `2.1` / `3.0` 收下并归一为 `3.1`；其余值报「必须是 3.1」 | `app/core/question_contract.py:135-141`、`app/core/contract.py:16` |
 | `id` | 是 | `^q_[A-Za-z0-9_-]{8,64}$` | `app/core/question_contract.py:50`、`app/core/question_contract.py:145` |
 | `type` | 是 | `single_choice` / `multiple_choice` / `fill_blank` / `solution` / `proof`（**没有 `unknown`**） | `app/core/question_contract_stem.py:26`、`app/core/question_contract.py:146` |
 | `stem` | 是 | 字符串，1–50000 字符 | `app/core/question_contract.py:147-148` |
@@ -179,7 +180,6 @@
 
 | 字段 | 取值 / 上限 | 依据 |
 | --- | --- | --- |
-| `kind` | `real_exam` / `mock` / `school_exam` / `competition` / `self_made` | `app/core/contract.py:26`、`app/core/question_contract_source.py:139-140` |
 | `year` | 整数 1900–2100 | `app/core/question_contract_source.py:143` |
 | `month` | 整数 1–12 | `app/core/question_contract_source.py:144-147` |
 | `mock_round` | 整数 1–10 | `app/core/question_contract_source.py:148-151` |
@@ -190,8 +190,7 @@
 | `school_id` | `^sch_[A-Za-z0-9_-]{4,40}$` | `app/core/question_contract_source.py:26`、`app/core/question_contract_source.py:163-164` |
 | `school_ids` | ≤24 项，每项同 `school_id` 正则，不得重复 | `app/core/question_contract_source.py:166-172` |
 
-- `kind` 只是可选题源标签：写库判据由卷推导（自编 = 不挂卷）
-  （`app/core/question_contract_source.py:116-117`）。
+- 题源类型字段（原 `kind`）自 3.1 起移除：考试类型统一看 `exam_type`（字典口径），不再另设题源分类。
 - 学校名照旧可写（`school`，≤64 字符），另配 `school_id` / `school_ids` 存稳定身份
   （`app/core/question_contract_source.py:156-172`、
   `app/core/question_contract_source.py:176-186`）。
@@ -216,14 +215,14 @@
 
 ## 元信息（meta）
 
-结构见 `app/core/question_contract_source.py:189-217`：
+结构见 `app/core/question_contract_source.py:186-216`：
 
 | 字段 | 必填 | 取值 | 依据 |
 | --- | --- | --- | --- |
-| `created_at` / `updated_at` | 是 | 字符串；只校验类型，无长度与格式约束 | `app/core/question_contract_source.py:201-202` |
-| `revision` | 是 | 整数 ≥1 | `app/core/question_contract_source.py:203` |
-| `status` | 是 | `draft` / `published` / `archived`（`STATUSES`） | `app/core/question_contract_source.py:25`、`app/core/question_contract_source.py:204` |
-| `author` | 否 | ≤64 字符 | `app/core/question_contract_source.py:205` |
+| `created_at` / `updated_at` | 是 | 字符串；只校验类型，无长度与格式约束 | `app/core/question_contract_source.py:197-198` |
+| `revision` | 是 | 整数 ≥1 | `app/core/question_contract_source.py:199` |
+| `status` | 是 | `draft` / `published` / `archived`（`STATUSES`） | `app/core/question_contract_source.py:25`、`app/core/question_contract_source.py:200` |
+| `author` | 否 | ≤64 字符 | `app/core/question_contract_source.py:201` |
 
 ## 扩展（extensions）
 
@@ -263,7 +262,7 @@
 
 | 旧写法 | 3.0 处理 | 依据 |
 | --- | --- | --- |
-| `schema_version` 为 `1.0` / `2.0` / `2.1` | 收下并升为 `3.0` | `app/core/contract.py:16`、`app/core/question_contract.py:138-141` |
+| `schema_version` 为 `1.0` / `2.0` / `2.1` / `3.0` | 收下并升为 `3.1` | `app/core/contract.py:16`、`app/core/question_contract.py:138-141` |
 | 缺 `stem_key` | 按 `id` 派生：`s_` + `id` 去掉 `q_` 前缀后只留 `[A-Za-z0-9_-]`，不足 8 位补 `0`，截到 64 位 | `app/core/question_contract.py:96-102`、`app/core/question_contract.py:157-158` |
 | 缺 `prompt` / `ordinal` | 补空串 / `1` | `app/core/question_contract.py:159-162` |
 | `difficulty` 写 `basic` / `medium` / `hard` / `novel` | 归一为 `L1` / `L2` / `L3` / `L4` | `app/core/contract.py:18-23` |
@@ -272,14 +271,14 @@
 | 旧文档在非选择题上挂 `options` | 不追溯（仅旧版本文档放行） | `app/core/question_contract.py:176-179` |
 | `type` 写 `unknown` | 不再合法：题型枚举已删 `unknown` | `app/core/question_contract_stem.py:26` |
 
-## 示例（3.0 标准文档）
+## 示例（3.1 标准文档）
 
 以下片段可直接作为插件 `seed/questions.toml` 的 `[[questions]]` 项，与
 `tests/test_question_contract.py:17-38` 的基准文档同构，逐字通过 `validate`：
 
 ```toml
 [[questions]]
-schema_version = "3.0"
+schema_version = "3.1"
 id = "q_01J9Z3K4M5N6P7Q8R9S0T1V2W3"
 type = "single_choice"
 stem_key = "s_01J9Z3K4M5N6P7Q8R9S0T1V2W3"

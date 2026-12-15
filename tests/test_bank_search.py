@@ -131,7 +131,7 @@ class SearchSqlTest(unittest.TestCase):
         try:
             where, params = compat_query._build_where(
                 conn, grade="", difficulty="", question_type="", module="",
-                module_id=None, source_kind="", chapter="", textbook="", topic="",
+                module_id=None, chapter="", textbook="", topic="",
                 flag="", **kwargs,
             )
             return " AND ".join(where), params

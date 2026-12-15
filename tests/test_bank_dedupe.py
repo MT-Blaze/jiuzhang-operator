@@ -289,7 +289,7 @@ class ScanTest(DedupeCase):
         first = next(document for document in big["documents"]
                      if document["id"] == self.q("q_dup00001"))
         self.assertEqual(first["id"], self.q("q_dup00001"))
-        self.assertEqual(first["schema_version"], "3.0")
+        self.assertEqual(first["schema_version"], "3.1")
         self.assertEqual(len(first["options"]), 4)
         self.assertEqual(first["answer"]["choice_keys"], ["A"])
         self.assertEqual(first["difficulty"], "L2")

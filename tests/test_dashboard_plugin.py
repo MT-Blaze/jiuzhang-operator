@@ -3,11 +3,10 @@
 钉死五件事：
 1. 真实插件目录过全套 validate_plugin 契约，不被拒装；
 2. 左栏第一位：stage.priority 高于所有其他官方插件；
-3. 宿主接线：RELAY 白名单含两条看板通道，PUBLISH_ALLOW 含 system.open_editor，
-   且 openEditor 的目标是「录题工作台」而非已退役的题库视图；
-4. 原生 DOM 铁律：插件三文件无 iframe、无重型框架、无远程资源、无 localStorage、
+3. 宿主接线：RELAY 白名单含两条看板通道与查重合并两条通道；
+4. 原生 DOM 铁律：插件文件无 iframe、无重型框架、无远程资源、无 localStorage、
    无正则后行断言（AGENTS §6），请求 id 用官方无点号形状；
-5. 看板 UI 三件套齐全：四卡片 / 7 行 CSS Grid 热力图 / 最近 5 题可点击跳录题工作台。
+5. 看板 UI：四卡片 / 7 行 CSS Grid 热力图 / 查重合并独立入口（题库速览与最近录入已下架）。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_dashboard_plugin``
 """
@@ -33,6 +32,7 @@ PLUGIN_ID = "org.jiuzhang.bank-engine"
 PLUGIN_DIR = PLUGIN_SOURCE_DIR / PLUGIN_ID
 STAGE = stage_source()
 RAIL_JS = (PLUGIN_DIR / "dist" / "rail.js").read_text(encoding="utf-8")
+DEDUPE_JS = (PLUGIN_DIR / "dist" / "dedupe.js").read_text(encoding="utf-8")
 PLUGIN_JS = (PLUGIN_DIR / "dist" / "plugin.js").read_text(encoding="utf-8") + RAIL_JS
 PLUGIN_CSS = (PLUGIN_DIR / "dist" / "plugin.css").read_text(encoding="utf-8")
 PLUGIN_HTML = (PLUGIN_DIR / "dist" / "index.html").read_text(encoding="utf-8")
@@ -78,19 +78,26 @@ class HostWiringTest(unittest.TestCase):
         self.assertIn('fetchJson("/api/bank/dashboard/stats")', STAGE)
         self.assertIn('fetchJson("/api/bank/dashboard/heatmap")', STAGE)
 
-    def test_02_recent_click_routes_to_editor(self) -> None:
-        self.assertIn('"system.open_editor"', STAGE)
-        self.assertIn('bus.on("system.open_editor"', STAGE)
-        self.assertIn("function openEditor", STAGE)
-        # 题库界面已退役：看板跳转改为打开录题工作台，不再依赖 bank.view 页签
-        self.assertIn('"system.open_editor"', PLUGIN_JS)
-        self.assertNotIn("system.open_bank", PLUGIN_JS)
-        self.assertIn("system.open_editor", MANIFEST["bus"]["publish"])
+    def test_02_dedupe_entry_wired_to_host_relay(self) -> None:
+        self.assertIn('"bank.dedupe_groups"', STAGE)
+        self.assertIn('"bank.dedupe_merge"', STAGE)
+        self.assertIn('fetchJson("/api/bank/dedupe/groups")', STAGE)
+        self.assertIn('"/api/bank/dedupe/merge"', STAGE)
+        self.assertIn("bank.dedupe_groups", DEDUPE_JS + PLUGIN_JS)
+        self.assertIn("bank.dedupe_merge", DEDUPE_JS + PLUGIN_JS)
+        self.assertIn("dedupe.js", PLUGIN_HTML)
+        # 题库速览与最近录入整块下架：脚本、面板、入口都不许残留。
+        self.assertNotIn("browse.js", PLUGIN_HTML)
+        self.assertNotIn("system.open_editor", PLUGIN_JS)
+        self.assertNotIn("system.open_editor", MANIFEST["bus"]["publish"])
+        self.assertNotIn("最近录入", PLUGIN_JS + PLUGIN_CSS + PLUGIN_HTML)
+        self.assertNotIn("题库速览", PLUGIN_JS + PLUGIN_CSS + PLUGIN_HTML)
 
 
 class NativeDomHygieneTest(unittest.TestCase):
     def test_01_no_iframe_no_framework_no_remote_assets(self) -> None:
         for name, source in (("plugin.js", PLUGIN_JS), ("rail.js", RAIL_JS),
+                             ("dedupe.js", DEDUPE_JS),
                              ("index.html", PLUGIN_HTML), ("plugin.css", PLUGIN_CSS)):
             self.assertNotIn("<iframe", source.lower(), f"{name} 不得嵌 iframe")
             self.assertNotIn("createElement(\"iframe\"", source, name)
@@ -133,11 +140,10 @@ class DashboardUiContractTest(unittest.TestCase):
         self.assertIn("renderHeatmap", PLUGIN_JS)
         self.assertIn("bank.dashboard_heatmap", PLUGIN_JS)
 
-    def test_03_recent_five_clickable_to_editor(self) -> None:
-        self.assertIn("db-recent-link", PLUGIN_JS)
-        self.assertIn("system.open_editor", PLUGIN_JS)
-        self.assertIn("question_id", PLUGIN_JS)
-        self.assertIn("db-recent-link", PLUGIN_CSS)
+    def test_03_dedupe_entry_contract(self) -> None:
+        self.assertIn("查重合并", DEDUPE_JS)
+        self.assertIn("db-dedupe-panel", DEDUPE_JS + PLUGIN_CSS)
+        self.assertIn("db-dedupe-scan", DEDUPE_JS + PLUGIN_CSS)
         # 触控目标不小于 44px（AGENTS §6）
         self.assertIn("min-height: 44px", PLUGIN_CSS)
 
