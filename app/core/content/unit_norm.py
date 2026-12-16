@@ -31,7 +31,7 @@ _CN_CONNECTORS = "至到"
 # 题内单字母角色：scalar / function / point / statistic。
 _SCALAR_RES = (re.compile(r"已知\s*([A-Za-z])\s*[<>≤≥≠=]"), re.compile(r"设\s*([A-Za-z])\s*为"),
                re.compile(r"(?<![A-Za-z])([A-Za-z])\s*(?:∈|\\in)\s*(?:R|\\mathbb\{R\})"))
-_FUNCTION_RE = re.compile(r"(?<![A-Za-z\\])([A-Za-z])\s*\(")
+_FUNCTION_RE = re.compile(r"(?<![A-Za-z\\])([A-Za-z])[ \t]*\(")
 _POINT_RES = (re.compile(r"点\s*([A-Z])"), re.compile(r"(?:\\triangle|△)\s*([A-Z])"),
               re.compile(r"线段\s*([A-Z])"))
 _STAT_RES = (re.compile(r"方差(?:记为|为)?\s*([A-Za-z])\s*(?:\^\{?2\}?|²)"),
@@ -149,7 +149,75 @@ def _math_chunk(chunk: str) -> str:
         chunk)
 
 
-def _normalize_math(body: str) -> str:
+_LATEX_SPAN = re.compile(r"\\[A-Za-z]+\*?(?:\s*\{[^{}]*\})?|\\.|[{}]")
+_VAR_NEIGHBORS = set("=<>≤≥≠≈+−-×÷·*/^_∈∉⊆⊂⊇⊃∩∪,(")
+
+
+def _variable_letters(text: str,
+                      symbols: dict[str, frozenset[str]]) -> frozenset[str]:
+    """题内当变量用的拉丁字母：角色表 + 公式里贴着运算符/括号出现的单字母。
+
+    ``unit_norm`` 只在解析/答案字段补公式后调用本函数；像 ``$x g$`` 里的 ``g``
+    两侧没有运算符、紧邻的是变量或数字，不会被当成变量；``m=5a/b`` 里的 ``m``
+    贴着 ``=`` 会进集合。这样 ``$mg$`` 才能按「变量 m + 单位 g」改写而不是毫摩尔。
+    """
+    letters = set(symbols or {})
+    plain = re.sub(r"\\[A-Za-z]+", " ", str(text or ""))
+    for match in re.finditer(r"(?<![A-Za-z])([A-Za-z])(?![A-Za-z])", plain):
+        letter = match.group(1)
+        before = plain[:match.start()].rstrip()
+        after = plain[match.end():].lstrip()
+        if before and before[-1].isdigit():
+            if not (after and after[0] in _VAR_NEIGHBORS):
+                continue
+        if ((before and before[-1] in _VAR_NEIGHBORS)
+                or (after and after[0] in _VAR_NEIGHBORS)):
+            letters.add(letter)
+    return frozenset(letters)
+
+
+def _fix_math_single_units(segment: str, variables: frozenset[str]) -> str:
+    """公式内单字母单位：``$10g$`` → ``$10\\,\\mathrm{g}$``、``$x g$`` → ``$x\\,\\mathrm{g}$``。
+
+    只改「不是变量」的单字母单位（``g/m/s/h/t/...``）：数字紧贴、变量后隔空格、
+    变量紧贴三种位置；前缀字母必须已在题内当过变量才按「变量×单位」拆开。
+    """
+    if not segment:
+        return segment
+    for letter in sorted(SINGLE_LETTERS):
+        if letter in variables or letter not in segment:
+            continue
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_.\\])(?P<num>\d+(?:\.\d+)?)\s*" + letter
+            + r"(?![A-Za-z])"
+            r"|(?P<var>[A-Za-z])\s*" + letter + r"(?![A-Za-z])")
+
+        def replace(match: re.Match[str]) -> str:
+            if match.group("num") is not None:
+                return "%s\\,\\mathrm{%s}" % (match.group("num"), letter)
+            variable = match.group("var")
+            if variable in variables:
+                return "%s\\,\\mathrm{%s}" % (variable, letter)
+            return match.group(0)
+
+        segment = pattern.sub(replace, segment)
+    return segment
+
+
+def _fix_math_units(chunk: str, variables: frozenset[str]) -> str:
+    """跳过 LaTeX 命令本体，只对命令之外的公式文本做单字母单位改写。"""
+    pieces: list[str] = []
+    cursor = 0
+    for match in _LATEX_SPAN.finditer(chunk):
+        if match.start() > cursor:
+            pieces.append(_fix_math_single_units(chunk[cursor:match.start()], variables))
+        pieces.append(match.group(0))
+        cursor = match.end()
+    pieces.append(_fix_math_single_units(chunk[cursor:], variables))
+    return "".join(pieces)
+
+
+def _normalize_math(body: str, unit_ctx: frozenset[str] | None = None) -> str:
     """公式段内部：跳过 ``\\text{...}``，其余只规整单位写法，不重包。"""
     out: list[str] = []
     index = 0
@@ -165,7 +233,10 @@ def _normalize_math(body: str) -> str:
             continue
         nxt = _TEXT_OPEN.search(body, index + 1)
         stop = nxt.start() if nxt else len(body)
-        out.append(_math_chunk(body[index:stop]))
+        chunk = _math_chunk(body[index:stop])
+        if unit_ctx is not None:
+            chunk = _fix_math_units(chunk, unit_ctx)
+        out.append(chunk)
         index = stop
     return "".join(out)
 
@@ -374,7 +445,9 @@ def _di_span_end(text: str, index: int) -> int:
     return end
 
 
-def _protected(text: str, index: int) -> tuple[str, int] | None:
+def _protected(text: str, index: int,
+               unit_ctx: frozenset[str] | None = None
+               ) -> tuple[str, int] | None:
     """``$...$``／代码／URL／``\\text{}``／日期整段原样跳过；公式段内部顺带规整。"""
     char = text[index]
     if text.startswith("\\$", index):
@@ -385,7 +458,8 @@ def _protected(text: str, index: int) -> tuple[str, int] | None:
         end = _dollar_end(text, index)
         if end > 0:
             width = 2 if text.startswith("$$", index) else 1
-            return (text[index:index + width] + _normalize_math(text[index + width:end - width])
+            return (text[index:index + width]
+                    + _normalize_math(text[index + width:end - width], unit_ctx)
                     + text[end - width:end]), end
         return None
     if char == "`":
@@ -404,7 +478,8 @@ def _protected(text: str, index: int) -> tuple[str, int] | None:
 
 
 def normalize_text(text: str, symbols: dict[str, frozenset[str]] | None = None,
-                   pending: list[dict[str, Any]] | None = None) -> str:
+                   pending: list[dict[str, Any]] | None = None,
+                   unit_ctx: frozenset[str] | None = None) -> str:
     """单段正文归一；已有公式段只整理内部写法，不重复包。"""
     if not ENABLE_UNIT_NORM or not isinstance(text, str) or not text:
         return text if isinstance(text, str) else ""
@@ -412,7 +487,7 @@ def normalize_text(text: str, symbols: dict[str, frozenset[str]] | None = None,
     out: list[str] = []
     index = 0
     while index < len(text):
-        skip = _protected(text, index)
+        skip = _protected(text, index, unit_ctx)
         if skip:
             piece, end = _absorb_unit(text, skip[0], index, skip[1], table, pending)
             out.append(piece)
@@ -457,10 +532,11 @@ def normalize_question(question: Any,
         parts += [option["content"] for option in question["options"]
                   if isinstance(option, dict) and isinstance(option.get("content"), str)]
     symbols = build_symbols("\n".join(parts))
+    unit_ctx = _variable_letters("\n".join(parts), symbols)
     result = dict(question)
     for key in ("stem", "solution"):
         if isinstance(result.get(key), str):
-            result[key] = normalize_text(result[key], symbols, pending)
+            result[key] = normalize_text(result[key], symbols, pending, unit_ctx)
     options = result.get("options")
     if isinstance(options, list):
         cleaned: list[Any] = []
@@ -468,7 +544,8 @@ def normalize_question(question: Any,
             if isinstance(option, dict):
                 option = dict(option)
                 if isinstance(option.get("content"), str):
-                    option["content"] = normalize_text(option["content"], symbols, pending)
+                    option["content"] = normalize_text(
+                        option["content"], symbols, pending, unit_ctx)
             cleaned.append(option)
         result["options"] = cleaned
     return result

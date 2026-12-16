@@ -192,6 +192,34 @@ class JoinAnswerTest(unittest.TestCase):
         self.assertEqual(items[0]["question"]["answer"]["final"], "A")
         self.assertEqual(plan["skipped"], [1])
 
+    def test_choice_solution_conclusion_mismatch_is_rejected(self) -> None:
+        """解析结论写了别的选项（如 Q1 答案 D 却写故选：C）：串题解析拒收。"""
+        items = [_item(1, kind="single_choice", answer=_answer("D"))]
+        warnings: list[str] = []
+        plan = answer_join.plan(items, [{"no": 1,
+            "solution": "根据全集与补集可得真子集个数，故选：C。"}], warnings)
+        self.assertEqual(plan["writes"], [])
+        self.assertTrue(any("解析结论与答案不一致" in item["reason"]
+                            for item in plan["rejected"]), plan["rejected"])
+        answer_join.apply(items, plan, warnings)
+        self.assertNotIn("solution", items[0]["question"])
+
+    def test_answer_page_extends_truncated_solution(self) -> None:
+        """已有解析是本次解析的完整前缀且更短（尾行被 OCR 截断）：补全成更全的一份。"""
+        old = "对于 $A$，由 $a > b > 0$，则 $a^{2} > b^{2}$，故 A 正确；故 C 正确."
+        new = ("对于 A，由 a > b > 0，则 a^2 > b^2，故 A 正确；故 C 正确。"
+               "对于 D，当 c=0 时不符合，故 D 错误；故选：AC。")
+        items = [_item(9, kind="multiple_choice", answer=_answer("AC"),
+                       solution=old)]
+        warnings: list[str] = []
+        plan = answer_join.plan(items, [{"no": 9, "solution": new}], warnings)
+        self.assertEqual(plan["filled_numbers"], [9])
+        self.assertFalse(any("未覆盖" in note for note in warnings), warnings)
+        answer_join.apply(items, plan, warnings)
+        self.assertIn("不符合", items[0]["question"]["solution"])
+        self.assertIn("故选：$AC$", items[0]["question"]["solution"])
+        self.assertTrue(any("补全" in note for note in warnings), warnings)
+
     def test_question_number_gap_warns(self) -> None:
         items = [_item(1), _item(2), _item(4)]
         warnings: list[str] = []

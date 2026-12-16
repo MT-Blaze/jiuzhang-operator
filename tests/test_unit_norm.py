@@ -512,6 +512,28 @@ class DollarQuantityTest(unittest.TestCase):
         self.assertEqual(norm("$3$ m"), "$3$ m")
         self.assertEqual(norm("长为 $3$ m"), r"长为 $3\,\mathrm{m}$")
 
+    def test_68_math_field_units_use_upright_mathrm(self) -> None:
+        """解析公式里的变量/数字＋单字母单位要写成 \\mathrm，不能整段斜体（B-007 Q18）。"""
+        question = {
+            "stem": "售货员先将 $5\\mathrm{g}$ 砝码放在左盘",
+            "solution": ("先称得黄金为$x g$，后称得黄金为$y g$，大于$10g$，"
+                         "又将$5g$的砝码放在左盘，再取黄金 $mg$ 放在右盘，"
+                         "此时 $m=\\frac{5a}{b}$，$x+y=10$，因 $x,y$ 都是黄金。"),
+        }
+        out = unit_norm.normalize_question(question)
+        solution = out["solution"]
+        for expected in (r"$x\,\mathrm{g}$", r"$y\,\mathrm{g}$",
+                         r"$10\,\mathrm{g}$", r"$5\,\mathrm{g}$",
+                         r"$m\,\mathrm{g}$"):
+            self.assertIn(expected, solution)
+        self.assertNotIn("10g", solution)
+        self.assertEqual(out["stem"], question["stem"], "题干已规范的写法不动")
+        self.assertEqual(unit_norm.normalize_question(out)["solution"], solution)
+        # 题内声明为变量的字母不做单位改写（3m 保持变量式）。
+        keep = unit_norm.normalize_question({
+            "solution": "已知 $m>0$，则长度为 $3m$ 的线段。"})
+        self.assertIn("$3m$", keep["solution"])
+
     def test_67_absorption_is_idempotent(self) -> None:
         for source in ("$3$ cm", "3 km·h⁻¹", "3 N·m", "3立方米", "$3$ 厘米"):
             with self.subTest(source=source):
