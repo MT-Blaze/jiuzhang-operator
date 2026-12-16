@@ -335,106 +335,57 @@ def _chat(content: str = "", finish: str = "stop") -> dict:
             "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
 
 
-class RecognizePageBatchTest(unittest.IsolatedAsyncioTestCase):
-    def test_prompt_requires_verbatim_answer_and_solution(self) -> None:
-        self.assertIn('"solution"', answer_pages.ANSWER_PROMPT)
-        self.assertIn("逐字转录", answer_pages.ANSWER_PROMPT)
-        self.assertIn("原页没有解析就留空", answer_pages.ANSWER_PROMPT)
-        self.assertIn("不改写、不修正、不补全、不润色", answer_pages.ANSWER_PROMPT)
-        self.assertIn("标准 LaTeX", answer_pages.ANSWER_PROMPT)
-        self.assertIn("\\frac", answer_pages.ANSWER_PROMPT)
-        self.assertIn("不得在", answer_pages.ANSWER_PROMPT)
+class AttributionTest(unittest.IsolatedAsyncioTestCase):
+    def test_prompt_is_attribution_only(self) -> None:
+        self.assertIn("归属", answer_pages.ATTRIBUTION_PROMPT)
+        self.assertIn("严禁改写", answer_pages.ATTRIBUTION_PROMPT)
+        self.assertIn("role", answer_pages.ATTRIBUTION_PROMPT)
+        for removed in ("ANSWER_PROMPT", "_image_data_url", "recognize_page_batch"):
+            self.assertFalse(hasattr(answer_pages, removed))
 
-    async def test_malformed_math_retries_once_then_uses_good_reply(self) -> None:
-        malformed = _chat(json.dumps(
-            {"answers": [{"no": 17, "answer": "",
-                          "solution": "得 $∁_U B={x|2≤x≤3$ 或 $x≥5}。$"}]}))
-        good = _chat(json.dumps(
-            {"answers": [{"no": 17, "answer": "",
-                          "solution": r"得 $\complement_{U}B=\left\{x\mid 2\leqslant x"
-                                      r"\leqslant 3\text{或} x\geqslant 5\right\}$。"}]}))
-        client = _FakeClient([malformed, good])
-        pages = [{"page": 15, "name": "a.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertEqual(outcome["calls"], 2)
-        self.assertIn("公式格式不合规", " ".join(outcome["notes"]))
-        self.assertIn("注意：", client.calls[1]["user_message"])
-        self.assertIn("\\complement", outcome["answers"][0]["solution"])
-
-    async def test_malformed_math_after_retry_is_left_for_gate(self) -> None:
-        malformed = _chat(json.dumps(
-            {"answers": [{"no": 17, "answer": "",
-                          "solution": "得 $∁_U B={x|2≤x≤3$ 或 $x≥5}。$"}]}))
-        client = _FakeClient([malformed])
-        pages = [{"page": 15, "name": "a.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertEqual(outcome["calls"], 2, "最多只重试一次")
-        self.assertEqual(outcome["answers"][0]["no"], 17)
-        items = [_item(17, kind="solution")]
-        plan = answer_join.plan(items, outcome["answers"], [])
-        self.assertEqual(plan["writes"], [], "坏公式不落库")
-        self.assertIn("解析质量门禁", plan["rejected"][0]["reason"])
-
-    async def test_parse_and_usage(self) -> None:
-        client = _FakeClient([_chat(json.dumps(
-            {"answers": [{"no": 1, "answer": "A", "solution": "故选 A。"},
-                         {"no": 6, "answer": "", "solution": "解：x=1"}]}))])
-        pages = [{"page": 5, "name": "a.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertTrue(outcome["ok"])
-        self.assertEqual([item["no"] for item in outcome["answers"]], [1, 6])
-        self.assertEqual(outcome["answers"][0]["solution"], "故选 A。")
-        self.assertEqual(outcome["answers"][1]["answer"], "")
-        self.assertEqual(outcome["calls"], 1)
-        self.assertEqual(outcome["prompt_tokens"], 100)
-        self.assertEqual(outcome["completion_tokens"], 20)
+    async def test_ai_reply_only_maps_ids_to_mineru_paragraphs(self) -> None:
+        tail = ("## 参考答案\n\n【答案】3\n\n由题意得 3。\n\n"
+                "重复题干段（应忽略）")
+        client = _FakeClient([_chat(json.dumps({"assignments": [
+            {"id": 1, "no": 2, "role": "answer"},
+            {"id": 2, "no": 2, "role": "solution"},
+            {"id": 3, "no": 2, "role": "ignore"}]}))])
+        items = [_item(1, kind="fill_blank"), _item(2, kind="fill_blank")]
+        stats = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
+        notes: list[str] = []
+        found = await answer_pages._attribute_with_ai(
+            tail, items, {2}, client, stats, notes)
+        self.assertEqual(found[2]["answer"], "3")
+        self.assertEqual(found[2]["solution"], "由题意得 3。")
         self.assertEqual(len(client.calls), 1)
-
-    async def test_truncated_batch_is_split(self) -> None:
-        truncated = _chat("{}", "length")
-        good = _chat(json.dumps({"answers": [{"no": 1, "answer": "A"}]}))
-        client = _FakeClient([truncated, good, good])
-        pages = [{"page": 5, "name": "a.png", "role": "solution"},
-                 {"page": 6, "name": "b.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertEqual(outcome["calls"], 3)
-        self.assertEqual(outcome["answers"][0]["no"], 1)
-
-    async def test_empty_json_returns_no_answers(self) -> None:
-        client = _FakeClient([_chat(json.dumps({"answers": []}))])
-        pages = [{"page": 5, "name": "a.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertFalse(outcome["ok"])
-        self.assertEqual(outcome["answers"], [])
-
-    async def test_entry_with_both_fields_empty_is_dropped(self) -> None:
-        client = _FakeClient([_chat(json.dumps(
-            {"answers": [{"no": 1, "answer": "", "solution": ""},
-                         {"no": 2, "answer": "A", "solution": ""}]}))])
-        pages = [{"page": 5, "name": "a.png", "role": "solution"}]
-        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
-            outcome = await answer_pages.recognize_page_batch(pages, client=client)
-        self.assertTrue(outcome["ok"])
-        self.assertEqual([item["no"] for item in outcome["answers"]], [2])
+        self.assertFalse(client.calls[0].get("images"), "归属判定不看图")
+        self.assertIn("由题意得 3。", client.calls[0]["user_message"])
+        self.assertEqual(stats["calls"], 1)
+        self.assertEqual(stats["prompt_tokens"], 100)
 
 
 class BackfillTest(unittest.IsolatedAsyncioTestCase):
-    def _snapshot(self, items: list[dict]) -> dict:
-        return {"items": items, "page_images": [
-            {"page": 2, "name": "b.png", "width": 100, "height": 100, "regions": []}],
-            "route": {"failures": [{"page_no": 2,
-                                    "reason": "疑似答案/解析页，已跳过自动切题"}]}}
+    MARKDOWN = (
+        "1. 第一题题干（ ）\n"
+        "2. 第二题题干（ ）\n"
+        "## 参考答案\n"
+        "1. 【答案】A\n"
+        "【解析】由题意得 1。\n"
+        "2. 【答案】B\n"
+        "【解析】由题意得 2。"
+    )
 
-    async def test_backfill_writes_and_records_cost(self) -> None:
-        items = [_item(1, kind="fill_blank"), _item(2, kind="fill_blank")]
-        route: dict = {}
-        binding = mock.Mock(is_configured=True, base_url="http://x", api_key="k",
-                            model="m", name="seat")
+    def _snapshot(self, items: list[dict], route: dict | None = None) -> dict:
+        return {"items": items,
+                "page_images": [{"page": 2, "name": "b.png", "width": 100,
+                                 "height": 100, "regions": []}],
+                "route": route if route is not None else {
+                    "failures": [{"page_no": 2,
+                                  "reason": "疑似答案/解析页，已跳过自动切题"}]}}
+
+    async def test_backfill_from_mineru_text_without_ai_when_complete(self) -> None:
+        items = [_item(1), _item(2)]
+        route = {"whole_markdown": self.MARKDOWN}
         saved: list[dict] = []
 
         def fake_save(batch, *, batch_id=None, origin="", **_kwargs):
@@ -442,42 +393,65 @@ class BackfillTest(unittest.IsolatedAsyncioTestCase):
             return {"saved_ids": [entry["pending_id"] for entry in batch]}
 
         with mock.patch.object(answer_pages.service, "list_batch_questions",
-                               side_effect=[self._snapshot(items), self._snapshot(items)]), \
+                               side_effect=[self._snapshot(items, route),
+                                            self._snapshot(items, route)]), \
                 mock.patch.object(answer_pages.ai_center, "resolve_task",
-                                  return_value=binding), \
-                mock.patch.object(answer_pages, "recognize_page_batch",
-                                  mock.AsyncMock(return_value={
-                                      "ok": True,
-                                      "answers": [{"no": 1, "answer": "2",
-                                                   "solution": "由题意得 2。"},
-                                                  {"no": 2, "answer": "3"}],
-                                      "calls": 1, "prompt_tokens": 300,
-                                      "completion_tokens": 40, "elapsed_ms": 1200,
-                                      "notes": []})), \
+                                  side_effect=AssertionError("规则已覆盖，不应调用 AI")), \
                 mock.patch.object(answer_pages.service, "save_draft",
                                   side_effect=fake_save):
             result = await answer_pages.backfill("B-001", {"lines_by_page": {}},
                                                  route)
         self.assertTrue(result["handled"])
-        self.assertEqual(items[0]["question"]["answer"]["final"], "2")
-        self.assertEqual(items[0]["question"]["solution"], "由题意得 2。")
-        self.assertEqual(items[1]["question"]["answer"]["final"], "3")
+        self.assertEqual(items[0]["question"]["answer"]["final"], "A")
+        self.assertEqual(items[0]["question"]["solution"], "由题意得 1。")
+        self.assertEqual(items[1]["question"]["answer"]["final"], "B")
         self.assertEqual(len(saved), 2)
-        self.assertEqual(route["answer_pages"]["calls"], 1)
-        self.assertEqual(route["answer_pages"]["prompt_tokens"], 300)
-        self.assertEqual(route["answer_pages"]["elapsed_ms"], 1200)
+        self.assertEqual(route["answer_pages"]["source"], "mineru")
+        self.assertEqual(route["answer_pages"]["calls"], 0)
+        self.assertEqual(route["answer_pages"]["filled"], 2)
 
-    async def test_no_binding_returns_handled_false(self) -> None:
+    async def test_gap_is_attributed_by_text_ai_with_verbatim_mineru_text(self) -> None:
+        items = [_item(1, kind="fill_blank"), _item(2, kind="fill_blank")]
+        route = {"whole_markdown": "## 参考答案\n\n【答案】3\n\n由题意得 3。"}
+        binding = mock.Mock(is_configured=True, base_url="http://x", api_key="k",
+                            model="m", name="seat")
+        client = _FakeClient([_chat(json.dumps({"assignments": [
+            {"id": 1, "no": 2, "role": "answer"},
+            {"id": 2, "no": 2, "role": "solution"}]}))])
+        saved: list[dict] = []
+
+        def fake_save(batch, *, batch_id=None, origin="", **_kwargs):
+            saved.extend(batch)
+            return {"saved_ids": [entry["pending_id"] for entry in batch]}
+
+        with mock.patch.object(answer_pages.service, "list_batch_questions",
+                               side_effect=[self._snapshot(items, route),
+                                            self._snapshot(items, route)]), \
+                mock.patch.object(answer_pages.ai_center, "resolve_task",
+                                  return_value=binding), \
+                mock.patch.object(answer_pages, "_client", return_value=client), \
+                mock.patch.object(answer_pages.service, "save_draft",
+                                  side_effect=fake_save):
+            result = await answer_pages.backfill("B-001", {"lines_by_page": {}},
+                                                 route)
+        self.assertTrue(result["handled"])
+        self.assertEqual(items[1]["question"]["answer"]["final"], "3")
+        self.assertEqual(items[1]["question"]["solution"], "由题意得 3。")
+        self.assertEqual(route["answer_pages"]["source"], "mineru")
+        self.assertEqual(route["answer_pages"]["calls"], 1)
+        self.assertEqual(route["answer_pages"]["prompt_tokens"], 100)
+
+    async def test_no_mineru_result_does_not_call_any_model(self) -> None:
         items = [_item(1)]
         route: dict = {}
-        binding = mock.Mock(is_configured=False)
         with mock.patch.object(answer_pages.service, "list_batch_questions",
                                return_value=self._snapshot(items)), \
                 mock.patch.object(answer_pages.ai_center, "resolve_task",
-                                  return_value=binding):
+                                  side_effect=AssertionError("没有 MinerU 结果不应调用 AI")):
             result = await answer_pages.backfill("B-001", {}, route)
         self.assertFalse(result["handled"])
         self.assertTrue(route["failures"])
+        self.assertIn("MinerU", route["failures"][0]["reason"])
 
     async def test_no_answer_page_returns_handled_false(self) -> None:
         route: dict = {}
