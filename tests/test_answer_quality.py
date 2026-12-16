@@ -91,6 +91,53 @@ class GateTest(unittest.TestCase):
         self.assertIn("答案对不上选项", verdict.reasons)
 
 
+class MathFormatGateTest(unittest.TestCase):
+    """公式格式门禁：坏定界/不配对/纯文本写法一律拒收，规范 LaTeX 放行。"""
+
+    def test_split_dollar_around_or_is_rejected(self) -> None:
+        text = r"得 $∁_U B=\{x|2≤x≤3$ 或 $x≥5}。$"
+        verdict = answer_quality.check_solution(text, {"stem": "题干"}, 17)
+        self.assertFalse(verdict.ok)
+        self.assertIn("公式花括号不配对", verdict.reasons)
+
+    def test_unclosed_dollar_is_rejected(self) -> None:
+        verdict = answer_quality.check_solution(
+            r"所以 $x>1 时取等号。", {"stem": "题干"}, 19)
+        self.assertFalse(verdict.ok)
+        self.assertIn("公式定界符 $ 不配对", verdict.reasons)
+
+    def test_plain_sqrt_and_slash_fraction_are_rejected(self) -> None:
+        sqrt = answer_quality.check_solution(
+            r"则 $14-ab=2a+b≥2√(2ab)$", {"stem": "题干"}, 12)
+        self.assertFalse(sqrt.ok)
+        self.assertIn("公式用了纯文本根号 √", sqrt.reasons)
+        slash = answer_quality.check_solution(
+            r"则 $a/(a+1)+(b+1)/(b+2)$", {"stem": "题干"}, 12)
+        self.assertFalse(slash.ok)
+        self.assertIn("公式用了斜杠分式 a/b", slash.reasons)
+
+    def test_unbalanced_left_right_is_rejected(self) -> None:
+        verdict = answer_quality.check_solution(
+            r"所以 $\left\{x\mid x>1$", {"stem": "题干"}, 5)
+        self.assertFalse(verdict.ok)
+        self.assertIn("公式 \\left/\\right 不配对", verdict.reasons)
+
+    def test_valid_latex_solution_passes(self) -> None:
+        text = (
+            r"由已知 $A=\{x|x\geqslant 2\}$，$B=\{x|3\lt x\lt 5\}$，" "\n"
+            r"得 $A\cup B=\{x|x\geqslant 2\}$；" "\n"
+            r"得 $\complement_{U}B=\left\{x\mid 2\leqslant x\leqslant 3"
+            r"\text{或} x\geqslant 5\right\}$。"
+        )
+        verdict = answer_quality.check_solution(text, {"stem": "题干"}, 17)
+        self.assertTrue(verdict.ok, verdict.reasons)
+
+    def test_slash_inside_text_group_is_not_flagged(self) -> None:
+        text = r"速度单位是 $\text{m/s}$，所以 $x>0$。"
+        verdict = answer_quality.check_solution(text, {"stem": "题干"}, 3)
+        self.assertTrue(verdict.ok, verdict.reasons)
+
+
 class ApplyGateTest(unittest.TestCase):
     """可疑内容不硬填；批量重跑可用通过门禁的新内容替换旧的可疑内容。"""
 

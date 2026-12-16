@@ -341,6 +341,41 @@ class RecognizePageBatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("逐字转录", answer_pages.ANSWER_PROMPT)
         self.assertIn("原页没有解析就留空", answer_pages.ANSWER_PROMPT)
         self.assertIn("不改写、不修正、不补全、不润色", answer_pages.ANSWER_PROMPT)
+        self.assertIn("标准 LaTeX", answer_pages.ANSWER_PROMPT)
+        self.assertIn("\\frac", answer_pages.ANSWER_PROMPT)
+        self.assertIn("不得在", answer_pages.ANSWER_PROMPT)
+
+    async def test_malformed_math_retries_once_then_uses_good_reply(self) -> None:
+        malformed = _chat(json.dumps(
+            {"answers": [{"no": 17, "answer": "",
+                          "solution": "得 $∁_U B={x|2≤x≤3$ 或 $x≥5}。$"}]}))
+        good = _chat(json.dumps(
+            {"answers": [{"no": 17, "answer": "",
+                          "solution": r"得 $\complement_{U}B=\left\{x\mid 2\leqslant x"
+                                      r"\leqslant 3\text{或} x\geqslant 5\right\}$。"}]}))
+        client = _FakeClient([malformed, good])
+        pages = [{"page": 15, "name": "a.png", "role": "solution"}]
+        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
+            outcome = await answer_pages.recognize_page_batch(pages, client=client)
+        self.assertEqual(outcome["calls"], 2)
+        self.assertIn("公式格式不合规", " ".join(outcome["notes"]))
+        self.assertIn("注意：", client.calls[1]["user_message"])
+        self.assertIn("\\complement", outcome["answers"][0]["solution"])
+
+    async def test_malformed_math_after_retry_is_left_for_gate(self) -> None:
+        malformed = _chat(json.dumps(
+            {"answers": [{"no": 17, "answer": "",
+                          "solution": "得 $∁_U B={x|2≤x≤3$ 或 $x≥5}。$"}]}))
+        client = _FakeClient([malformed])
+        pages = [{"page": 15, "name": "a.png", "role": "solution"}]
+        with mock.patch.object(answer_pages, "_image_data_url", return_value="data:x"):
+            outcome = await answer_pages.recognize_page_batch(pages, client=client)
+        self.assertEqual(outcome["calls"], 2, "最多只重试一次")
+        self.assertEqual(outcome["answers"][0]["no"], 17)
+        items = [_item(17, kind="solution")]
+        plan = answer_join.plan(items, outcome["answers"], [])
+        self.assertEqual(plan["writes"], [], "坏公式不落库")
+        self.assertIn("解析质量门禁", plan["rejected"][0]["reason"])
 
     async def test_parse_and_usage(self) -> None:
         client = _FakeClient([_chat(json.dumps(
