@@ -314,6 +314,62 @@ class NormalPathRegressionTest(unittest.TestCase):
             document.close()
         self.assertEqual(rendered[1]["png"], local_png)
 
+    def test_render_pages_has_no_page_cap(self) -> None:
+        """原件多少页就渲染多少页：41 页 PDF 不再被截成前 40 页。"""
+        data = _blank_pdf(41)
+        with tempfile.TemporaryDirectory() as folder:
+            result = pdf_jobs.render_pages_raw(data, Path(folder))
+        self.assertEqual(len(result["entries"]), 41)
+        self.assertEqual([entry["page"] for entry in result["entries"]],
+                         list(range(1, 42)))
+        self.assertFalse(any("只渲染前" in text for text in result["warnings"]))
+
+    def test_split_pdf_respects_page_limit(self) -> None:
+        data = _blank_pdf(5)
+        with tempfile.TemporaryDirectory() as folder:
+            result = pdf_jobs.split_pdf_raw(data, Path(folder), max_pages=2,
+                                            max_bytes=10 * 1024 * 1024)
+            chunks = result["chunks"]
+            self.assertEqual(result["warnings"], [])
+            self.assertEqual([c["pages"] for c in chunks], [2, 2, 1])
+            self.assertEqual([(c["page_start"], c["page_end"]) for c in chunks],
+                             [(1, 2), (3, 4), (5, 5)])
+            for chunk in chunks:
+                blob = (Path(folder) / chunk["name"]).read_bytes()
+                self.assertTrue(blob.startswith(b"%PDF"))
+                document = page_render._pdfium.PdfDocument(blob)
+                try:
+                    self.assertEqual(len(document), chunk["pages"])
+                finally:
+                    document.close()
+
+    def test_split_pdf_respects_byte_limit(self) -> None:
+        data = _blank_pdf(4)
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            full = pdf_jobs.split_pdf_raw(data, base, max_pages=4,
+                                          max_bytes=10 * 1024 * 1024)["chunks"][0]["bytes"]
+            cap = full - 1
+            nested = base / "nested"
+            nested.mkdir()
+            result = pdf_jobs.split_pdf_raw(data, nested, max_pages=4, max_bytes=cap)
+        chunks = result["chunks"]
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual(sum(c["pages"] for c in chunks), 4)
+        self.assertEqual(chunks[-1]["page_end"], 4)
+        for chunk in chunks:
+            self.assertLessEqual(chunk["bytes"], cap)
+
+    def test_split_pdf_wrapper_returns_chunk_bytes(self) -> None:
+        chunks, warnings = page_pdf.split_pdf(_blank_pdf(4), max_pages=2,
+                                              max_bytes=10 * 1024 * 1024)
+        self.assertEqual(warnings, [])
+        self.assertEqual([c["pages"] for c in chunks], [2, 2])
+        self.assertEqual([(c["page_start"], c["page_end"]) for c in chunks],
+                         [(1, 2), (3, 4)])
+        for chunk in chunks:
+            self.assertTrue(chunk["data"].startswith(b"%PDF"))
+
     def test_whole_decision_counts_pages_in_child(self) -> None:
         decision = mineru_whole.decide_pdf("文本卷.pdf", _text_pdf())
         self.assertTrue(decision["ok"])

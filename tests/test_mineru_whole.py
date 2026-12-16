@@ -159,7 +159,7 @@ class SplitMarkdownTest(unittest.TestCase):
 
 
 class DecideTest(unittest.TestCase):
-    """整卷条件：PDF、页数 ≤40、副本读得出；其余回退单题批送。"""
+    """整卷条件：PDF、页数 ≤200（MinerU 单文件上限）、副本读得出；其余回退单题批送。"""
 
     def _decide(self, path: Path, pages: int, backup: str = "原卷.pdf") -> dict:
         # 页数现在由子进程数（PDFium 不再进主进程）：桩打在 decide_pdf 的取数口上。
@@ -181,14 +181,33 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(decision["data"], b"%PDF-1.7 body")
         self.assertEqual(decision["name"], "原卷.pdf")
 
-    def test_over_40_pages_falls_back_with_reason(self) -> None:
+    def test_110_page_pdf_is_whole_ok(self) -> None:
+        """110 页计算训练书：在 MinerU 单文件 200 页上限内，整本一次送，不再截成 40 页。"""
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "原卷.pdf"
+            path.write_bytes(b"%PDF-1.7 body")
+            decision = self._decide(path, 110)
+        self.assertTrue(decision["ok"])
+        self.assertFalse(decision["chunked"])
+        self.assertEqual(decision["pages"], 110)
+
+    def test_over_200_pages_marks_chunked_ok(self) -> None:
+        """超过 200 页不再回退单题批送：照走整卷通道，标记拆块并行送、回包拼接。"""
         with TemporaryDirectory() as folder:
             path = Path(folder) / "原卷.pdf"
             path.write_bytes(b"%PDF")
-            decision = self._decide(path, 41)
-        self.assertFalse(decision["ok"])
-        self.assertIn("41 页", decision["reason"])
-        self.assertIn("40 页", decision["reason"])
+            decision = self._decide(path, 201)
+        self.assertTrue(decision["ok"])
+        self.assertTrue(decision["chunked"])
+        self.assertEqual(decision["pages"], 201)
+
+    def test_over_200mb_marks_chunked_ok(self) -> None:
+        with mock.patch.object(mineru_whole, "MAX_WHOLE_BYTES", 16), \
+                mock.patch.object(mineru_whole.page_pdf, "pdf_page_count",
+                                  return_value=(5, "")):
+            decision = mineru_whole.decide_pdf("大卷.pdf", b"%PDF-1.7 0123456789")
+        self.assertTrue(decision["ok"])
+        self.assertTrue(decision["chunked"])
 
     def test_non_pdf_or_missing_copy_falls_back(self) -> None:
         with TemporaryDirectory() as folder:
@@ -380,12 +399,95 @@ class WholeRunTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("整卷 Markdown 回填中：2/2 题" in note for note in notes))
 
 
+class ChunkedSendTest(unittest.TestCase):
+    """超限原卷：本地拆块 → 同批并行送 → 按页序拼成一份并修正图片/版面页码。"""
+
+    CHUNKS = [
+        {"name": "chunk_0001.pdf", "data": b"%PDF-one",
+         "page_start": 1, "page_end": 200, "pages": 200},
+        {"name": "chunk_0002.pdf", "data": b"%PDF-two",
+         "page_start": 201, "page_end": 210, "pages": 10},
+    ]
+    DECISION = {"ok": True, "name": "大卷.pdf", "data": b"%PDF-full",
+                "pages": 210, "chunked": True}
+
+    def _outcomes(self) -> list[dict]:
+        return [
+            {"ok": True, "markdown": "1. 甲\n![](images/a.jpg)\n",
+             "images": {"images/a.jpg": b"IMG-A1"},
+             "layout": [{"path": "images/a.jpg", "page_idx": 0,
+                         "bbox": [0.1, 0.1, 0.5, 0.5]}]},
+            {"ok": True, "markdown": "2. 乙\n![](a.jpg)\n",
+             "images": {"images/a.jpg": b"IMG-A2"},
+             "layout": [{"path": "images/a.jpg", "page_idx": 3,
+                         "bbox": [0.2, 0.2, 0.6, 0.6]}]},
+        ]
+
+    def test_chunks_are_sent_together_and_stitched(self) -> None:
+        with mock.patch.object(mineru_whole.page_pdf, "split_pdf",
+                               return_value=(self.CHUNKS, [])) as split, \
+                mock.patch.object(mineru_whole.mineru_extract, "extract_batch",
+                                  return_value=self._outcomes()) as send:
+            result = mineru_whole.send(_binding(), self.DECISION, lambda event: None)
+        split.assert_called_once()
+        files = send.call_args.args[0]
+        self.assertEqual([data for _name, data in files],
+                         [b"%PDF-one", b"%PDF-two"])
+        self.assertEqual([name for name, _data in files],
+                         ["大卷_part01_p1-200.pdf", "大卷_part02_p201-210.pdf"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["chunks"], 2)
+        self.assertEqual(
+            result["markdown"],
+            "1. 甲\n![](images/c1_a.jpg)\n\n2. 乙\n![](images/c2_a.jpg)")
+        self.assertEqual(result["images"], {"images/c1_a.jpg": b"IMG-A1",
+                                            "images/c2_a.jpg": b"IMG-A2"})
+        self.assertEqual([item["page_idx"] for item in result["layout"]], [0, 203])
+        self.assertEqual([item["path"] for item in result["layout"]],
+                         ["images/c1_a.jpg", "images/c2_a.jpg"])
+
+    def test_one_failed_chunk_fails_the_whole_stitch_with_range(self) -> None:
+        outcomes = self._outcomes()
+        outcomes[1] = {"ok": False, "detail": "云端超时"}
+        with mock.patch.object(mineru_whole.page_pdf, "split_pdf",
+                               return_value=(self.CHUNKS, [])), \
+                mock.patch.object(mineru_whole.mineru_extract, "extract_batch",
+                                  return_value=outcomes):
+            result = mineru_whole.send(_binding(), self.DECISION, lambda event: None)
+        self.assertFalse(result["ok"])
+        self.assertIn("第 2/2 块", result["detail"])
+        self.assertIn("201–210 页", result["detail"])
+        self.assertIn("云端超时", result["detail"])
+
+    def test_split_failure_reports_reason_without_upload(self) -> None:
+        with mock.patch.object(
+                mineru_whole.page_pdf, "split_pdf",
+                return_value=([], ["第 3 页单页超过单文件 200 MB 上限，拆不开"])), \
+                mock.patch.object(mineru_whole.mineru_extract, "extract_batch") as send:
+            result = mineru_whole.send(_binding(), self.DECISION, lambda event: None)
+        self.assertFalse(result["ok"])
+        self.assertIn("原卷拆分失败", result["detail"])
+        self.assertIn("拆不开", result["detail"])
+        send.assert_not_called()
+
+    def test_non_chunked_decision_keeps_single_file_upload(self) -> None:
+        decision = {"ok": True, "name": "原卷.pdf", "data": b"%PDF-small",
+                    "pages": 7, "chunked": False}
+        with mock.patch.object(mineru_whole.page_pdf, "split_pdf") as split, \
+                mock.patch.object(mineru_whole.mineru_extract, "extract_batch",
+                                  return_value=[{"ok": True, "markdown": "1. 甲"}]) as send:
+            result = mineru_whole.send(_binding(), decision, lambda event: None)
+        split.assert_not_called()
+        self.assertEqual(send.call_args.args[0], [("原卷.pdf", b"%PDF-small")])
+        self.assertEqual(result["markdown"], "1. 甲")
+
+
 class FallbackTest(unittest.IsolatedAsyncioTestCase):
     """条件不满足：维持单题批送，回退原因写进 route note。"""
 
     async def test_over_limit_keeps_single_batch_and_notes_reason(self) -> None:
         route: dict = {}
-        reason = "原卷共 41 页，超过整卷一次送的上限 40 页"
+        reason = "原卷共 201 页，超过整卷一次送的上限 200 页"
 
         with mock.patch.object(mineru_whole, "decide",
                                return_value={"ok": False, "reason": reason}), \

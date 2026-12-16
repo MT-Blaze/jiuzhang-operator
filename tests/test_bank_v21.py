@@ -40,7 +40,7 @@ EXPECTED_MODULES: tuple[tuple[str, str], ...] = (
     ("trigonometry", "三角函数与解三角形"),
     ("plane_vector", "平面向量"),
     ("sequence", "数列"),
-    ("inequality", "不等式"),
+    ("inequality", "等式与不等式"),
     ("solid_geometry", "立体几何"),
     ("analytic_geometry", "解析几何"),
     ("probability_stats", "计数原理与概率统计"),

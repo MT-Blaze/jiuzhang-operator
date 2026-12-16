@@ -35,7 +35,7 @@ if str(ROOT) not in sys.path:
 from tests import editor_v2_support  # noqa: E402,F401  (把插件后端挂到 app.core.*)
 
 from app.core.ingest.render import furniture, regions, twoup  # noqa: E402
-from app.core.ingest.render.common import MAX_PAGES, PDF_RENDER_DPI  # noqa: E402
+from app.core.ingest.render.common import PDF_RENDER_DPI  # noqa: E402
 
 try:
     import pypdfium2 as _pdfium
@@ -95,7 +95,7 @@ def _page_facts(path: Path):
         return None
     facts = []
     try:
-        for index in range(min(len(document), MAX_PAGES)):
+        for index in range(len(document)):
             page = document[index]
             try:
                 width, height = (float(value) for value in page.get_size())
