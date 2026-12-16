@@ -9,8 +9,9 @@
    `extensions["org.jiuzhang.editor"].answer_from = "solution"` 的来源标记；
 3. **抽不出来 / 解答证明题** —— 答案留空。解析首行不是答案，长短不是判据。
 
-外加保存闸门：有答案**或**有解析就放过，两头都空才拦；以及存量 `answer` 里
-`【解析】` 类标记整体搬进 `solution` 开头（不丢字、标记前为空则清空答案）。
+外加保存闸门：答案与解析都允许为空（2026-12-16 起保存入库不再拦空答案），
+只校验已填答案字母与选项一致；以及存量 `answer` 里 `【解析】` 类标记整体搬进
+`solution` 开头（不丢字、标记前为空则清空答案）。
 
 运行：`.venv/Scripts/python.exe -m unittest tests.test_answer_extract`
 """
@@ -246,7 +247,7 @@ class ChoiceAnswerGuardTest(unittest.TestCase):
 
 
 class SaveGateTest(unittest.TestCase):
-    """任务 A：有答案或只有解析都放过，两头都空才拦。"""
+    """2026-12-16 口径：答案与解析都允许为空，保存入库不拦；只校验已填答案字母与选项一致。"""
 
     def test_01_answer_only_passes(self) -> None:
         self.assertEqual(answer_extract.save_gate_problems(
@@ -256,10 +257,9 @@ class SaveGateTest(unittest.TestCase):
         self.assertEqual(answer_extract.save_gate_problems(_proof()), [])
         self.assertEqual(answer_extract.save_gate_problems(_fill("故填 $2$。")), [])
 
-    def test_03_both_empty_is_blocked(self) -> None:
-        problems = answer_extract.save_gate_problems(_fill(""))
-        self.assertTrue(problems)
-        self.assertIn("请填写答案", problems[0])
+    def test_03_both_empty_is_allowed(self) -> None:
+        self.assertEqual(answer_extract.save_gate_problems(_fill("")), [])
+        self.assertEqual(answer_extract.save_gate_problems(_choice("")), [])
 
     def test_04_choice_letters_must_match_options(self) -> None:
         document = _choice("", answer={"kind": "choice", "choice_keys": ["E"], "final": "E"})
@@ -309,12 +309,13 @@ class SaveGateFrontendTest(unittest.TestCase):
     def _js(self) -> str:
         return (DIST / "core_save.js").read_text(encoding="utf-8")
 
-    def test_01_gate_lets_solution_through(self) -> None:
+    def test_01_gate_allows_empty_answer_and_solution(self) -> None:
         js = self._js()
         check = js[js.index("function validateForSave("):js.index("function saveItem(")]
-        self.assertIn("var hasSolution", check, "闸门要先看解析在不在")
-        self.assertIn('if (!hasSolution) problems.push("请填写答案字母（例：B 或 AC）");', check)
-        self.assertIn('if (!hasSolution) problems.push("请填写答案");', check)
+        self.assertNotIn("请填写答案", check, "答案与解析允许为空，保存入库不再拦")
+        self.assertIn('答案 " + letter + " 没有对应选项', check)
+        self.assertIn("单选题答案只能有一个字母", check)
+        self.assertIn("多选题答案至少两个字母", check)
         self.assertIn("return problems", check)
 
     def test_02_note_wording_is_the_agreed_one(self) -> None:
@@ -434,7 +435,7 @@ class SaveGateNodeTest(unittest.TestCase):
         self.assertEqual(result["fillOnly"], [], "只有解析的填空题要能存")
         self.assertEqual(result["proofOnly"], [], "证明题只要解析就能存")
         self.assertEqual(result["withAnswer"], [], "有答案本来就该过")
-        self.assertTrue(result["bothEmpty"], "答案与解析都空仍然要拦")
+        self.assertEqual(result["bothEmpty"], [], "答案与解析都空也允许保存入库")
         self.assertEqual(result["notesChoiceOnly"], ["答案为空，已用解析替代"])
         self.assertEqual(result["notesWithAnswer"], [])
 
