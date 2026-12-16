@@ -275,7 +275,9 @@ class SilentSaveTest(unittest.TestCase):
     def test_01_success_writes_pending_pool(self) -> None:
         self.assertIn("function stashQuietly(index)", JS)
         self.assertIn('hostCall("pending.save_draft"', JS)
-        self.assertIn("documentFor(item, metaFor(item))", JS)
+        self.assertIn(
+            "documentFor(item, metaFor(item), false, null, { allowEmptyAnswer: true })",
+            JS)
 
     def test_02_no_manual_step_left_in_the_success_path(self) -> None:
         start = JS.index("function runSingle(")
