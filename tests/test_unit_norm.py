@@ -533,6 +533,12 @@ class DollarQuantityTest(unittest.TestCase):
         keep = unit_norm.normalize_question({
             "solution": "已知 $m>0$，则长度为 $3m$ 的线段。"})
         self.assertIn("$3m$", keep["solution"])
+        # B-006 Q18 同题多单位：正文裸写 5g 旁有「砝码」作质量证据，也要包成直立单位。
+        plain = unit_norm.normalize_question({
+            "stem": "先将 $5\\mathrm{g}$ 砝码放左盘；(2)如果售货员又将 5g 的砝码放在左盘。"})
+        self.assertIn(r"$5\,\mathrm{g}$ 的砝码", plain["stem"])
+        self.assertNotIn("又将 5g", plain["stem"])
+        self.assertEqual(unit_norm.normalize_question(plain)["stem"], plain["stem"])
 
     def test_67_absorption_is_idempotent(self) -> None:
         for source in ("$3$ cm", "3 km·h⁻¹", "3 N·m", "3立方米", "$3$ 厘米"):

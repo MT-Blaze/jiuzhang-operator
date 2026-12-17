@@ -204,7 +204,10 @@
   var setPluginCatalog = stageCommand.setPluginCatalog;
   // 顶层 portal：不铺蒙版、只借宿主顶层定位（轮廓裁切由 stage_portal.js 负责）。
   var stagePortal = window.JzoStagePortal
-    ? window.JzoStagePortal.create({ replyHost: replyHost }) : null;
+    ? window.JzoStagePortal.create({
+      replyHost: replyHost,
+      notify: function (tab, event, payload) { return stageFrame.notify(tab, event, payload); }
+    }) : null;
   var stageDraft = window.JzoStageDraft.create({
   });
   var loadDraft = stageDraft.loadDraft;

@@ -144,8 +144,8 @@ class FillBlankSlotTest(unittest.TestCase):
         stem = _finalized(REPORTED_Q13)
         self.assertEqual(
             stem,
-            "13. 若关于 $x$ 的不等式 $ax^{2}+bx+c>0$ 的解集是 $(-2,3)$，"
-            "则关于 $x$ 的不等式 $cx^{2}+bx+a>0$ 的解集是\\fillin")
+            "13. 若关于 $x$ 的不等式 $ax^{2}+bx+c\\gt0$ 的解集是 $(-2,3)$，"
+            "则关于 $x$ 的不等式 $cx^{2}+bx+a\\gt0$ 的解集是\\fillin")
         self.assertNotIn("填空题：本题共", stem)
 
     def test_02_pool_q12_bare_formula_gets_a_fillin(self) -> None:
@@ -170,7 +170,7 @@ class FillBlankSlotTest(unittest.TestCase):
     def test_05_solution_and_proof_are_left_alone(self) -> None:
         for kind in ("solution", "proof"):
             with self.subTest(kind=kind):
-                stem = "已知 $a>0$，$b>0$，求证 $a+b\\geqslant 2\\sqrt{ab}$"
+                stem = "已知 $a\\gt0$，$b\\gt0$，求证 $a+b\\geqslant 2\\sqrt{ab}$"
                 self.assertEqual(_finalized(stem, kind), stem)
 
     def test_06_title_only_fill_blank_is_not_given_a_slot(self) -> None:
@@ -192,6 +192,74 @@ class FillBlankSlotTest(unittest.TestCase):
         question_text.finalize_answer_slots(document)
         self.assertEqual(document["type"], "fill_blank")
         self.assertEqual(document["stem"], "12. 答案\\fillin")
+
+    def test_09_solution_explicit_blanks_become_fillin(self) -> None:
+        """B-006 Q19：解答题题干里 MinerU 转义的 \\_\\_\\_\\_ 也是空位，落成 \\fillin。"""
+        stem = ("(2)在三个条件中任选一个,补充在下面问题的\\_\\_\\_\\_中,"
+                "问题:是否存在实数m,使得\\_\\_\\_\\_?")
+        document = {"stem": stem, "type": "solution"}
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(
+            document["stem"],
+            "(2)在三个条件中任选一个,补充在下面问题的\\fillin中,"
+            "问题:是否存在实数m,使得\\fillin?")
+        self.assertEqual(_finalized(document["stem"], "solution"), document["stem"])
+        clean = question_text.clean_recognized_text(stem, "solution", "题干")
+        self.assertEqual(clean["text"], document["stem"])
+        # 没有显性空位的解答题仍然一字不改，也不追加末尾作答位。
+        plain = "已知 $a\\gt0$，$b\\gt0$，求证 $a+b\\geqslant 2\\sqrt{ab}$"
+        self.assertEqual(_finalized(plain, "solution"), plain)
+
+    def test_10_stray_dollar_delimiters_are_repaired(self) -> None:
+        """B-006 Q19 解析：漏开 $ 的「③ 0 < m < 2$」与多出的「$;」要修直。"""
+        broken = (
+            "$① m=0$ 时，$x>1$；\n"
+            "$② m<0$ 时，$x>1$ 或 $x\\lt\\dfrac{2}{m}$ $;\n"
+            "③ 0 < m < 2$ 时， $1 \\lt x \\lt \\dfrac{2}{m}$ $; ④ m = 2$ 时，不等式无解；\n"
+            "$⑤ m > 2$ 时， $\\dfrac{2}{m} \\lt x \\lt 1$ .")
+        fixed = question_text.repair_stray_dollars(broken)
+        self.assertIn("$x\\lt\\dfrac{2}{m}$;", fixed)
+        self.assertIn("$③ 0 < m < 2$ 时， $1 \\lt x \\lt \\dfrac{2}{m}$; $④ m = 2$ 时", fixed)
+        self.assertNotIn("$ $;", fixed)
+        self.assertNotIn(" $;", fixed)
+        self.assertEqual(question_text.repair_stray_dollars(fixed), fixed)
+        doc = {"stem": "已知 $x=1$", "type": "solution", "solution": broken}
+        question_text.finalize_answer_slots(doc)
+        self.assertNotIn("<", doc["solution"])
+        self.assertNotIn(">", doc["solution"])
+        self.assertIn("$③ 0 \\lt m \\lt 2$", doc["solution"])
+        self.assertIn("$⑤ m \\gt 2$", doc["solution"])
+        clean = question_text.clean_recognized_text(broken, "", "解析")
+        self.assertIn("dollar_delimiter", clean["rules"])
+        self.assertEqual(clean["text"], fixed)
+
+    def test_11_option_label_stray_dollar_and_symbol_standard(self) -> None:
+        """B-008 Q9：`, C$ 正确` 漏开 $ 导致整段 $ 错位；比较符统一成 \\lt/\\gt。"""
+        broken = (
+            "对于 $A$，且 $a > 0$，$A$ 错误；\n"
+            "对于 $C$， $a+b+c=a-5a-6a=-10a\\lt0$, C$ 正确;\n"
+            "对于$D$，不等式 $cx^{2} - bx - a \\lt 0$，解得 $x < \\dfrac{1}{3}$ 或 $x > \\dfrac{1}{2}$ ，$D$错误.故选：$BC$")
+        fixed = question_text.repair_stray_dollars(broken)
+        self.assertIn("$C$ 正确;", fixed)
+        self.assertIn("对于$D$，不等式 $cx^{2} - bx - a \\lt 0$", fixed)
+        self.assertEqual(question_text.repair_stray_dollars(fixed), fixed)
+        document = {"stem": "已知 $a > 0$，则\\paren", "type": "single_choice",
+                    "options": [{"key": "A", "content": "$x < 1$"}],
+                    "solution": broken}
+        question_text.finalize_answer_slots(document)
+        self.assertIn("$a \\gt 0$", document["stem"])
+        self.assertEqual(document["options"][0]["content"], "$x \\lt 1$")
+        self.assertIn("$C$ 正确;", document["solution"])
+        self.assertIn("$a \\gt 0$", document["solution"])
+        self.assertIn("$a+b+c=a-5a-6a=-10a\\lt0$", document["solution"])
+        self.assertIn("$x \\lt \\dfrac{1}{3}$", document["solution"])
+        self.assertIn("$x \\gt \\dfrac{1}{2}$", document["solution"])
+        self.assertNotIn(">", document["solution"])
+        self.assertNotIn("<", document["solution"])
+        again = dict(document)
+        question_text.finalize_answer_slots(again)
+        self.assertEqual(again["stem"], document["stem"])
+        self.assertEqual(again["solution"], document["solution"])
 
 
 class _NeedsPlugin(unittest.TestCase):

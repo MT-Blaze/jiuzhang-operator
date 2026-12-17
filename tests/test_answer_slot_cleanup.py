@@ -84,22 +84,23 @@ class AnswerSlotTest(unittest.TestCase):
 class TrailingSlotDedupeTest(unittest.TestCase):
     r"""原卷手绘空位 ``(\qquad)`` 与补写的 ``\paren`` 是同一个作答位。
 
-    末尾只留一个：已有手绘空位不再补 ``\paren``，重复的收敛成一个；
-    括号里有内容（``(1,2)``）属于题面，不算作答位、原样保留。
+    归一化统一落成 ``\paren``：重复写出的收敛成一个，只替换括号本体，
+    后面的公式定界符与句读留在原位；括号里有内容（``(1,2)``）属于题面、
+    不算作答位、原样保留。
     """
 
-    def test_blank_paren_at_end_is_not_doubled(self) -> None:
+    def test_blank_paren_at_end_normalizes_to_paren(self) -> None:
         cases = [
-            (r"则 $m = (\qquad)$", r"则 $m = (\qquad)$"),
-            (r"则 $m = (\qquad)$\paren", r"则 $m = (\qquad)$"),
-            (r"则 $m = (\qquad)(\qquad)$", r"则 $m = (\qquad)$"),
-            (r"则 $m = (\quad)$\paren\paren", r"则 $m = (\quad)$"),
+            (r"则 $m = (\qquad)$", r"则 $m = \paren$"),
+            (r"则 $m = (\qquad)$\paren", r"则 $m = \paren$"),
+            (r"则 $m = (\qquad)(\qquad)$", r"则 $m = \paren$"),
+            (r"则 $m = (\quad)$\paren\paren", r"则 $m = \paren$"),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
                 out = question_text.clean_answer_slot(source, "single_choice")
                 self.assertEqual(out["text"], expected)
-                self.assertNotIn("\\paren", out["text"])
+                self.assertEqual(out["text"].count("\\paren"), 1)
                 again = question_text.clean_answer_slot(out["text"], "single_choice")
                 self.assertEqual(again["text"], out["text"])
                 self.assertFalse(again["changed"])
@@ -107,23 +108,23 @@ class TrailingSlotDedupeTest(unittest.TestCase):
     def test_duplicate_with_space_between_is_idempotent(self) -> None:
         out = question_text.clean_answer_slot(
             r"则 $m = (\qquad)$ \paren", "single_choice")
-        self.assertEqual(out["text"], r"则 $m = (\qquad)$")
+        self.assertEqual(out["text"], r"则 $m = \paren$")
         again = question_text.clean_answer_slot(out["text"], "single_choice")
         self.assertEqual(again["text"], out["text"])
         self.assertFalse(again["changed"])
 
     def test_punctuation_and_leftright_forms_are_recognized(self) -> None:
         cases = [
-            r"则 $m = (\qquad)$。",
-            r"则 $m = （\qquad）",
-            r"则 $m = \left(\qquad\right)$",
-            r"则 $m = (\hspace{2em})$,",
+            (r"则 $m = (\qquad)$。", r"则 $m = \paren$。"),
+            (r"则 $m = （\qquad）", r"则 $m = \paren"),
+            (r"则 $m = \left(\qquad\right)$", r"则 $m = \paren$"),
+            (r"则 $m = (\hspace{2em})$,", r"则 $m = \paren$,"),
         ]
-        for source in cases:
+        for source, expected in cases:
             with self.subTest(source=source):
                 out = question_text.clean_answer_slot(source, "single_choice")
-                self.assertEqual(out["text"], source)
-                self.assertFalse(out["changed"])
+                self.assertEqual(out["text"], expected)
+                self.assertTrue(out["changed"])
 
     def test_content_paren_is_a_stem_part_not_a_slot(self) -> None:
         for source in (r"则 $m = (1,2)$", r"则 $m = \left(1,2\right)$",
@@ -190,16 +191,16 @@ class TrailingImageSlotTest(unittest.TestCase):
         again = question_text.finalize_answer_slots(dict(out))
         self.assertEqual(again["stem"], out["stem"])
 
-    def test_without_image_keeps_hand_slot(self) -> None:
-        """没图块时老口径不变：手绘空括号就是作答位，不再补 \\paren。"""
+    def test_without_image_normalizes_hand_slot(self) -> None:
+        """没图块时手绘空括号同样归一成 \\paren，不再原样留着 (\\quad)。"""
         for kind in ("single_choice", "multiple_choice"):
             with self.subTest(kind=kind):
                 out = question_text.clean_answer_slot(
                     r"则 $m = (\quad)$", kind)
-                self.assertEqual(out["text"], r"则 $m = (\quad)$")
+                self.assertEqual(out["text"], r"则 $m = \paren$")
                 document = {"type": kind, "stem": r"则 $m = (\quad)$"}
                 self.assertEqual(question_text.finalize_answer_slots(document)["stem"],
-                                 r"则 $m = (\quad)$")
+                                 r"则 $m = \paren$")
 
     def test_solution_image_is_not_given_a_slot(self) -> None:
         document = {"type": "solution", "stem": "如图\n\n![](/static/pending/a.png)"}

@@ -53,7 +53,11 @@
         var fileUrl = typeof entry.data_url === "string" ? entry.data_url : "";
         if (!fileName || !fileUrl) continue;
         if (fileUrl.length > 48 * 1024 * 1024) continue;
-        prepared.push({ name: fileName, data_url: fileUrl, meta: plainObject(entry.meta) });
+        // 源文件时间（毫秒）必须透传给底座：文件名没写月份时靠它兜底填月份。
+        var fileMtime = Number(entry.file_mtime);
+        if (!isFinite(fileMtime) || fileMtime <= 0) fileMtime = 0;
+        prepared.push({ name: fileName, data_url: fileUrl,
+          file_mtime: fileMtime, meta: plainObject(entry.meta) });
       }
       if (!prepared.length) {
         replyHost(tab, message, false, { code: "BAD_REQUEST", message: "没有可解析的文件" });

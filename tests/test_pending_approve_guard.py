@@ -157,6 +157,26 @@ class ApprovePlaceholderGuardTest(unittest.TestCase):
         self.assertEqual(self._pending_count(), 0)
         self.assertEqual(self._bank_count(), 1)
 
+    def test_05_approve_all_runs_in_background_and_reports_progress(self) -> None:
+        """整批保存一次调用交给后台线程；逐题入库不阻塞请求，结果状态可查。"""
+        batch_id = self.service.create_batch(source_name="整批后台保存回归.docx")["batch_id"]
+        for document in (_doc(),
+                         _doc(stem="整批后台保存第二题：求 $x^2-1=0$ 的正根（　　）。")):
+            self.service.save_draft([{"question": document}], batch_id=batch_id)
+        started = self.service.start_approve_all(batch_id, PLUGIN_ID)
+        self.assertEqual(started["batch_id"], batch_id)
+        self.assertIn(started["status"], ("running", "done"))
+        self.assertEqual(started["total"], 2)
+        deadline = time.monotonic() + 20.0
+        job = started
+        while job["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            job = self.service.approve_job_status(batch_id)
+        self.assertEqual(job["status"], "done")
+        self.assertEqual((job["stored"], job["failed"], job["done"]), (2, 0, 2))
+        self.assertEqual(self._pending_count(), 0)
+        self.assertEqual(self._bank_count(), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

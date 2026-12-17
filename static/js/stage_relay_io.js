@@ -247,6 +247,7 @@
     }
 
     if (method === "pending.save_draft" || method === "pending.approve"
+        || method === "pending.approve_all" || method === "pending.approve_all_status"
         || method === "pending.delete" || method === "pending.delete_batch"
         || method === "pending.purge_duplicates" || method === "pending.set_pages"
         || method === "pending.exam_force") {
@@ -307,6 +308,33 @@
           body: JSON.stringify({})
         }).then(function (result) {
           emitPendingUpdated("exam_force", [], result);
+          done(result);
+        }, fail);
+        return true;
+      }
+      if (method === "pending.approve_all_status") {
+        var jobBatchId = textValue(payload, "batch_id", 40);
+        if (!/^B-\d{3,}$/.test(jobBatchId)) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "批次编号不合法" });
+          return true;
+        }
+        fetchJson("/api/pending/batches/" + encodeURIComponent(jobBatchId)
+          + "/approve-all/status").then(done, fail);
+        return true;
+      }
+      if (method === "pending.approve_all") {
+        // 整批后台入库：一次调用起后端线程，立刻回进度快照；前端随即退出审核面，
+        // 不逐题触发 system.pending_updated，画布不再「存一刀闪一下」，也不撞限流。
+        var allBatchId = textValue(payload, "batch_id", 40);
+        if (!/^B-\d{3,}$/.test(allBatchId)) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "批次编号不合法" });
+          return true;
+        }
+        withWriteToken("/api/pending/batches/" + encodeURIComponent(allBatchId) + "/approve-all", {
+          method: "POST",
+          headers: jsonHeaders,
+          body: JSON.stringify({ engine: payload.engine === true })
+        }).then(function (result) {
           done(result);
         }, fail);
         return true;

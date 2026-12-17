@@ -57,6 +57,7 @@ DOUBLED = re.compile(
 # 真实病题（B-002 第 3 题，2026-12-08 21:49 落库那份）的题干收尾。
 BROKEN_STEM = ("若函数 $f(x) = \\begin{cases} x^{2}, & x \\leqslant 0 \\\\ "
                "x + \\dfrac{2}{x} - 5, & x > 0 \\end{cases}$ ，则 $f[f(-1)] = (\\quad)$")
+CLEAN_STEM = BROKEN_STEM.replace("(\\quad)", "\\paren")
 
 
 def _options(count: int = 4) -> list[dict]:
@@ -83,12 +84,12 @@ class FinalizeUnitTest(unittest.TestCase):
     def test_01_collapses_the_reported_shape(self) -> None:
         document = _broken()
         self.assertIs(question_text.finalize_answer_slots(document), document)
-        self.assertEqual(document["stem"], BROKEN_STEM)
-        self.assertNotIn("\\paren", document["stem"])
+        self.assertEqual(document["stem"], CLEAN_STEM)
+        self.assertEqual(document["stem"].count("\\paren"), 1)
         self.assertIsNone(DOUBLED.search(document["stem"]))
 
     def test_02_already_clean_document_is_byte_identical(self) -> None:
-        for stem in (BROKEN_STEM, "已知 $x^2=1$，则 $x = \\paren$",
+        for stem in (CLEAN_STEM, "已知 $x^2=1$，则 $x = \\paren$",
                      "则 $m = (1,2)$", "方程的解是 \\fillin"):
             with self.subTest(stem=stem):
                 document = {"stem": stem, "type": "single_choice"}
@@ -198,7 +199,7 @@ class FourEntrancesTest(unittest.TestCase):
     def _assert_collapsed(self, pending_id: str, label: str) -> str:
         stem = self._stored(pending_id)["stem"]
         self.assertIsNone(DOUBLED.search(stem), "%s 落库后仍重复：%s" % (label, stem[-40:]))
-        self.assertEqual(stem, BROKEN_STEM, "%s 落库后应只剩手绘空括号" % label)
+        self.assertEqual(stem, CLEAN_STEM, "%s 落库后应只剩一个 \\paren" % label)
         return stem
 
     def test_01_manual_save_collapses_before_write(self) -> None:
@@ -364,13 +365,13 @@ class ExamSourceNodeTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         marker = completed.stdout.index("RESULT:")
         result = json.loads(completed.stdout[marker + len("RESULT:"):])
-        self.assertEqual(result["hand"], "若函数 $f(x) = x$ ，则 $f[f(-1)] = (\\quad)$",
-                         "末尾手绘空括号就是作答位，不许再补 \\paren")
+        self.assertEqual(result["hand"], "若函数 $f(x) = x$ ，则 $f[f(-1)] = \\paren$",
+                         "末尾手绘空括号归一成 \\paren")
         self.assertTrue(result["handIdem"], "同一个题干连跑两次必须不变")
-        self.assertEqual(result["doubled"], "若函数 $f(x) = x$ ，则 $f[f(-1)] = (\\quad)$",
-                         "手绘空括号 + \\paren 是同一个作答位，留手绘那个")
-        self.assertEqual(result["qquad"], "则 $m = (\\qquad)$")
-        self.assertEqual(result["leftright"], "则 $m = \\left(\\quad\\right)$")
+        self.assertEqual(result["doubled"], "若函数 $f(x) = x$ ，则 $f[f(-1)] = \\paren$",
+                         "手绘空括号 + \\paren 收敛成一个 \\paren")
+        self.assertEqual(result["qquad"], "则 $m = \\paren$")
+        self.assertEqual(result["leftright"], "则 $m = \\paren$")
         self.assertEqual(result["empty"], "则 $m = \\paren", "真正空的括号仍走老口径")
         self.assertEqual(result["img"], "则 $m = $\\paren\n\n![](/static/pending/a.jpg)",
                          "末尾图块：手绘空括号让位，只留一个 \\paren，图块独占一行")

@@ -42,6 +42,7 @@ __all__ = [
     "find_blanks",
     "count_blanks",
     "collapse_trailing_slots",
+    "replace_trailing_slot",
     "strip_trailing_hand_slots",
     "trailing_filled_paren",
     "remove",
@@ -112,6 +113,7 @@ _TRAILING_SLOT = rf"{_SLOT_OPEN}(?:{_BLANK_UNIT})*{_SLOT_CLOSE}"
 _TAIL_GAP = r"[$ \t\u3000\xa0。．.；;：:！!？?…，,、]+"
 _TAIL_PIECE = re.compile(
     rf"(?P<slot>{_TRAILING_SLOT})|(?P<token>{PAREN_TOKEN})|(?P<gap>{_TAIL_GAP})")
+_TRAILING_SLOT_RE = re.compile(_TRAILING_SLOT)
 # 末尾「带内容的括号」：`(1,2)` 是题面的一部分，不是作答位，但占住了末尾位置。
 _STRIP_TAIL_GAP = re.compile(rf"{_TAIL_GAP}\Z")
 _TAIL_FILLED_PAREN = re.compile(
@@ -257,6 +259,22 @@ def collapse_trailing_slots(text: object) -> tuple[str, TrailingSlot | None]:
             copied = match.end()
     out.append(source[copied:])
     return "".join(out), TrailingSlot(kind, keep.start(), len(slots))
+
+
+def replace_trailing_slot(text: object, slot: TrailingSlot | None,
+                          replacement: str = PAREN) -> str:
+    """把 ``collapse_trailing_slots`` 保留下来的那个作答位替换成 ``replacement``。
+
+    选择题收口用：结果统一落成 ``\\paren``，但只替换括号本体，后面的
+    公式定界符 ``$`` 与句读留在原位。``slot`` 为空或位置对不上时原样返回。
+    """
+    source = str(text or "")
+    if slot is None:
+        return source
+    match = _TRAILING_SLOT_RE.match(source, slot.start)
+    if match is None:
+        return source
+    return source[:slot.start] + replacement + source[match.end():]
 
 
 def trailing_filled_paren(text: object) -> int:

@@ -6,9 +6,9 @@
   ``ui_illustration.js``（整块可下架，不污染三栏与切图台）；
 - 画板复用切图台底层（取图 / 坐标 / 裁像素），拖框后**保留选框**，
   双击才确认，Esc 取消；确认上传仍走宿主 ``asset.upload``；
-- 插入遵守格式宪法：题干/解析 = ``\\vspace{1ex}`` + ``\\begin{center}`` 环境；
-  ``\\item`` 选项 = 纯 ``\\includegraphics[width=0.2\\textwidth]{...}``，
-  绝不补 ``\\\\``，也不补 ``A.`` 之类的前缀；
+- 插入与识题/回填配图同一套写法：题干/解析/选项一律写 Markdown 图片引用
+  ``![]({uri})``，渲染、删除、组卷打印走同一条 Markdown 配图链路，
+  不再另造 ``\\vspace`` / ``\\begin{center}`` / ``\\includegraphics`` 排版壳；
 - 落点来自源码 textarea / 卡片输入框最后一次光标，点按钮不丢位置。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_illustration``
@@ -136,20 +136,20 @@ class IllustrationBoardTest(unittest.TestCase):
 
 
 class IllustrationInsertTest(unittest.TestCase):
-    def test_01_centered_environment_for_stem_and_solution(self) -> None:
-        body = function_body("centeredSnippet")
-        self.assertIn(r'"\\vspace{1ex}\n\\begin{center}\n"', body)
-        self.assertIn(r'"\\includegraphics[width=" + CENTER_WIDTH', body)
-        self.assertIn(r'"\\end{center}\n"', body)
+    def test_01_snippet_is_markdown_image_same_as_backfill(self) -> None:
+        body = function_body("imageSnippet")
+        self.assertIn(r'"\n![](" + uri + ")\n"', body,
+                      "添加配图必须写与识题/回填相同的 Markdown 图片引用")
+        self.assertNotIn("includegraphics", JS, "不再另造 LaTeX 配图壳")
+        self.assertNotIn("vspace", JS)
+        self.assertNotIn("\\\\begin{center}", JS)
 
-    def test_02_option_snippet_is_pure_graphics(self) -> None:
-        body = function_body("optionSnippet")
-        self.assertIn(r'"\\includegraphics[width=" + OPTION_WIDTH', body)
-        self.assertIn('OPTION_WIDTH = "0.2\\\\textwidth"', JS)
-        # 运行时绝不允许出现 LaTeX 换行（源码里会写成四个反斜杠）
-        self.assertNotIn("\\\\\\\\", body, "选项里绝不能补 \\\\")
-        self.assertNotIn("A.", body, "选项字母由 \\item 自己长，不许前缀 A.")
-        self.assertNotIn("\\\\item", body)
+    def test_02_one_snippet_for_stem_and_option(self) -> None:
+        body = function_body("insertAsset")
+        self.assertIn("var snippet = imageSnippet(uri);", body,
+                      "题干/解析/选项共用同一个配图写法，不按 context 分两套")
+        self.assertNotIn("optionSnippet", JS)
+        self.assertNotIn("centeredSnippet", JS)
 
     def test_03_choices_environment_counts_as_option(self) -> None:
         body = function_body("sourceContext")
@@ -162,7 +162,38 @@ class IllustrationInsertTest(unittest.TestCase):
         self.assertIn('info.field === "source"', body)
         self.assertIn("onSourceInput(info.index, next.text)", body)
         self.assertIn("onBoxInput(info.index, info.field, info.pos, next.text)", body)
-        self.assertIn('info.field === "choice" ? "choice" : "body"', body)
+        self.assertIn("targetLabel(targetKind)", body)
+
+    def test_06_no_caret_asks_teacher_to_pick_position_first(self) -> None:
+        # 没在字段里落过光标时不许替老师默认插到题干末尾，先请他点选插入位置。
+        self.assertNotIn("fallbackCaret", JS)
+        usable = function_body("usableCaret")
+        self.assertIn("return null", usable)
+        self.assertNotIn("fallbackCaret", usable)
+        board = function_body("openBoard")
+        self.assertIn("usableCaret()", board)
+        self.assertIn("dockWarn(", board)
+        self.assertNotIn("openWith(", board.split("dockWarn(")[0])
+        for_card = function_body("openBoardFor")
+        self.assertIn("usableCaret()", for_card)
+        self.assertIn("Number(info.index) !== at", for_card)
+        self.assertIn("dockWarn(", for_card)
+
+    def test_07_target_kind_decides_source_image(self) -> None:
+        target = function_body("insertionTarget")
+        self.assertIn('field === "choice"', target)
+        self.assertIn('"stem"', target)
+        self.assertIn('"solution"', target)
+        self.assertIn("ranges.solution", target)
+        self.assertIn("sourceContext(", target)
+        sources = function_body("illustrationSources")
+        self.assertIn('targetKind === "solution"', sources)
+        self.assertIn("solutionPageSources()", sources)
+        self.assertIn("itemImage(item)", sources)
+        pages = function_body("solutionPageSources")
+        self.assertIn("route.answer_pages", pages)
+        self.assertIn("state.pageImages", pages)
+        self.assertIn("safeAssetUri(", pages)
 
     def test_05_caret_is_remembered_before_the_button_click(self) -> None:
         body = function_body("trackEvents")

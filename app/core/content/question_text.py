@@ -340,6 +340,11 @@ def _choice_slot(text: str, multi: bool) -> str:
     text, tail = blank_slots.collapse_trailing_slots(text)
     text = text.rstrip()
     hand_slot = tail is not None and tail.kind == blank_slots.KIND_SLOT_PAREN
+    if hand_slot:
+        # 原卷手绘空括号（(\quad) 一族）与 \paren 是同一个作答位的两种写法：
+        # 归一化统一落成 \paren 命令，只替换括号本体，保留后面的 $ 与句读。
+        text = blank_slots.replace_trailing_slot(text, tail, PAREN)
+        hand_slot = False
     # 末尾括号里已经有内容（`(1,2)`）：那是题面，不是作答位，不再往后堆 `\paren`。
     filled_at = blank_slots.trailing_filled_paren(text)
     kept = [False]
@@ -405,7 +410,18 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
             core, _slot = blank_slots.collapse_trailing_slots(core)
             cleaned = _join_trailing_image_blocks(core, image_blocks)
         else:
-            cleaned, _slot = blank_slots.collapse_trailing_slots(cleaned)
+            cleaned, slot = blank_slots.collapse_trailing_slots(cleaned)
+            if kind in ("single_choice", "multiple_choice") \
+                    and slot is not None \
+                    and slot.kind == blank_slots.KIND_SLOT_PAREN:
+                # 手绘空括号（(\quad) / (\qquad)）落库前统一落成 \paren。
+                cleaned = blank_slots.replace_trailing_slot(cleaned, slot, PAREN)
+        if kind in ("solution", "proof"):
+            # 解答/证明题只在卷面确实写了显性空位（\fillin / 下划线 / MinerU
+            # 转义的 \_\_\_\_ 等）时归一成 \fillin；不替老师追加末尾作答位。
+            rewritten, _blank_warnings = blank_slots.rewrite(
+                cleaned, blank_slots.CONTEXT_KINDS)
+            cleaned = rewritten
         if kind == "fill_blank" and not head_only:
             # 填空题的作答横线可能整根丢掉（识别把 ______ 甩到下一题块）。
             # 题干里一个作答位都没有才补一个 \fillin；已有 \fillin / \paren /
@@ -416,8 +432,22 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
                     and "\\fillin" not in cleaned
                     and not blank_slots.count_blanks(cleaned)):
                 cleaned = _append_fillin(cleaned)
+        cleaned = standardize_math_symbols(repair_stray_dollars(cleaned))
         if cleaned != stem:
             document["stem"] = cleaned
+    solution = document.get("solution")
+    if isinstance(solution, str) and solution:
+        repaired = standardize_math_symbols(repair_stray_dollars(solution))
+        if repaired != solution:
+            document["solution"] = repaired
+    options = document.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if isinstance(option, dict) and isinstance(option.get("content"), str):
+                content = standardize_math_symbols(
+                    repair_stray_dollars(option["content"]))
+                if content != option["content"]:
+                    option["content"] = content
     return document
 
 
@@ -435,6 +465,10 @@ def clean_answer_slot(text: Any, kind: Any) -> dict[str, Any]:
         out = _choice_slot(text, kind == "multiple_choice")
     elif kind == "fill_blank":
         out, warnings = _blank_slot(text)
+    elif kind in ("solution", "proof"):
+        # 解答/证明题卷面也可能带空位（如「补充在下面问题的 \_\_\_\_ 中」），
+        # 显性空位统一落成 \fillin，但不追加末尾作答位。
+        out, warnings = blank_slots.rewrite(text, blank_slots.CONTEXT_KINDS)
     else:
         out = text
     return {"text": out, "changed": out != text,
@@ -569,6 +603,59 @@ def break_solution_sentences(text: Any) -> dict[str, Any]:
             "rules": ["solution_break"] if out != text else []}
 
 
+# OCR 把行内公式定界符 $ 写错位的两类残渣：
+#   · 闭合公式后多出一个孤零零的 `$;`（`…\dfrac{2}{m}$ $;` → `…\dfrac{2}{m}$;`）；
+#   · 行首或子问标号/选项字母前漏了开定界符（`③ 0 < m < 2$ 时`、`；④ m = 2$ 时`、
+#     `，C$ 正确` → `，$C$ 正确`）。
+# 只在形状明确时动手，正常公式一字不改；幂等。
+_STRAY_CLOSE_DOLLAR = re.compile(r"(?<!\$)\$[ \t　]*(?<!\$)\$(?=[;；,，.。、])")
+_LINE_MISSING_OPEN = re.compile(r"^([ \t]*)([^一-鿿$\n]+)\$")
+_CIRCLED_LABEL = "①-⑳"
+_LABEL_MISSING_OPEN = re.compile(
+    r"([;；,，、])[ \t]*(?:"
+    r"([" + _CIRCLED_LABEL + r"])([^一-鿿$\n]*[^\s一-鿿$\n][^一-鿿$\n]*)\$"
+    r"|([A-H])\$(?![A-Za-z0-9\\]))")
+_MATHISH_PREFIX = re.compile(r"[=<>≤≥≠+\-−*/^_\\]")
+
+
+def repair_stray_dollars(text: Any) -> str:
+    r"""修补 OCR 错位的行内公式 ``$`` 定界符（幂等，纯函数）。"""
+    if not isinstance(text, str) or "$" not in text:
+        return text if isinstance(text, str) else ""
+    out = _STRAY_CLOSE_DOLLAR.sub("$", text)
+    lines: list[str] = []
+    for line in out.split("\n"):
+        match = _LINE_MISSING_OPEN.match(line)
+        if match:
+            prefix = match.group(2)
+            if (not re.search(r"[一-鿿]", prefix)
+                    and (_MATHISH_PREFIX.search(prefix)
+                         or re.match(r"^[ \t]*[" + _CIRCLED_LABEL + r"]", line))):
+                lead = match.group(1)
+                line = lead + "$" + line[len(lead):]
+        lines.append(line)
+    out = "\n".join(lines)
+
+    def reopen_label(match: re.Match[str]) -> str:
+        if match.group(2) is not None:
+            return "%s $%s%s$" % (match.group(1), match.group(2), match.group(3))
+        return "%s $%s$" % (match.group(1), match.group(4))
+
+    return _LABEL_MISSING_OPEN.sub(reopen_label, out)
+
+
+def standardize_math_symbols(text: Any) -> str:
+    """按唯一写法字典把数学段内的比较/等价记号收敛到标准命令写法。
+
+    ``<``/``>`` → ``\\lt``/``\\gt``、``\\le``/``≤`` → ``\\leqslant``、
+    ``\\ge``/``≥`` → ``\\geqslant``、``\\frac`` → ``\\dfrac``；段外正文一个字不动。
+    幂等；字典库不可用时退回冻结静态表。
+    """
+    if not isinstance(text, str) or not text:
+        return text if isinstance(text, str) else ""
+    return latex_style_dict.clean_for_write(text)["text"]
+
+
 def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[str, Any]:
     """识别回填的统一出口：记号 → 折行 → 作答位，一次交代改了哪几类。
 
@@ -587,6 +674,10 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
     if promoted != text:
         rules.append("cfrac")
         text = promoted
+    dollars = repair_stray_dollars(text)
+    if dollars != text:
+        rules.append("dollar_delimiter")
+        text = dollars
     families = notation_norm.normalize(text)
     if families != text:
         rules.append("notation")

@@ -112,7 +112,7 @@ class EditorTableRenderTest(unittest.TestCase):
                     cells: host.querySelectorAll('table.ed-table td').length,
                     math: [...host.querySelectorAll('.ed-math')].map((n) => n.textContent),
                     cellMath: host.querySelectorAll('table.ed-table .ed-math').length,
-                    firstCell: (host.querySelector('table.ed-table th') || {textContent: ''}).textContent,
+                    firstCell: (host.querySelector('table.ed-table td') || {textContent: ''}).textContent,
                     text: host.innerText,
                     innerHTML: host.innerHTML,
                   };
@@ -126,9 +126,9 @@ class EditorTableRenderTest(unittest.TestCase):
         tabular = tables.convert_tables(TABLE_HTML)
         row = self.render(tabular)
         self.assertEqual(row["tables"], 1, "tabular 必须画成 table.ed-table")
-        self.assertEqual(row["rows"], 2, "表头 + 一行数据共两行")
-        self.assertEqual(row["heads"], 2, "首行两格走 th")
-        self.assertEqual(row["cells"], 2, "数据行两格走 td")
+        self.assertEqual(row["rows"], 2, "两行数据共两行")
+        self.assertEqual(row["heads"], 0, "tabular 没有表头语义，首行不许自动走 th 加粗")
+        self.assertEqual(row["cells"], 4, "两行四格全部走 td")
         self.assertEqual(len(row["math"]), 2, "两个单元格公式都要进 .ed-math")
         self.assertIn("分组", row["text"])
         self.assertIn("12", row["text"])
@@ -137,7 +137,7 @@ class EditorTableRenderTest(unittest.TestCase):
         tabular = tables.convert_tables(TABLE_MARKDOWN)
         row = self.render(tabular)
         self.assertEqual((row["tables"], row["rows"], row["heads"], row["cells"]),
-                         (1, 2, 2, 2))
+                         (1, 2, 0, 4))
         self.assertEqual(len(row["math"]), 2)
         self.assertIn("12", row["text"])
         self.assertNotIn("| ---", row["text"])
@@ -173,9 +173,9 @@ class EditorTableRenderTest(unittest.TestCase):
         self.assertIn("{|c|c|}", tabular, "样本必须带列定义，否则用例验不到病灶")
         row = self.render(tabular)
         self.assertEqual(row["tables"], 1, "选项里的 tabular 必须画成 table.ed-table")
-        self.assertEqual(row["rows"], 2, "表头 + 一行数据共两行")
-        self.assertEqual(row["heads"], 2, "首行两格走 th")
-        self.assertEqual(row["cells"], 2, "数据行两格走 td")
+        self.assertEqual(row["rows"], 2, "两行数据共两行")
+        self.assertEqual(row["heads"], 0, "tabular 没有表头语义，首行不许自动走 th 加粗")
+        self.assertEqual(row["cells"], 4, "两行四格全部走 td")
         self.assertNotIn("{|c|c|}", row["firstCell"], "列定义不许粘在首格文字前面")
         self.assertNotIn("tabular", row["firstCell"], "tabular 源码不许进首格")
         self.assertEqual(row["firstCell"].strip(), "分组", "首行首格只该剩真实内容")

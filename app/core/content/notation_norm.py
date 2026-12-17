@@ -344,15 +344,18 @@ _PARTIAL = re.compile(r"\\partial(?![A-Za-z])")
 _ACCENT_NAMES = r"widetilde|tilde|check|breve"
 _ACCENT_HEAD = re.compile(r"\\(" + _ACCENT_NAMES + r")\s*$")
 # 补集被渲染成字母/花体：\check{\mathrm{o}}、\check{\mathrm O}、\check{o}、
-# \check Q；MinerU 还会把 ∁ 读成花体 \tilde{\mathfrak{Q}} / \tilde{\mathfrak{O}}。
-# 大写 C 同属「字面 O/Q/C」一档，仍受集合语境/操作数门控，不裸改。
+# \check Q；MinerU 还会把 ∁ 读成花体 \tilde{\mathfrak{Q}} / \tilde{\mathfrak{O}}，
+# 以及希腊字母 \tilde{\alpha}_U / \check{\alpha}_U（B-017 第 1 题、B-021 实测）。
+# 大写 C 与 \alpha 同属「字面字母」一档，仍受集合语境/操作数门控，不裸改。
+_COMPLEMENT_GLYPH = r"(?:[oOQC]|\\alpha(?![A-Za-z]))"
 _ACCENT_COMPLEMENT = re.compile(
     r"\\(?P<accent>" + _ACCENT_NAMES + r")\s*"
     r"(?:"
     r"\{\s*(?:\\(?:mathrm|mathbf|mathsf|text|mathfrak)\s*"
-    r"(?:\{\s*(?P<wrapped>[oOQC])\s*\}|(?P<wrapped_bare>[oOQC])(?![A-Za-z]))"
-    r"|(?P<plain>[oOQC]))\s*\}"
-    r"|(?P<bare>[oOQC])(?![A-Za-z])"
+    r"(?:\{\s*(?P<wrapped>" + _COMPLEMENT_GLYPH + r")\s*\}"
+    r"|(?P<wrapped_bare>" + _COMPLEMENT_GLYPH + r")(?![A-Za-z]))"
+    r"|(?P<plain>" + _COMPLEMENT_GLYPH + r"))\s*\}"
+    r"|(?P<bare>" + _COMPLEMENT_GLYPH + r")(?![A-Za-z])"
     r")"
 )
 # 已经写明 \complement 却多套一层波浪/短音装饰：\tilde{\complement}、
@@ -382,6 +385,41 @@ _ACCENT_OPERAND = re.compile(
     r"\s*(?:\(|\\left\s*\(|\\\{|\\left\s*\\\{|\\complement"
     r"|[A-Z]|\\math(?:bf|rm|bb)\s*\{\s*[A-Z]\s*\})",
 )
+# ── 补集 OCR 残渣（B-011 第 9 题）：∁ 被认成疒部汉字塞进 \text{}，或者 ∁ 整个丢了，
+# 只剩下标/全集字母孤零零留在括号或等号后：
+#   (\text{痌} A)          → (\complement_{U} A)
+#   (\text{痧}N)          → (\complement_{U} N)
+#   (\text{痌} N) ∪ (U M) → (\complement_{U} N) \cup (\complement_{U} M)
+#   \left(_{U}M\right)    → \left(\complement_{U}M\right)
+#   =_{U}M                → =\complement_{U}M
+# 只在集合运算语境里动，且其后必须紧跟集合操作数；\text{或} / \text{且} 这类
+# 正常文字组不在字形白名单里，绝不误伤。
+_OCR_COMPLEMENT_CHARS = "痌痠痧癥"
+_TEXT_COMPLEMENT = re.compile(
+    r"\\text\s*\{\s*(?P<char>[" + _OCR_COMPLEMENT_CHARS + r"])\s*\}"
+)
+_ORPHAN_COMPLEMENT = re.compile(
+    r"(?P<lead>[(=]|\\left\s*\()\s*(?:"
+    r"_\s*(?:\{\s*(?P<sub_braced>[A-Z])\s*\}|\s*(?P<sub_plain>[A-Z]))"
+    r"|(?P<bare_sub>U))(?=\s*(?:[A-Z]|\\left\b))"
+)
+_EXISTING_COMPLEMENT_SUB = re.compile(
+    r"\\complement\s*_\s*(?:\{\s*([A-Z])\s*\}|\s*([A-Z]))"
+)
+
+
+def _missing_complement_subscript(segment: str) -> str:
+    """同段里已有补集下标（含缺底残渣）时借来给无下标的 \\text{痌} 兜底。"""
+    found: set[str] = set()
+    for match in _EXISTING_COMPLEMENT_SUB.finditer(segment):
+        found.add(match.group(1) or match.group(2) or "")
+    for match in _ORPHAN_COMPLEMENT.finditer(segment):
+        sub = match.group("sub_braced") or match.group("sub_plain") or match.group("bare_sub")
+        if sub:
+            found.add(sub)
+    found.discard("")
+    return next(iter(found)) if len(found) == 1 else ""
+
 
 
 def _escaped(text: str, index: int) -> bool:
@@ -502,11 +540,41 @@ def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
     """
     has_accent = _ACCENT_COMPLEMENT.search(segment) is not None
     has_accent_cmd = _ACCENT_COMPLEMENT_CMD.search(segment) is not None
-    if "\\partial" not in segment and not has_accent and not has_accent_cmd:
+    has_text_ocr = _TEXT_COMPLEMENT.search(segment) is not None
+    has_orphan = _ORPHAN_COMPLEMENT.search(segment) is not None
+    if ("\\partial" not in segment and not has_accent and not has_accent_cmd
+            and not has_text_ocr and not has_orphan):
         return segment, False
     protected = _protected_spans(segment)
     context = context or _SET_CONTEXT.search(segment) is not None
     edits: list[tuple[int, int, str]] = []
+    # ③ 补集被 OCR 成疒部汉字塞进 \text{}：只在集合语境、且紧跟集合操作数时改；
+    #    下标缺失时从同段已有补集下标借（如 (\text{痌} A)\cap (_U B) → U）。
+    if context and has_text_ocr:
+        inferred = _missing_complement_subscript(segment)
+        for match in _TEXT_COMPLEMENT.finditer(segment):
+            subscript = _read_subscript(segment, match.end())
+            if subscript is None:
+                content, end = None, match.end()
+            else:
+                content, end = subscript
+            if not (_SET_OPERAND.match(segment, end)
+                    or _ACCENT_OPERAND.match(segment, end)):
+                continue
+            sub = (content or "").strip() or inferred
+            replacement = "\\complement" + ("_{" + sub + "}" if sub else "")
+            edits.append((match.start(), end, replacement))
+    # ④ ∁ 本体丢了，只剩 `(_U B)` / `(U M)` / `=_{U}M` 这类残渣：补回 \complement_{U}。
+    if context and has_orphan:
+        for match in _ORPHAN_COMPLEMENT.finditer(segment):
+            if _overlaps(match.start(), match.end(), protected):
+                continue
+            sub = (match.group("sub_braced") or match.group("sub_plain")
+                   or match.group("bare_sub") or "").strip()
+            if not sub:
+                continue
+            replacement = match.group("lead") + "\\complement_{" + sub + "}"
+            edits.append((match.start(), match.end(), replacement))
     # ① 已经写明 \complement 的装饰噪声：去掉装饰，下标原样搬到 \complement。
     if has_accent_cmd:
         for match in _ACCENT_COMPLEMENT_CMD.finditer(segment):

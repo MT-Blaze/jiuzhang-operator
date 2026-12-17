@@ -668,6 +668,19 @@ class UploadFileTimeTest(_AutofillCase):
         self.assertEqual(meta["month"], 3, "上传通道的 file_mtime 要一路落到批次月份")
         self.assertEqual(meta["autofill"]["fields"]["month"]["source"], "file-time")
 
+    def test_05_plugin_and_host_relay_forward_the_mtime(self) -> None:
+        """插件收集筐取 File.lastModified 并随 ingest.files 发出；宿主中继不得丢字段。"""
+        from app.core.config import plugin_source_root
+
+        plugin_src = plugin_source_root() or (ROOT.parent / "jiuzhang-plugins" / "src")
+        intake_js = (plugin_src / "org.jiuzhang.editor" / "dist" / "ui_intake.js").read_text(
+            encoding="utf-8")
+        self.assertIn("file.lastModified", intake_js)
+        self.assertIn("file_mtime: fileTime", intake_js)
+        relay = (ROOT / "static" / "js" / "stage_relay_bank.js").read_text(encoding="utf-8")
+        self.assertIn("file_mtime: fileMtime", relay)
+        self.assertIn("entry.file_mtime", relay)
+
 
 class LegacyDisplayNameTest(unittest.TestCase):
     """老批次 meta 里已经存着带 .pdf 的 display_name：读出来也要去扩展名。"""

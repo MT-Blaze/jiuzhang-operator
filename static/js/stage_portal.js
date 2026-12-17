@@ -37,6 +37,7 @@
 
   function create(deps) {
     var replyHost = deps && typeof deps.replyHost === "function" ? deps.replyHost : null;
+    var notify = deps && typeof deps.notify === "function" ? deps.notify : null;
     // 浮层阴影与描边比板体略宽，裁切轮廓外扩一圈免得把阴影切出硬边。
     var BOARD_PAD = 64;
 
@@ -85,8 +86,12 @@
 
     function clear(tab) {
       if (!tab) return;
+      var had = Boolean(tab.portal);
       tab.portal = null;
       paint(tab);
+      // 宿主退出 portal 时必须通知插件撤掉自己的根节点定位钉，避免插件帧在
+      // on:false 回复丢失/迟到时永久停在旧舞台矩形（画布左侧留白、整块错位）。
+      if (had && notify) notify(tab, "stage.portal.off", {});
     }
 
     function handle(tab, message, payload) {

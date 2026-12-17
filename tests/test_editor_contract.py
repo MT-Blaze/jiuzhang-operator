@@ -712,7 +712,7 @@ class EditorQMetaTableTest(unittest.TestCase):
         css = read("plugin.css")
         ghost = css_rule(css, ".ed-q-meta-ghost")
         self.assertIn("border: 1px dashed #c9c6bf", ghost, "空胶囊是虚线")
-        self.assertIn("border-radius: 999px", ghost)
+        self.assertIn("border-radius: 2px", ghost, "左侧信息改为矩形外框")
 
     def test_01c_capsules_show_value_or_the_field_name_as_placeholder(self) -> None:
         """胶囊样式（2026-12-04 用户二次拍板）：有值显值，没值显字段名当灰提示；
@@ -724,7 +724,7 @@ class EditorQMetaTableTest(unittest.TestCase):
         self.assertNotIn('el("span", "ed-q-meta-k"', table, "标签对样式已撤除")
         css = read("plugin.css")
         capsule = css_rule(css, ".ed-q-meta-v")
-        self.assertIn("border-radius: 999px", capsule, "值必须做成胶囊")
+        self.assertIn("border-radius: 2px", capsule, "左侧题号/题型/难度改为矩形外框")
         self.assertIn("background: #fff", capsule)
         empty = css_rule(css, '.ed-q-meta-v[data-empty="true"]')
         self.assertIn("border-style: dashed", empty, "空值态是虚线胶囊")

@@ -449,10 +449,14 @@ class SolutionImageTest(unittest.TestCase):
         self.assertEqual(len(assets), 1)
         self.assertTrue(assets[0]["data_url"].startswith("data:image/png;base64,"))
 
-    def test_02_missing_bytes_keep_reference_untouched(self) -> None:
+    def test_02_missing_bytes_for_relative_ref_are_dropped(self) -> None:
+        """结果包里取不到字节的相对引用（如 MinerU 文末凭空多写的图）直接摘掉，
+        不给前端留下「配图未落盘」占位。"""
         document = self._document()
         self.assertEqual(whole_anchor.attach_solution_images(document, {}), [])
-        self.assertIn(self.REF, document["solution"])
+        self.assertNotIn(self.REF, document["solution"])
+        self.assertNotIn("![](", document["solution"])
+        self.assertIn("由函数的奇偶性", document["solution"])
         self.assertEqual(document["images"], [])
 
     def test_03_already_addressed_refs_are_not_rewritten(self) -> None:

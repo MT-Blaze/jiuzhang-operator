@@ -64,7 +64,8 @@ class ExamSourceTest(unittest.TestCase):
         self.assertIn("已知 $x=1$\\paren", source)
         self.assertIn("\\begin{choices}", source)
         self.assertIn("  \\item $1$", source)
-        self.assertIn("\\begin{solution}\n答案：B\n代入即可\n\\end{solution}", source)
+        self.assertIn("\\begin{answer}\nB\n\\end{answer}", source)
+        self.assertIn("\\begin{analysis}\n代入即可\n\\end{analysis}", source)
 
     def test_multi_adds_marker_and_duplicate_bracket_is_merged(self) -> None:
         source = build_exam_source({
@@ -77,7 +78,7 @@ class ExamSourceTest(unittest.TestCase):
     def test_solution_uses_problem_env(self) -> None:
         source = build_exam_source({"type": "solution", "stem": "求证 $a=b$", "answer": "略"})
         self.assertTrue(source.startswith("\\begin{problem}"))
-        self.assertIn("答案：略", source)
+        self.assertIn("\\begin{answer}\n略\n\\end{answer}", source)
 
     def test_delimiters_are_normalized_before_wrapping(self) -> None:
         """模型给的 \\(...\\) / \\[...\\] 不许原样落进源码，必须归一成 $ / $$。"""
@@ -88,7 +89,7 @@ class ExamSourceTest(unittest.TestCase):
             "solution": r"代入 \(x=1\) 得 \(y=2\)。",
         })
         self.assertIn("$$x=1$$", source)
-        self.assertIn("答案：$2$", source)
+        self.assertIn("\\begin{answer}\n$2$\n\\end{answer}", source)
         self.assertIn("代入 $x=1$ 得 $y=2$。", source)
         self.assertNotIn(r"\(", source)
         self.assertNotIn(r"\[", source)
@@ -131,7 +132,7 @@ class RecognizeTest(unittest.TestCase):
         self.assertEqual(result["question"]["question_no"], "7")
         self.assertIn("\\begin{question}", result["source"])
         self.assertIn("\\paren", result["source"])
-        self.assertIn("\\begin{solution}\n答案：B", result["source"])
+        self.assertIn("\\begin{answer}\nB\n\\end{answer}", result["source"])
         self.assertFalse(result["mock"])
 
     def test_02_missing_assignment_is_structured_failure(self) -> None:
@@ -359,7 +360,7 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["question"]["answer"], "B")
         self.assertEqual(result["question"]["stem"], context["stem"], "题干必须原样保留")
         self.assertEqual(len(result["question"]["options"]), 2)
-        self.assertIn("\\begin{solution}\n答案：B", result["source"])
+        self.assertIn("\\begin{answer}\nB\n\\end{answer}", result["source"])
         self.assertIn("$2x$", result["source"])
 
     def test_02_missing_stem_is_rejected_before_network(self) -> None:
@@ -406,7 +407,7 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["question"]["answer"], "B")
         self.assertEqual(result["answer_source"], "solution")
         self.assertNotIn("答案：", result["question"]["solution"], "答案行必须从解析正文里剥掉")
-        self.assertIn("答案：B\n", result["source"])
+        self.assertIn("\\begin{answer}\nB\n\\end{answer}", result["source"])
 
     def test_08_json_answer_field_is_only_a_fallback(self) -> None:
         context = {"type": "solution", "stem": "求证 $a=b$。", "options": []}
