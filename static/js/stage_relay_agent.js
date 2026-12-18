@@ -21,6 +21,8 @@
   var AI_TASKS = ["ocr", "solve", "meta", "mineru"];
   var ACCOUNT_ID_RE = /^acc_[0-9a-f]{10}$/;
   var AI_RECOGNIZE_TIMEOUT_MS = 125000;
+  // 截图解析会传 data:image/...;base64,...：上限与插件后端 _resolve_image 的 12 MiB 对齐。
+  var AI_IMAGE_URI_MAX = 12 * 1024 * 1024;
 
   /**
    * 智能体接口（2026-11-05 起只保留 AI 帮改与配置中心）。插件不能读库、不能碰宿主 DOM、
@@ -109,6 +111,17 @@
       var assignTaskKey = textValue(payload, "task", 16);
       var assignAccount = textValue(payload, "account_id", 64);
       var assignModel = textValue(payload, "model", 128);
+      var assignEffort = "";
+      if (payload.reasoning_effort != null) {
+        if (typeof payload.reasoning_effort !== "string") {
+          failWith("BAD_REQUEST", "思考档位必须是字符串"); return;
+        }
+        assignEffort = payload.reasoning_effort.trim();
+        if (assignEffort.length > 32 || !/^[A-Za-z0-9_.-]*$/.test(assignEffort)) {
+          failWith("BAD_REQUEST", "思考档位格式不合法（最长 32 个字母数字/下划线/点/横线）");
+          return;
+        }
+      }
       if (AI_TASKS.indexOf(assignTaskKey) < 0) { failWith("BAD_REQUEST", "未知任务"); return; }
       if (!ACCOUNT_ID_RE.test(assignAccount)) { failWith("BAD_REQUEST", "账号 id 形状不对"); return; }
       if (!assignModel) { failWith("BAD_REQUEST", "模型名不能为空；下拉里没有就手动输入"); return; }
@@ -116,7 +129,10 @@
         method: "POST",
         headers: jsonHeaders,
         timeout: AGENT_TIMEOUT_MS,
-        body: JSON.stringify({ task: assignTaskKey, account_id: assignAccount, model: assignModel })
+        body: JSON.stringify({
+          task: assignTaskKey, account_id: assignAccount, model: assignModel,
+          reasoning_effort: assignEffort
+        })
       }).then(done, fail);
       return;
     }
@@ -151,13 +167,17 @@
       var rawImages = Array.isArray(payload.images) ? payload.images : [];
       var images = [];
       for (var index = 0; index < rawImages.length && images.length < 3; index += 1) {
-        var uri = textValue({ v: rawImages[index] }, "v", 20000);
+        var uri = textValue({ v: rawImages[index] }, "v", AI_IMAGE_URI_MAX);
         if (uri) images.push(uri);
       }
-      // ocr 必须带题图；solve 只补答案与解析，题干走 context，不强制题图。
-      var aiTask = textValue(payload, "task", 16) === "solve" ? "solve" : "ocr";
-      if (aiTask === "ocr" && !images.length) {
-        failWith("BAD_REQUEST", "这道题没有可识别的题图");
+      // ocr 必须带题图；solution_ocr 是截图解析（同样必须带图）；solve 只补答案与解析，
+      // 题干走 context，不强制题图。
+      var requestedTask = textValue(payload, "task", 16);
+      var aiTask = requestedTask === "solve" ? "solve"
+        : requestedTask === "solution_ocr" ? "solution_ocr" : "ocr";
+      if ((aiTask === "ocr" || aiTask === "solution_ocr") && !images.length) {
+        failWith("BAD_REQUEST",
+          aiTask === "solution_ocr" ? "没有可解析的截图" : "这道题没有可识别的题图");
         return;
       }
       withWriteToken("/api/ai-center/recognize", {

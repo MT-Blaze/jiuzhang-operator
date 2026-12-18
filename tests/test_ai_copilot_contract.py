@@ -85,10 +85,21 @@ class HostRelayTest(unittest.TestCase):
                       "视觉模型一轮可能几十秒，别按 20 秒的默认预算截断")
 
     def test_05_solve_does_not_require_an_image(self) -> None:
-        self.assertIn('=== "solve" ? "solve" : "ocr"', STAGE_JS)
-        self.assertIn('if (aiTask === "ocr" && !images.length)', STAGE_JS,
-                      "只有 ocr 强制题图；解析走题干，不该被题图卡住")
+        self.assertIn('requestedTask === "solve" ? "solve"', STAGE_JS)
+        self.assertIn('requestedTask === "solution_ocr" ? "solution_ocr"', STAGE_JS)
+        self.assertIn('(aiTask === "ocr" || aiTask === "solution_ocr") && !images.length',
+                      STAGE_JS, "ocr 与截图解析强制题图；solve 走题干，不强制题图")
         self.assertIn("task: aiTask", STAGE_JS)
+        self.assertIn("AI_IMAGE_URI_MAX = 12 * 1024 * 1024", STAGE_JS,
+                      "截图解析的 data URL 不能被 20000 字截断")
+        self.assertIn('textValue({ v: rawImages[index] }, "v", AI_IMAGE_URI_MAX)', STAGE_JS)
+
+    def test_06_assign_relays_reasoning_effort(self) -> None:
+        start = STAGE_JS.index('if (method === "ai.assign")')
+        block = STAGE_JS[start:STAGE_JS.index('if (method === "ai.models")', start)]
+        self.assertIn("reasoning_effort", block)
+        self.assertIn('typeof payload.reasoning_effort !== "string"', block)
+        self.assertIn("reasoning_effort: assignEffort", block)
 
 
 class ConfigCenterMarkupTest(unittest.TestCase):
@@ -415,6 +426,16 @@ class AssignReadbackTest(unittest.TestCase):
     def test_04_tikz_seat_is_not_offered(self) -> None:
         """死座位已下线：前端兜底任务表也不许再把 TikZ 摆出来。"""
         self.assertNotIn('{ key: "tikz"', JS)
+
+    def test_05_reasoning_effort_control_and_readback(self) -> None:
+        self.assertIn("思考档位", JS)
+        self.assertIn("reasoning_options", JS)
+        self.assertIn("reasoning_levels", JS)
+        self.assertIn("reasoning_effort: effortValue", JS)
+        self.assertIn("backEffort !== effortValue", JS)
+        block = self._block()
+        self.assertIn("reasoning_effort: effortValue", block)
+        self.assertIn("backEffort !== effortValue", block)
 
 
 if __name__ == "__main__":

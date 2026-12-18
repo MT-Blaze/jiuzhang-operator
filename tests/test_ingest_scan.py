@@ -2,12 +2,11 @@
 
 钉住六条：
 - 不管有没有文本层，PDF **一条占位题都不落池**——只渲染原卷页图；
-- 页面图与题块坐标挂到批次上，解析完成后每个识别框直接裁图、
-  连同题块文字生成一道带原题图的待审题排进中间栏；
+- 自动切题已关闭：页图挂到批次上但不跑版面探块、不裁图、不带自动题块框；
 - 页数按**实际渲染出的页面图**算，不认文本解析猜的数；
-- 渲染器缺席时同样不造假题，批次空着等老师处理；Word 仍走自动切题；
+- 渲染器缺席时同样不造假题，批次空着等老师处理；Word 仍走文本自动拆题；
 - 扫描版 Word 在 word/media 页图渲染补齐前落一条占位题，不交空批次；
-- 自动切图落池失败只记警告，页图与手动框选照旧可用。
+- auto_split_pages 旧助手仍留作兼容单测，但扫描服务流程不再调用。
 
 运行：``.venv/Scripts/python.exe -m unittest tests.test_ingest_scan``
 """
@@ -55,7 +54,8 @@ class PdfAlwaysPageSourceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kind, "pdf")
         self.assertEqual(text, "")
         self.assertEqual(documents, [])
-        self.assertTrue(any("自动裁好" in warning for warning in warnings))
+        self.assertTrue(any("自动切题已关闭" in warning for warning in warnings))
+        self.assertTrue(any("手动框选" in warning for warning in warnings))
 
     async def test_word_keeps_auto_split(self) -> None:
         with mock.patch.object(ingest_media, "extract_docx_document_full",
@@ -102,7 +102,7 @@ class StagePdfBatchTest(unittest.TestCase):
         save.assert_not_called()
         self.assertEqual(result["saved_ids"], [])
         self.assertTrue(result["page_only"])
-        self.assertTrue(any("自动裁好" in text for text in result["warnings"]))
+        self.assertTrue(any("自动切题已关闭" in text for text in result["warnings"]))
         self.assertEqual(result["jobs"][0]["pending_id"], "")
         self.assertTrue(result["jobs"][0]["page_only"])
 
@@ -211,15 +211,41 @@ class RunJobsScanExpansionTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(ingest.page_render, "build_pages",
                                return_value=(pages, [1, 2], [])), \
                 mock.patch.object(service, "set_batch_pages") as set_pages, \
-                mock.patch.object(ingest, "auto_split_pages",
-                                  return_value=[]) as auto_split, \
+                mock.patch.object(ingest, "auto_split_pages") as auto_split, \
+                mock.patch.object(ingest.layout_router, "run_scan") as run_scan, \
+                mock.patch.object(ingest.whole_prefetch, "start", return_value=None), \
                 mock.patch.object(service, "save_draft") as save:
             await ingest.run_ingest_jobs("B-001", [{
                 "pending_id": "", "name": "模拟1.pdf", "data": b"%PDF", "page_only": True,
             }])
         set_pages.assert_called_once_with("B-001", pages)
-        auto_split.assert_called_once_with("模拟1.pdf", b"%PDF", "B-001", pages,
-                                           mock.ANY, mock.ANY, guard=mock.ANY)
+        auto_split.assert_not_called()
+        run_scan.assert_not_called()
+        save.assert_not_called()
+
+    async def test_auto_regions_are_stripped_from_pages_before_save(self) -> None:
+        """build_pages 从文本层算出的自动题块框不许进新批次：手动框选从零开始。"""
+        pages = _pages(1)
+        pages[0].update({
+            "width": 1654,
+            "height": 2339,
+            "regions": [{"no": 1, "x": 10.0, "y": 20.0, "w": 300.0, "h": 120.0}],
+        })
+        with mock.patch.object(ingest.page_render, "build_pages",
+                               return_value=(pages, [1], [])), \
+                mock.patch.object(service, "set_batch_pages") as set_pages, \
+                mock.patch.object(ingest, "auto_split_pages") as auto_split, \
+                mock.patch.object(ingest.layout_router, "run_scan") as run_scan, \
+                mock.patch.object(ingest.whole_prefetch, "start", return_value=None), \
+                mock.patch.object(service, "save_draft") as save:
+            await ingest.run_ingest_jobs("B-009", [{
+                "pending_id": "", "name": "区域卷.pdf", "data": b"%PDF", "page_only": True,
+            }])
+        saved_pages = set_pages.call_args.args[1]
+        self.assertNotIn("regions", saved_pages[0])
+        self.assertEqual(saved_pages[0]["page"], 1)
+        auto_split.assert_not_called()
+        run_scan.assert_not_called()
         save.assert_not_called()
 
     async def test_page_skip_notes_reach_the_batch_log(self) -> None:

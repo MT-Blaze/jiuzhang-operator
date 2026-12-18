@@ -219,7 +219,7 @@ class FillBlankSlotTest(unittest.TestCase):
             "$⑤ m > 2$ 时， $\\dfrac{2}{m} \\lt x \\lt 1$ .")
         fixed = question_text.repair_stray_dollars(broken)
         self.assertIn("$x\\lt\\dfrac{2}{m}$;", fixed)
-        self.assertIn("$③ 0 < m < 2$ 时， $1 \\lt x \\lt \\dfrac{2}{m}$; $④ m = 2$ 时", fixed)
+        self.assertIn("③ $0 < m < 2$ 时， $1 \\lt x \\lt \\dfrac{2}{m}$; ④ $m = 2$ 时", fixed)
         self.assertNotIn("$ $;", fixed)
         self.assertNotIn(" $;", fixed)
         self.assertEqual(question_text.repair_stray_dollars(fixed), fixed)
@@ -227,11 +227,56 @@ class FillBlankSlotTest(unittest.TestCase):
         question_text.finalize_answer_slots(doc)
         self.assertNotIn("<", doc["solution"])
         self.assertNotIn(">", doc["solution"])
-        self.assertIn("$③ 0 \\lt m \\lt 2$", doc["solution"])
+        self.assertIn("③ $0 \\lt m \\lt 2$", doc["solution"])
         self.assertIn("$⑤ m \\gt 2$", doc["solution"])
         clean = question_text.clean_recognized_text(broken, "", "解析")
         self.assertIn("dollar_delimiter", clean["rules"])
         self.assertEqual(clean["text"], fixed)
+
+    def test_10b_circled_labels_stay_outside_math_when_dollars_already_balanced(self) -> None:
+        """B-071 Q7：① $y=f(x)$ 已有开定界，不能把 ① 包进公式变成 $① $y=…。"""
+        line = (
+            "① $y = f(x)$ 是偶函数；② $y = f(x)$ 在 "
+            "$\\left(\\frac{\\pi}{2}, \\frac{3\\pi}{2}\\right)$ 上为减函数；\n"
+            "③ $y = f(x)$ 在 $(\\pi, 2\\pi)$ 上为增函数；"
+            "④ $y = f(x)$ 的最大值为 $2\\sqrt{2}$ .")
+        fixed = question_text.repair_stray_dollars(line)
+        self.assertEqual(fixed, line)
+        self.assertNotIn("$①", fixed)
+        self.assertNotIn("$③", fixed)
+        self.assertNotIn("$②", fixed)
+        clean = question_text.clean_recognized_text(line, "solution", "题干")
+        self.assertEqual(clean["text"], line)
+
+    def test_10c_letter_list_stray_dollar_is_merged(self) -> None:
+        r"""B-082 Q8：角 $A, B, $C$ 多包一个 $（$A, B, C$ 被逗号误判成漏开定界）→ 合并回 $A, B, C$。"""
+        cases = {
+            "$A, B, $C$": "$A, B, C$",
+            "$A,B,C, $D$": "$A,B,C, D$",
+            "$E, F, G, $H$": "$E, F, G, H$",
+            "$A, $B$ 两处": "$A, B$ 两处",
+        }
+        for broken, expected in cases.items():
+            self.assertEqual(question_text.repair_stray_dollars(broken), expected)
+            self.assertEqual(question_text.repair_stray_dollars(expected), expected)
+        # 正常写法与真正漏开 $ 的标签修补都不能回退。
+        normal = "若 $A, B, C$ 为内角，且 $A, B$, $C$ 均锐角"
+        self.assertEqual(question_text.repair_stray_dollars(normal), normal)
+        broken_label = "对于 $C$， $a+b+c=1$, C$ 正确"
+        self.assertEqual(question_text.repair_stray_dollars(broken_label),
+                         "对于 $C$， $a+b+c=1$, $C$ 正确")
+        # Q8 全链路：错位 $ 修直后数学段对齐，\Delta ABC 同步收敛成 \triangle ABC。
+        stem = ("在 $\\triangle ABC$ 中, 角 $A, B, $C$ 所对应的边分别为 $a, b, c$ , "
+                "设 $\\Delta ABC$ 的面积为 $S$ , 若不等式 $\\lambda S \\lt c^{2} + 3ab$ 恒成立, "
+                "则 $\\lambda$ 的取值范围是\\paren")
+        clean = question_text.clean_recognized_text(stem, "single_choice", "题干")
+        self.assertIn("dollar_delimiter", clean["rules"])
+        self.assertIn("symbols", clean["rules"])
+        self.assertIn("角 $A, B, C$ 所对应的边", clean["text"])
+        self.assertIn("设 $\\triangle ABC$ 的面积为 $S$", clean["text"])
+        self.assertNotIn("\\Delta", clean["text"])
+        again = question_text.clean_recognized_text(clean["text"], "single_choice", "题干")
+        self.assertFalse(again["changed"])
 
     def test_11_option_label_stray_dollar_and_symbol_standard(self) -> None:
         """B-008 Q9：`, C$ 正确` 漏开 $ 导致整段 $ 错位；比较符统一成 \\lt/\\gt。"""

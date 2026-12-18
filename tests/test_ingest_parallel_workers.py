@@ -83,6 +83,19 @@ class PlanLocalTest(unittest.TestCase):
         self.assertTrue(parallel._plan_local(["yolo", "cloud"],
                                              parallel.CLOUD_LAYOUT_STEPS))
 
+    def test_04_mineru_cloud_skips_load_guard(self) -> None:
+        from app.core.ingest.recognize import router as recognize_router
+        with mock.patch.object(recognize_router, "whole_binding",
+                               return_value=object()):
+            self.assertFalse(parallel.needs_load_guard("auto", "auto"))
+            self.assertFalse(parallel.needs_load_guard("cloud_vision", "mineru"))
+        with mock.patch.object(recognize_router, "whole_binding", return_value=None):
+            with mock.patch.object(parallel, "engines_local", return_value=True):
+                self.assertTrue(parallel.needs_load_guard("rapidocr_fast", "mineru_local"))
+                self.assertTrue(parallel.needs_load_guard("yolo", "vlm_qwen"))
+            with mock.patch.object(parallel, "engines_local", return_value=False):
+                self.assertFalse(parallel.needs_load_guard("cloud_vision", "ai"))
+
 
 class ParseGateTest(unittest.TestCase):
     """闸门：云端共享档位、本地独占位。"""
@@ -140,6 +153,19 @@ class ParseGateTest(unittest.TestCase):
         self.assertTrue(entered.wait(2), "改档应立即对排队任务生效")
         thread.join(timeout=2)
         gate.release()
+
+    def test_04_guard_busy_only_counts_guarded_tasks(self) -> None:
+        gate = parallel.ParseGate(8)
+        self.assertFalse(gate.guard_busy())
+        gate.acquire(guard=False)
+        self.assertTrue(gate.busy())
+        self.assertFalse(gate.guard_busy(), "云端 MinerU 任务不计入负载保护")
+        gate.acquire(guard=True)
+        self.assertTrue(gate.guard_busy(), "本地重算任务计入负载保护")
+        gate.release(guard=True)
+        self.assertFalse(gate.guard_busy())
+        gate.release(guard=False)
+        self.assertFalse(gate.busy())
 
 
 class QueuedHintTest(unittest.TestCase):

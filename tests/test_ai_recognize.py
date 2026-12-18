@@ -141,6 +141,25 @@ class RecognizeTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("API 配置", result["detail"])
 
+    def test_02b_no_max_tokens_and_reasoning_effort_forwarded(self) -> None:
+        calls: list[dict] = []
+
+        async def fake(_self, **kwargs):
+            calls.append(kwargs)
+            return {"content": wire.dumps(
+                {"type": "solution", "stem": "题干", "answer": "", "solution": ""},
+                ensure_ascii=False), "mock": False, "model": "qwen-vl-max"}
+
+        binding = ai_center.TaskBinding(
+            task="ocr", account_id="acc_0000000000", name="阿里",
+            base_url="https://ygxnhzy.cn/v1", api_key="fixture-key",
+            model="DeepSeek-V4.1-Flash", reasoning_effort="max")
+        with mock.patch.object(ai_center, "resolve_task", return_value=binding), \
+                mock.patch.object(ai_recognize.OpenAICompatibleProvider, "chat_completion", fake):
+            asyncio.run(ai_recognize.recognize([IMAGE], {}, "ocr"))
+        self.assertNotIn("max_tokens", calls[0])
+        self.assertEqual(calls[0]["reasoning_effort"], "max")
+
     def test_03_bad_json_is_reported_not_raised(self) -> None:
         result = self._run("抱歉，我看不清这张图")
         self.assertFalse(result["ok"])
@@ -432,8 +451,8 @@ class SolveTest(unittest.TestCase):
         self.assertEqual(result["attempts"], 2)
         self.assertEqual(result["finish_reason"], "stop")
         self.assertEqual(result["usage"], {"prompt_tokens": 220, "completion_tokens": 890})
-        self.assertEqual(calls[0]["max_tokens"], 8000)
-        self.assertEqual(calls[1]["max_tokens"], 8000)
+        self.assertIsNone(calls[0].get("max_tokens"), "单题解析不再硬编码 max_tokens")
+        self.assertIsNone(calls[1].get("max_tokens"))
         self.assertIn("这次只输出一个 JSON 对象：solution 省略到 300 字以内",
                       calls[1]["user_message"])
         self.assertNotIn("上一轮输出被截断", calls[0]["user_message"])
@@ -499,6 +518,108 @@ class SolveTest(unittest.TestCase):
         self.assertIn("分组 & 频数", solution)
         self.assertEqual(result["question"]["stem"], context["stem"], "题干必须原样保留")
         self.assertIn(r"\begin{tabular}", result["source"])
+
+
+class SolutionOcrTest(unittest.TestCase):
+    """【截图解析】：solution_ocr 走「视觉识别(OCR)」绑定，只转写答案/解析。"""
+
+    BINDING_OCR = ai_center.TaskBinding(
+        task="ocr", account_id="acc_0000000000", name="阿里",
+        base_url="https://gateway.test/v1", api_key="fixture-key",
+        model="qwen-vl-max", reasoning_effort="high",
+    )
+
+    def _run(self, content, images=None, context=None,
+             binding=None):
+        calls: list[dict] = []
+
+        async def fake(_self, **kwargs):
+            calls.append(kwargs)
+            return {"content": content, "mock": False, "model": "qwen-vl-max",
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+                    "finish_reason": "stop"}
+
+        binding = binding or self.BINDING_OCR
+        with mock.patch.object(ai_center, "resolve_task",
+                               return_value=binding) as resolve, \
+                mock.patch.object(ai_recognize.OpenAICompatibleProvider,
+                                  "chat_completion", fake):
+            result = asyncio.run(ai_recognize.recognize(
+                images if images is not None else [IMAGE],
+                context if context is not None else {"stem": "已知 $x+1=2$"},
+                "solution_ocr"))
+        return result, calls, resolve
+
+    def test_01_fenced_json_answer_empty_and_reasoning_effort(self) -> None:
+        content = ('```json\n'
+                   '{"answer": "", "solution": "由 $x+1=2$ 得 $x=1$。\\n第二行"}'
+                   '\n```')
+        result, calls, resolve = self._run(content)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["answer"], "")
+        self.assertIn("由 $x+1=2$ 得 $x=1$。\n第二行", result["solution"])
+        self.assertEqual(result["model"], "qwen-vl-max")
+        self.assertEqual(result["usage"],
+                         {"prompt_tokens": 11, "completion_tokens": 7})
+        self.assertEqual(result["finish_reason"], "stop")
+        resolve.assert_called_once_with("ocr")
+        self.assertNotIn("max_tokens", calls[0], "截图解析同样不设 max_tokens 上限")
+        self.assertEqual(calls[0]["reasoning_effort"], "high")
+        self.assertEqual(calls[0]["task"], "ocr")
+        self.assertTrue(calls[0]["images"][0].startswith("data:image/png;base64,"))
+        prompt = calls[0]["system_prompt"]
+        for token in ("只转写", '"answer"', '"solution"', "绝不计算", "Markdown", "LaTeX"):
+            self.assertIn(token, prompt)
+
+    def test_02_answer_present_prose_and_latex_delimiters_normalized(self) -> None:
+        content = ('转写结果如下：\n'
+                   '{"answer": "B", "solution": "由 \\\\(x=1\\\\) 得 \\\\[y=2\\\\]", "note": "仅转写"}')
+        result, calls, _resolve = self._run(
+            content, context={"stem": "题干", "question_no": "7",
+                              "answer": "旧答案", "solution": "旧解析"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["answer"], "B")
+        self.assertIn("$x=1$", result["solution"])
+        self.assertIn("$$y=2$$", result["solution"])
+        self.assertEqual(result["note"], "仅转写")
+        message = calls[0]["user_message"]
+        self.assertIn("7", message)
+        self.assertNotIn("旧答案", message, "旧答案不进截图解析提示词，避免先入为主")
+        self.assertNotIn("旧解析", message)
+
+    def test_03_malformed_json_is_structured_failure(self) -> None:
+        result, calls, _resolve = self._run("抱歉，我看不清这张图")
+        self.assertFalse(result["ok"])
+        self.assertIn("JSON", result["detail"])
+        self.assertEqual(len(calls), 1, "截图解析不进入题型/知识点重试循环")
+        self.assertEqual(result["model"], "qwen-vl-max")
+
+    def test_04_both_fields_empty_is_structured_failure(self) -> None:
+        result, _calls, _resolve = self._run('{"answer": "", "solution": ""}')
+        self.assertFalse(result["ok"])
+        self.assertIn("没认出", result["detail"])
+
+    def test_05_no_image_or_missing_binding_is_rejected_before_network(self) -> None:
+        result, calls, _resolve = self._run('{"answer": "A", "solution": "略"}', images=[])
+        self.assertFalse(result["ok"])
+        self.assertIn("截图", result["detail"])
+        self.assertEqual(calls, [])
+        empty = ai_center.TaskBinding("ocr", "", "", "", "", "")
+        result, calls, _resolve = self._run("{}", binding=empty)
+        self.assertFalse(result["ok"])
+        self.assertIn("API 配置", result["detail"])
+        self.assertEqual(calls, [])
+
+    def test_06_images_are_capped_at_three(self) -> None:
+        images = [
+            "data:image/png;base64," + base64.b64encode(
+                b"\x89PNG\r\n\x1a\nfake%d" % index).decode("ascii")
+            for index in range(5)
+        ]
+        result, calls, _resolve = self._run(
+            '{"answer": "", "solution": "正文"}', images=images)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(calls[0]["images"]), 3)
 
 
 class ProviderFinishReasonTest(unittest.TestCase):

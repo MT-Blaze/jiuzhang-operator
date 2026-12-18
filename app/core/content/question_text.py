@@ -179,6 +179,16 @@ def clean_dirty_latex(text: Any) -> dict[str, Any]:
     }
 
 
+_ENV_BETWEEN_RE = re.compile(r"(\\end\{[A-Za-z]+\})[ \t\r\n]*(?=\\begin\{)")
+_ENV_EMPTY_RE = re.compile(r"(\\begin\{([A-Za-z]+)\})[ \t\r\n]*(?=\\end\{\2\})")
+
+
+def normalize_exam_source_env_spacing(text: Any) -> str:
+    """环境之间不留空行；同一环境没有内容时 begin/end 之间留一个空行。"""
+    out = _ENV_BETWEEN_RE.sub(r"\1\n", str(text or ""))
+    return _ENV_EMPTY_RE.sub(r"\1\n\n", out)
+
+
 def clean_exam_source(text: Any) -> dict[str, Any]:
     """exam-zh 源码专用清洗（军令 #32 · 1.6）：只归一写法，**绝不碰环境骨架**。
 
@@ -214,6 +224,10 @@ def clean_exam_source(text: Any) -> dict[str, Any]:
             rules.append(name)
     cleaned = written["text"] if written["changed"] else normalized
     cleaned = _rewrite_blank_slots(cleaned, rules, warnings)
+    spaced = normalize_exam_source_env_spacing(cleaned)
+    if spaced != cleaned:
+        cleaned = spaced
+        rules.append("env_spacing")
     return {
         "text": cleaned,
         "changed": cleaned != text,
@@ -298,7 +312,9 @@ _NUMERIC_FRAGMENT = re.compile(r"^\d{1,4}(?:\.\d{1,4})?$")
 # 记号：函数名后紧跟大写变量补空格；\cosh/\sinh/\tanh 是整词命令，不在此列。
 _FUNC_GLUE = re.compile(
     r"\\(arcsin|arccos|arctan|cot|sec|csc|sin|cos|tan|log|ln|lg)(?=[A-Z])")
-_DELTA_WORD = re.compile(r"\\Delta\s*(?=[A-Z]{2})")
+# 德尔塔接的应是 >/</=/≥/≤ 一类关系符号；\Delta 后面紧跟 3 个大写字母
+# （ABC/BCD/POD…）是把三角形符号 △ 误写成 Δ，统一换成 \triangle。
+_DELTA_WORD = re.compile(r"\\Delta\s*(?=[A-Z]{3}(?![A-Za-z]))")
 # 斜杠双写是「平行」的键盘口语（MinerU 常见），数学段内落成 \parallel；URL 的 :// 不碰。
 _PARALLEL = re.compile(r"(^|[^:/])//")
 
@@ -432,12 +448,14 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
                     and "\\fillin" not in cleaned
                     and not blank_slots.count_blanks(cleaned)):
                 cleaned = _append_fillin(cleaned)
-        cleaned = standardize_math_symbols(repair_stray_dollars(cleaned))
+        cleaned = standardize_math_symbols(
+            normalize_math_symbols(repair_stray_dollars(cleaned))["text"])
         if cleaned != stem:
             document["stem"] = cleaned
     solution = document.get("solution")
     if isinstance(solution, str) and solution:
-        repaired = standardize_math_symbols(repair_stray_dollars(solution))
+        repaired = standardize_math_symbols(
+            normalize_math_symbols(repair_stray_dollars(solution))["text"])
         if repaired != solution:
             document["solution"] = repaired
     options = document.get("options")
@@ -445,7 +463,7 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
         for option in options:
             if isinstance(option, dict) and isinstance(option.get("content"), str):
                 content = standardize_math_symbols(
-                    repair_stray_dollars(option["content"]))
+                    normalize_math_symbols(repair_stray_dollars(option["content"]))["text"])
                 if content != option["content"]:
                     option["content"] = content
     return document
@@ -609,6 +627,11 @@ def break_solution_sentences(text: Any) -> dict[str, Any]:
 #     `，C$ 正确` → `，$C$ 正确`）。
 # 只在形状明确时动手，正常公式一字不改；幂等。
 _STRAY_CLOSE_DOLLAR = re.compile(r"(?<!\$)\$[ \t　]*(?<!\$)\$(?=[;；,，.。、])")
+# 字母列表被多包一个 $：OCR 把 `角 $A, B, C$` 写成 `角 $A, B, $C$`（三个 $），
+# 导致后半个 $ 与下一段公式错配，整句公式错位、原样露出源码。只在逗号/顿号分隔的
+# 纯大写字母列表上动手：`$A, B, $C$` / `$A,B,C, $D$` / `$E, F, G, $H$` → 合并成一个公式段。
+_STRAY_LETTER_LIST_DOLLAR = re.compile(
+    r"\$([A-Z](?:[ \t]*[,，、][ \t]*[A-Z])*)([ \t]*[,，、][ \t]*)\$([A-Z])\$")
 _LINE_MISSING_OPEN = re.compile(r"^([ \t]*)([^一-鿿$\n]+)\$")
 _CIRCLED_LABEL = "①-⑳"
 _LABEL_MISSING_OPEN = re.compile(
@@ -622,23 +645,41 @@ def repair_stray_dollars(text: Any) -> str:
     r"""修补 OCR 错位的行内公式 ``$`` 定界符（幂等，纯函数）。"""
     if not isinstance(text, str) or "$" not in text:
         return text if isinstance(text, str) else ""
-    out = _STRAY_CLOSE_DOLLAR.sub("$", text)
+    out = _STRAY_LETTER_LIST_DOLLAR.sub(
+        lambda m: "$" + m.group(1) + m.group(2) + m.group(3) + "$", text)
+    out = _STRAY_CLOSE_DOLLAR.sub("$", out)
     lines: list[str] = []
     for line in out.split("\n"):
         match = _LINE_MISSING_OPEN.match(line)
         if match:
             prefix = match.group(2)
+            circled = re.match(r"^[ \t]*([①-⑳])(.*)$", prefix)
+            circled_tail = circled.group(2).strip() if circled else ""
             if (not re.search(r"[一-鿿]", prefix)
                     and (_MATHISH_PREFIX.search(prefix)
-                         or re.match(r"^[ \t]*[" + _CIRCLED_LABEL + r"]", line))):
+                         or (circled is not None and circled_tail))):
                 lead = match.group(1)
-                line = lead + "$" + line[len(lead):]
+                if circled is not None and circled_tail:
+                    # 行首是 ①②③ 标签时，$ 要紧跟在标签后，不能把序号包进公式
+                    #（「③ 0 < m < 2$」→「③ $0 < m < 2$」）；已有正常开定界
+                    # 的「① $y=…」标签后没有公式正文，不会命中这里。
+                    label_end = len(circled.group(1))
+                    line = lead + line[len(lead):len(lead) + label_end] + " $" \
+                        + line[len(lead) + label_end:].lstrip()
+                else:
+                    line = lead + "$" + line[len(lead):]
         lines.append(line)
     out = "\n".join(lines)
 
     def reopen_label(match: re.Match[str]) -> str:
+        # 逗号分隔的字母列表 $A, B, C$ 里「, C$」不是漏开 $，而是公式段内的分隔符：
+        # 该行匹配位置之前若有奇数个 $（正处于数学段内），原样保留，绝不插 $ 拆坏公式。
+        line_start = out.rfind("\n", 0, match.start()) + 1
+        if out.count("$", line_start, match.start()) % 2 == 1:
+            return match.group(0)
         if match.group(2) is not None:
-            return "%s $%s%s$" % (match.group(1), match.group(2), match.group(3))
+            content = match.group(3).strip()
+            return "%s %s $%s$" % (match.group(1), match.group(2), content)
         return "%s $%s$" % (match.group(1), match.group(4))
 
     return _LABEL_MISSING_OPEN.sub(reopen_label, out)

@@ -115,7 +115,7 @@ function makeEl(tag) {
 const created = [];
 const nodes = {};
 ["epMetaBody", "epMetaBodyFull", "epMetaBodyRegion", "epMetaBodyRegionText",
- "epMetaBodyHint", "epBodySchoolChange"].forEach(function (id) { nodes[id] = makeEl("input"); });
+ "epMetaBodyHint"].forEach(function (id) { nodes[id] = makeEl("input"); });
 
 const fakeDocument = {
   activeElement: null,
@@ -422,7 +422,7 @@ class SchoolBodyKeepTest(_NodeCase):
         print("PICKED=" + json.dumps(captured, ensure_ascii=False, sort_keys=True))
         self.assertEqual(captured["bodyInput"], SCHOOL_SHORT, "选中后主体=字典简称")
         self.assertEqual(captured["fullInput"], SCHOOL_FULL, "全称回填")
-        self.assertTrue(captured["fullReadOnly"], "选中后全称只读（换学校只能点「换一所学校」）")
+        self.assertTrue(captured["fullReadOnly"], "选中后全称只读（改名走「修改学校」）")
         self.assertEqual(captured["payloadBody"], SCHOOL_SHORT)
         self.assertEqual(captured["pickedId"], SCHOOL_ID, "school_id 要带字典 id（school_ids 由它来）")
         self.assertEqual(captured["changed"], 1, "选中要回调一次 onChange")

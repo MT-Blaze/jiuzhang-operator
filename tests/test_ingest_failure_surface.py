@@ -5,7 +5,7 @@
   一字不改（占位留、资产 drop 照旧），但 failures 必须有条目——人话 reason、
   完整 detail、retryable 表态；质检拒收有固定口径。
 - 单份解析失败（原 :298）同样要开口，占位题照留。
-- auto_split_pages 的失败 notes（原 :324 直接丢弃）不再丢：挂进 failures/progress。
+- 自动切题已关闭：页图照常保存，但不再跑版面探块/自动裁图、不留自动题块框。
 - progress 是环形缓冲：上限 40 条、seq 单调递增；failures 按 file+step 去重。
 - note 语义不动：成功批次不带 failures 键，过程流水照写。
 - 识别调度员用全新快照重写 route 时，已落盘的 failures/progress 不丢。
@@ -183,9 +183,9 @@ class SaveFailureSurfaceTest(_Isolated):
         self.assertIn("待识别", items[0]["question"]["stem"])
 
 
-class AutoSplitNotesSurfaceTest(_Isolated):
-    async def test_split_notes_are_no_longer_dropped(self) -> None:
-        """auto_split 返回的失败 notes 必须挂进 failures/progress，不再丢。"""
+class AutoSplitDisabledSurfaceTest(_Isolated):
+    async def test_scan_keeps_pages_without_auto_split_or_regions(self) -> None:
+        """自动切题已关闭：页图照挂，但不探块、不裁图、不落自动占位题、不留 regions。"""
         created = service.create_batch(source_name="扫描卷.pdf", scan=True)
         batch_id = created["batch_id"]
         pages = _pages_with_regions()
@@ -193,59 +193,32 @@ class AutoSplitNotesSurfaceTest(_Isolated):
                                return_value=(pages, [1], [])), \
                 mock.patch.object(ingest.page_render, "pdf_text_health",
                                   return_value={"has_text_layer": False,
-                                                  "garbled": False,
-                                                  "text_chars": 0,
-                                                  "missing_chars": 0}), \
-                mock.patch.object(ingest.layout_router, "run",
-                                  new=mock.AsyncMock(return_value={"pages": {}})), \
-                mock.patch.object(ingest.page_render, "crop_pdf_regions",
-                                  return_value=({}, ["没有渲染器"])):
+                                                "garbled": False,
+                                                "text_chars": 0,
+                                                "missing_chars": 0}), \
+                mock.patch.object(ingest.layout_router, "run_scan") as run_scan, \
+                mock.patch.object(ingest, "auto_split_pages") as auto_split, \
+                mock.patch.object(ingest.page_render, "crop_pdf_regions") as crop, \
+                mock.patch.object(ingest.whole_prefetch, "start", return_value=None), \
+                mock.patch.object(service, "save_draft") as save:
             await ingest.run_ingest_jobs(batch_id, [{
                 "pending_id": "", "name": "扫描卷.pdf",
                 "data": b"%PDF", "page_only": True,
             }])
+        run_scan.assert_not_called()
+        auto_split.assert_not_called()
+        crop.assert_not_called()
+        save.assert_not_called()
         route = self._route(batch_id)
-        failures = route.get("failures") or []
-        self.assertEqual(len(failures), 1)
-        self.assertEqual(failures[0]["step"], "自动切题")
-        self.assertIn("没有渲染器", failures[0]["reason"])
-        self.assertIn("没有渲染器", failures[0]["detail"])
-        self.assertTrue(any("没有渲染器" in row["text"]
-                            for row in route.get("progress") or []))
+        self.assertEqual(route.get("failures") or [], [])
+        self.assertTrue(route.get("done"))
+        texts = [str(row.get("text") or "") for row in route.get("progress") or []]
+        self.assertTrue(any("自动切题已关闭" in text for text in texts))
+        self.assertTrue(any("框选切题" in text for text in texts))
         kept_pages = service.list_batch_questions(batch_id)["page_images"]
-        self.assertEqual(len(kept_pages), 1, "页图与绿框照旧可用")
+        self.assertEqual(len(kept_pages), 1, "原卷页图必须保存供左栏浏览与手动框选")
         self.assertEqual(kept_pages[0]["name"], "pimg_0123456789abcdef.png")
-        self.assertTrue(kept_pages[0].get("regions"), "题块坐标不许丢")
-
-    async def test_split_pool_failure_note_surfaces(self) -> None:
-        """裁图成功但落池失败的那条 note 同样不许丢。"""
-        created = service.create_batch(source_name="扫描卷2.pdf", scan=True)
-        batch_id = created["batch_id"]
-        pages = _pages_with_regions()
-        crops = {1: [{"index": 0, "no": 1, "region": pages[0]["regions"][0],
-                      "png": b"\x89PNG", "width": 10, "height": 10}]}
-        with mock.patch.object(ingest.page_render, "build_pages",
-                               return_value=(pages, [1], [])), \
-                mock.patch.object(ingest.page_render, "pdf_text_health",
-                                  return_value={"has_text_layer": False,
-                                                  "garbled": False,
-                                                  "text_chars": 0,
-                                                  "missing_chars": 0}), \
-                mock.patch.object(ingest.layout_router, "run",
-                                  new=mock.AsyncMock(return_value={"pages": {}})), \
-                mock.patch.object(ingest.page_render, "crop_pdf_regions",
-                                  return_value=(crops, [])), \
-                mock.patch.object(service, "save_draft",
-                                  side_effect=RuntimeError("池子满了")):
-            await ingest.run_ingest_jobs(batch_id, [{
-                "pending_id": "", "name": "扫描卷2.pdf",
-                "data": b"%PDF", "page_only": True,
-            }])
-        route = self._route(batch_id)
-        failures = route.get("failures") or []
-        self.assertEqual(len(failures), 1)
-        self.assertIn("自动切图落池失败", failures[0]["reason"])
-        self.assertIn("池子满了", failures[0]["detail"])
+        self.assertNotIn("regions", kept_pages[0], "自动题块框不许落进新批次")
 
 
 class LedgerShapeTest(unittest.TestCase):

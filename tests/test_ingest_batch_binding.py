@@ -95,8 +95,11 @@ class PlaceholderPurgeTest(_IsolatedDataCase):
     """P1：切出题来就撤占位椅子；一题没切出来就留着。"""
 
     def test_split_then_purge_leaves_exactly_ten_rows(self) -> None:
-        batch_id = self.stage("衡水卷", b"%PDF-1.7 purge-a")["batch_id"]
-        self.assertEqual(len(self.rows(batch_id)), 1, "PDF 批先落一条「正在解析」占位")
+        created = service.save_draft(
+            [{"question": ingest._placeholder("（正在解析：衡水卷.pdf）")}],
+            source_name="衡水卷.pdf", origin="ingest")
+        batch_id = created["batch_id"]
+        self.assertEqual(len(self.rows(batch_id)), 1, "老批次先落一条「正在解析」占位")
         service.save_draft(
             [{"question": {"type": "solution", "stem": "真题%d" % number,
                            "difficulty": "L2"}} for number in range(1, 11)],
@@ -119,42 +122,35 @@ class PlaceholderPurgeTest(_IsolatedDataCase):
                          "指纹必须随作业发下去，否则守卫形同虚设")
 
     def test_failed_split_keeps_the_placeholder(self) -> None:
-        batch_id = self.stage("只有占位卷", b"%PDF-1.7 purge-b")["batch_id"]
+        created = service.save_draft(
+            [{"question": ingest._placeholder("（正在解析：只有占位卷.pdf）")}],
+            source_name="只有占位卷.pdf", origin="ingest")
+        batch_id = created["batch_id"]
         self.assertEqual(ingest.prune_parse_placeholders(batch_id), 0)
         self.assertEqual(len(self.rows(batch_id)), 1, "切题失败时占位题是重试入口，不许删")
 
-    def test_scan_job_purges_placeholder_after_split(self) -> None:
+    def test_scan_job_does_not_auto_split_or_create_auto_questions(self) -> None:
         body = b"%PDF-1.7 purge-c"
         batch_id = self.stage("衡水卷", body)["batch_id"]
-
-        def split(_name: str, _data: bytes, batch: str, _pages: Any,
-                  _layout: Any, _ledger: Any, guard: Any = None) -> list[str]:
-            service.save_draft(
-                [{"question": {"type": "solution", "stem": "真题%d" % number,
-                               "difficulty": "L2"}} for number in range(1, 11)],
-                batch_id=batch, origin="ingest.auto_split")
-            return []
-
+        self.assertEqual(len(self.rows(batch_id)), 0, "新 PDF 批连占位题都不落")
         pages = _pages(1)
         with mock.patch.object(ingest.page_render, "build_pages",
                                return_value=(pages, [1], [])), \
-                mock.patch.object(ingest.layout_router, "run_scan",
-                                  new=mock.AsyncMock(return_value={"pages": {
-                                      1: [{"no": 1, "x": 10.0, "y": 10.0,
-                                           "w": 100.0, "h": 80.0}]}})), \
+                mock.patch.object(ingest.layout_router, "run_scan") as run_scan, \
                 mock.patch.object(ingest.whole_prefetch, "start", return_value=None), \
-                mock.patch.object(ingest, "auto_split_pages", side_effect=split), \
-                mock.patch.object(service, "set_batch_pages"), \
-                mock.patch.object(ingest, "fill_scan_batch",
-                                  new=mock.AsyncMock(return_value={"phase": "done"})):
+                mock.patch.object(ingest, "auto_split_pages") as auto_split, \
+                mock.patch.object(service, "set_batch_pages") as set_pages, \
+                mock.patch.object(service, "save_draft") as save:
             import asyncio
             asyncio.run(ingest.run_ingest_jobs(batch_id, [{
                 "pending_id": "", "name": "衡水卷.pdf", "data": body,
                 "page_only": True,
             }]))
-
-        self.assertEqual(len(self.rows(batch_id)), 10, "整卷切完池子里恰 10 行")
-        self.assertFalse([stem for stem in self.stems(batch_id) if PLACEHOLDER_HEAD in stem])
+        run_scan.assert_not_called()
+        auto_split.assert_not_called()
+        save.assert_not_called()
+        set_pages.assert_called_once_with(batch_id, pages)
+        self.assertEqual(len(self.rows(batch_id)), 0, "自动切题关闭后不落任何自动占位题")
 
 
 class JobSourceBindingTest(_IsolatedDataCase):
@@ -270,7 +266,7 @@ class HumanProgressTest(unittest.TestCase):
         })
         self.assertIn("整卷解析：22 块", text)
         self.assertIn("含答案页编号 12", text)
-        self.assertIn("本地已切 11 题", text)
+        self.assertNotIn("本地已切", text)
         self.assertNotIn("识别中 0/22", text)
 
     def test_per_question_beat_counts_questions(self) -> None:

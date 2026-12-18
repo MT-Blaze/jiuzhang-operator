@@ -268,6 +268,18 @@ class NormalizeMathSymbolsTest(unittest.TestCase):
         out = question_text.normalize_math_symbols("在 $\\Delta ABC$ 中，$AB=AC$。")
         self.assertEqual(out["text"], "在 $\\triangle ABC$ 中，$AB=AC$。")
 
+    def test_delta_before_three_uppercase_letters_is_triangle_only(self) -> None:
+        # Δ 后接 3 个大写字母（ABC/BCD/POD…）是三角形符号 △ 误写，统一换成 \triangle。
+        for letters in ("ABC", "BCD", "POD"):
+            out = question_text.normalize_math_symbols("$\\Delta " + letters + "$")
+            self.assertEqual(out["text"], "$\\triangle " + letters + "$")
+        # 德尔塔正常接关系符号、单个字母或 4 个以上字母时保持原样。
+        for unchanged in ("$\\Delta > 0$", "$\\Delta \\leqslant 0$", "$\\Delta x$",
+                          "$\\Delta ABCD$", "$\\Delta$"):
+            out = question_text.normalize_math_symbols(unchanged)
+            self.assertEqual(out["text"], unchanged)
+            self.assertFalse(out["changed"])
+
     def test_function_variable_gap(self) -> None:
         out = question_text.normalize_math_symbols("$\\cosC+\\sinA$ 的值")
         self.assertEqual(out["text"], "$\\cos C+\\sin A$ 的值")

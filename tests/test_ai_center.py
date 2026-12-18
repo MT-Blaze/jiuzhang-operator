@@ -48,7 +48,10 @@ class _ModelsHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - http.server 命名约定
         _ModelsHandler.seen_auth.append(self.headers.get("Authorization") or "")
         if self.path.rstrip("/").endswith("/models"):
-            body = wire.dumps({"data": [{"id": "m1"}, {"id": "m2"}, "m3"]}).encode("utf-8")
+            body = wire.dumps({
+                "data": [{"id": "m1", "reasoning_levels": ["low", "max"]},
+                         {"id": "m2"}, "m3"],
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -182,6 +185,7 @@ class AiCenterCoreTest(unittest.TestCase):
             result = ai_center.fetch_models(account_id=account["id"])
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["models"], ["m1", "m2", "m3"])
+            self.assertEqual(result["reasoning_levels"], {"m1": ["low", "max"]})
             self.assertNotIn(FIXTURE_KEY, wire.dumps(result, ensure_ascii=False))
             temp = ai_center.fetch_models(base_url=base_url, api_key="temp-key-abcdef")
             self.assertTrue(temp["ok"], temp)
@@ -194,6 +198,61 @@ class AiCenterCoreTest(unittest.TestCase):
             gateway.shutdown()
         with self.assertRaises(ai_center.AiCenterError):
             ai_center.fetch_models(account_id="acc_0000000000")
+
+    def test_08_assign_reasoning_effort_and_vendor_levels(self) -> None:
+        account = self._save("DS", base_url="https://ygxnhzy.cn/v1", api_key=FIXTURE_KEY)
+        cluster = ai_center.assign_task(
+            "ocr", account["id"], "DeepSeek-V4.1-Flash", "max")
+        assignment = cluster["assignments"]["ocr"]
+        self.assertEqual(assignment["reasoning_effort"], "max")
+        self.assertEqual(assignment["reasoning_options"], ["low", "high", "max"])
+        binding = ai_center.resolve_task("ocr")
+        self.assertEqual(binding.reasoning_effort, "max")
+        openai = self._save("OpenAI", base_url="https://api.openai.com/v1",
+                            api_key=FIXTURE_KEY)
+        meta = ai_center.assign_task("meta", openai["id"], "gpt-5", "medium")
+        self.assertEqual(meta["assignments"]["meta"]["reasoning_options"],
+                         ["minimal", "low", "medium", "high"])
+        solve = ai_center.assign_task("solve", openai["id"], "unknown-model", "")
+        self.assertEqual(solve["assignments"]["solve"]["reasoning_effort"], "")
+        self.assertEqual(solve["assignments"]["solve"]["reasoning_options"], [])
+        self.assertEqual(ai_center.cluster()["assignments"]["mineru"]["reasoning_options"], [])
+        with self.assertRaises(ai_center.AiCenterError):
+            ai_center.assign_task("ocr", account["id"], "DeepSeek-V4.1-Flash", "bad effort!")
+        with self.assertRaises(ai_center.AiCenterError):
+            ai_center.assign_task("ocr", account["id"], "DeepSeek-V4.1-Flash", "x" * 33)
+        # 旧数据没有 reasoning_effort：兼容为空串（自动）。
+        document = ai_center._read_document()
+        document["ai_center"]["assignments"]["ocr"].pop("reasoning_effort", None)
+        ai_center._write_document(document)
+        self.assertEqual(ai_center.resolve_task("ocr").reasoning_effort, "")
+        self.assertEqual(
+            ai_center.cluster()["assignments"]["ocr"]["reasoning_effort"], "")
+
+    def test_09_fetch_models_merges_vendor_reasoning_levels(self) -> None:
+        class _Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc) -> bool:
+                return False
+
+            def read(self, *_args) -> bytes:
+                return wire.dumps({"data": [
+                    {"id": "gpt-5", "reasoning_levels": ["high", "xhigh"]},
+                    {"id": "weird", "supported_reasoning_efforts": "low, high"},
+                    {"id": "plain"},
+                ]}).encode("utf-8")
+
+        with mock.patch.object(ai_center.urllib.request, "urlopen", return_value=_Response()):
+            result = ai_center.fetch_models(
+                base_url="https://gateway.test/v1", api_key=FIXTURE_KEY)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["models"], ["gpt-5", "weird", "plain"])
+        self.assertEqual(result["reasoning_levels"]["gpt-5"],
+                         ["minimal", "low", "medium", "high", "xhigh"])
+        self.assertEqual(result["reasoning_levels"]["weird"], ["low", "high"])
+        self.assertNotIn("plain", result["reasoning_levels"])
 
 
 class AiCenterApiTest(unittest.TestCase):
@@ -309,11 +368,13 @@ class AiCenterApiTest(unittest.TestCase):
 
         status, cluster = self.call(
             "POST", "/api/ai-center/assign",
-            {"task": "ocr", "account_id": account["id"], "model": "m1"},
+            {"task": "ocr", "account_id": account["id"], "model": "m1",
+             "reasoning_effort": "high"},
         )
         self.assertEqual(status, 200, cluster)
         self.assertTrue(cluster["assignments"]["ocr"]["ready"])
         self.assertEqual(cluster["assignments"]["ocr"]["account_name"], "阿里")
+        self.assertEqual(cluster["assignments"]["ocr"]["reasoning_effort"], "high")
 
         env_text = self.env_file.read_text(encoding="utf-8")
         self.assertIn(FIXTURE_KEY, env_text)
@@ -339,6 +400,12 @@ class AiCenterApiTest(unittest.TestCase):
         account_id = body["id"]
         status, body = self.call(
             "POST", "/api/ai-center/models", {"account_id": account_id}
+        )
+        self.assertEqual(status, 400, body)
+        status, body = self.call(
+            "POST", "/api/ai-center/assign",
+            {"task": "ocr", "account_id": account_id, "model": "m",
+             "reasoning_effort": "bad effort"},
         )
         self.assertEqual(status, 400, body)
         self.call("DELETE", "/api/ai-center/accounts/" + account_id)

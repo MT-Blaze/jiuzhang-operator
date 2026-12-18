@@ -41,6 +41,17 @@ class FakeGate:
         self.set_calls += 1
 
 
+class GuardedGate(FakeGate):
+    """带 guard_busy 的闸门：只有本地重算任务在跑时才需要负载保护。"""
+
+    def __init__(self, busy: bool = True, guarded: bool = True) -> None:
+        super().__init__(busy)
+        self._guarded = bool(guarded)
+
+    def guard_busy(self) -> bool:
+        return self._guarded
+
+
 class FakeSampler:
     def __init__(self, *samples: adaptive.LoadSample) -> None:
         self.samples = list(samples)
@@ -174,6 +185,29 @@ class MonitorTest(unittest.TestCase):
         self.assertTrue(gate.busy())
         gate.release()
         self.assertFalse(gate.busy())
+
+    def test_04_cloud_only_load_is_not_sampled_for_downgrade(self) -> None:
+        gate = GuardedGate(busy=True, guarded=False)
+        sampler = FakeSampler(_over(), _over(), _over())
+        workers = adaptive.AdaptiveLimit(8, sustain_seconds=15.0)
+        monitor = adaptive.AdaptiveMonitor(gate, workers, sampler=sampler,
+                                           clock=lambda: 0.0)
+        for moment in (0.0, 15.1, 30.2):
+            self.assertFalse(monitor.tick(moment))
+        self.assertEqual(sampler.calls, 0, "只有云端 MinerU 任务时不采样 CPU")
+        self.assertEqual(gate.set_calls, 0, "云端任务不触发降档")
+        self.assertEqual(workers.effective, 8)
+
+    def test_05_local_guarded_load_still_downgrades(self) -> None:
+        gate = GuardedGate(busy=True, guarded=True)
+        sampler = FakeSampler(_over(), _over())
+        workers = adaptive.AdaptiveLimit(8, sustain_seconds=15.0)
+        monitor = adaptive.AdaptiveMonitor(gate, workers, sampler=sampler,
+                                           clock=lambda: 0.0)
+        self.assertFalse(monitor.tick(0.0))
+        self.assertTrue(monitor.tick(15.1))
+        self.assertEqual(gate.limit, 4, "本地重算任务持续过载仍要降档")
+        self.assertEqual(sampler.calls, 2)
 
 
 class LocalGuardTest(unittest.TestCase):

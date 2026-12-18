@@ -63,11 +63,14 @@
       if (stage && stage.width > 0 && stage.height > 0) parts.push(rectPath(stage));
       var board = portal.board;
       if (board && board.width > 0 && board.height > 0) {
+        // 插件可自带外扩量（payload.pad）：切题画板用默认 64 保阴影/描边；
+        // 原卷蒙版传 0，裁切严格贴纸带外接框，不侵占左右插件栏/辅助栏。
+        var pad = Number.isFinite(portal.pad) ? portal.pad : BOARD_PAD;
         parts.push(rectPath({
-          left: board.left - BOARD_PAD,
-          top: board.top - BOARD_PAD,
-          width: board.width + BOARD_PAD * 2,
-          height: board.height + BOARD_PAD * 2
+          left: board.left - pad,
+          top: board.top - pad,
+          width: board.width + pad * 2,
+          height: board.height + pad * 2
         }));
       }
       return parts.length ? 'path("' + parts.join(" ") + '")' : "none";
@@ -147,8 +150,12 @@
         return;
       }
       var portal = tab.portal;
-      if (!portal) portal = tab.portal = { full: false, board: null };
+      if (!portal) portal = tab.portal = { full: false, board: null, pad: BOARD_PAD };
       portal.full = payload.full === true;
+      if (payload.pad != null) {
+        var rawPad = Number(payload.pad);
+        portal.pad = Number.isFinite(rawPad) ? Math.max(0, Math.min(BOARD_PAD, rawPad)) : BOARD_PAD;
+      }
       var board = sanitizeBoard(payload.board);
       if (board) portal.board = board;
       paint(tab);

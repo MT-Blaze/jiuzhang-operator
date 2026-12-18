@@ -692,6 +692,15 @@ class EditorQMetaTableTest(unittest.TestCase):
         self.assertNotIn("ordinal", table, "第几问整项删除")
         self.assertNotIn("prompt", table, "问法整列删除")
 
+    def test_01e_legacy_local_missing_banner_is_removed(self) -> None:
+        """自动切题已关闭：即使老题带 local_crop_missing，题卡也不再显示旧黄条。"""
+        js = read("ui_columns.js")
+        for gone in ("local_crop_missing", "ed-local-missing", "本地未切出这道题的图",
+                     "data-local-missing"):
+            self.assertNotIn(gone, js, f"旧缺图黄条残留：{gone}")
+        css = read("plugin.css")
+        self.assertNotIn(".ed-local-missing", css, "旧缺图黄条样式已随功能下线")
+
     def test_01d_knowledge_is_a_capsule_row_with_a_trailing_ghost(self) -> None:
         """知识点（定稿）：每个知识点一颗胶囊，末尾永远跟一颗空胶囊「+ 知识点」；
         删掉某个胶囊后空胶囊仍在；候选点开才拉。"""
@@ -2799,12 +2808,14 @@ class EditorThreeSegmentPanelTest(unittest.TestCase):
         for gone in ("按月份推算", "考试主体", "所在地区",
                      "改这几个字段", "核对完点确定"):
             self.assertNotIn(gone, visible, f"页面上不许再出现「{gone}」")
-        # 学校那两格与两颗钮一个都不能少（只删了外置小标题与只读回显那一行）。
+        # 学校那两格与操作按钮一个都不能少（只删了外置小标题与只读回显那一行）。
         for keep in ('id="epMetaBody"', 'id="epMetaBodyFull"',
-                     'id="epBodySchoolNew"', 'id="epBodySchoolChange"'):
+                     'id="epBodySchoolEdit"', 'id="epBodySchoolNew"'):
             self.assertIn(keep, panel, f"学校那一块少了 {keep}")
-        for keep in (">学校简称<", ">学校全称<", ">新建学校</button>", ">换一所学校</button>"):
+        for keep in (">学校简称<", ">学校全称<", ">修改学校</button>", ">新建学校</button>"):
             self.assertIn(keep, panel, f"学校那一块少了 {keep}")
+        self.assertNotIn('id="epBodySchoolChange"', panel, "「换一所学校」按钮已删除")
+        self.assertNotIn("换一所学校", panel, "「换一所学校」文案不再出现在学校那一块")
 
     def test_03_the_batch_section_never_folds_anymore(self) -> None:
         """2026-12-04 用户拍板：批次公共元数据取消折叠与吸顶，画布滚动不再收走它。"""

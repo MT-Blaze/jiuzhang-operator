@@ -219,7 +219,7 @@ class DecideTest(unittest.TestCase):
 
 
 class MappingTest(unittest.IsolatedAsyncioTestCase):
-    """X 驱动：云端认出的每个题号都建题；本地缺图只标记，不再整题丢弃。"""
+    """X 驱动：云端认出的每个题号都建题；本地缺图只记统计，不再打旧提示标记。"""
 
     async def test_markdown_numbers_create_missing_local_question(self) -> None:
         route: dict = {}
@@ -252,18 +252,16 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["missing_local"], [4])
         self.assertEqual(route["mineru_questions"], 3)
         self.assertEqual(route["missing_local"], [4])
-        editor = documents["4"]["extensions"]["org.jiuzhang.editor"]
-        self.assertTrue(editor["local_crop_missing"])
-        self.assertEqual(editor["local_crop_missing_question_no"], 4)
+        editor = (documents["4"].get("extensions") or {}).get("org.jiuzhang.editor") or {}
+        self.assertNotIn("local_crop_missing", editor,
+                         "自动切题已关闭，不再给旧黄条打标记")
+        self.assertNotIn("local_crop_missing_question_no", editor)
         entries = {(entry["step"], entry["severity"]): entry["reason"]
                    for entry in route["failures"]}
-        self.assertIn("整卷第 4 题云端认出、本地未切出图",
-                      entries[(mineru_whole.MISSING_IMAGE_STEP, "warn")])
         self.assertIn("没认出第 3 题", entries[(mineru_whole.WHOLE_STEP, "error")])
-        created = next(entry for entry in route["failures"]
-                       if entry.get("code") == "whole_missing_local_crop")
-        self.assertEqual(created["question_no"], 4)
-        self.assertEqual(created["severity"], "warn")
+        self.assertFalse(any(entry.get("code") == "whole_missing_local_crop"
+                             for entry in route["failures"]),
+                         "缺本地图不再产生旧缺图 warning")
         missing = next(entry for entry in route["failures"]
                        if entry.get("code") == "whole_not_recognized")
         self.assertEqual(missing["question_no"], 3)

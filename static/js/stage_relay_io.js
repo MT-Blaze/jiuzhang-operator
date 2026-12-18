@@ -685,9 +685,10 @@
       return true;
     }
 
-    if (method === "meta.school_create" || method === "meta.school_suggest"
+    if (method === "meta.school_create" || method === "meta.school_update"
+        || method === "meta.school_suggest"
         || method === "meta.school_pick" || method === "meta.region_pick") {
-      // 字典写：建档、AI 补全、记一次使用频次。令牌照旧只在宿主手里。
+      // 字典写：建档、修改、AI 补全、记一次使用频次。令牌照旧只在宿主手里。
       var dictWrites = (tab.plugin && tab.plugin.permissions) || [];
       if (dictWrites.indexOf("questions:write") < 0) {
         replyHost(tab, message, false, {
@@ -697,6 +698,30 @@
         return true;
       }
       var dictHeaders = { "Content-Type": "application/json" };
+      if (method === "meta.school_update") {
+        // 按学校编号改全称 / 简称：编号不合法就地拒发，不改学校 ID 与任何题库外键。
+        var updateId = textValue(payload, "id", 40);
+        if (!SCHOOL_ID_RE.test(updateId)) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "学校编号不合法" });
+          return true;
+        }
+        var updateFull = textValue(payload, "full_name", 120);
+        if (!updateFull) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "学校全称不能为空" });
+          return true;
+        }
+        withWriteToken("/api/meta/schools/update", {
+          method: "POST",
+          headers: dictHeaders,
+          body: JSON.stringify({
+            id: updateId,
+            full_name: updateFull,
+            short_name: textValue(payload, "short_name", 60),
+            region: textValue(payload, "region", 60)
+          })
+        }).then(done, fail);
+        return true;
+      }
       if (method === "meta.school_pick") {
         // 选中回执：只累加次数与时间，不建档、不改学校行。
         // 编号不合法的回执就地回「未记录」，不往底座送一次注定被拒的写请求。

@@ -57,7 +57,7 @@
     // 试卷级内容查重（2026-12-15）：同一套试卷换了文件格式也认得出；【仍要录入】显式解除拦截。
     "pending.exam_force",
     // 军令 #28：全域数据字典。读学校，写学校（写走一次性令牌）。
-    "meta.schools", "meta.school_create", "meta.school_suggest",
+    "meta.schools", "meta.school_create", "meta.school_update", "meta.school_suggest",
     // 学校使用频次（2026-12-05）：选中即记一次，只影响候选排序，不建档。
     "meta.school_pick",
     // 参考地区使用频次（2026-12-06）：与学校同一套规矩，读写两个口子。

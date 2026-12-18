@@ -513,7 +513,7 @@ class EngineUiContractTest(unittest.TestCase):
 
 
 class ScanZeroBlockCompletionTest(unittest.IsolatedAsyncioTestCase):
-    """扫描卷 0 题块不是失败：只补完成旗标，前端 watchRoute 才能收摊。"""
+    """自动切题关闭后无可用 MinerU 也要收口，并提示老师手动框选。"""
 
     async def test_zero_blocks_still_marks_route_done(self) -> None:
         pages = [{"name": "p1.png", "uri": "/static/pending/p1.png", "page": 1}]
@@ -521,22 +521,23 @@ class ScanZeroBlockCompletionTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(ingest.page_render, "build_pages",
                                return_value=(pages, [1], [])), \
                 mock.patch.object(service, "set_batch_pages"), \
-                mock.patch.object(ingest, "auto_split_pages", return_value=[]), \
-                mock.patch.object(ingest.layout_router, "run_scan",
-                                  new=mock.AsyncMock(return_value={
-                                      "pages": {}, "engine": "", "attempts": []})), \
+                mock.patch.object(ingest, "auto_split_pages") as auto_split, \
+                mock.patch.object(ingest.layout_router, "run_scan") as run_scan, \
+                mock.patch.object(ingest.whole_prefetch, "start", return_value=None), \
                 mock.patch.object(ingest, "save_route",
                                   side_effect=lambda _svc, _bid, snap: saved.append(snap)):
             await ingest.run_ingest_jobs("B-001", [{
                 "pending_id": "", "name": "模拟1.pdf", "data": b"%PDF",
                 "page_only": True}])
+        auto_split.assert_not_called()
+        run_scan.assert_not_called()
         self.assertTrue(saved, "批次路由必须落盘")
         route = saved[-1]
-        self.assertTrue(route.get("done"), "0 题块也要写完成旗标")
+        self.assertTrue(route.get("done"), "即便没建题也要写完成旗标")
         self.assertEqual(route.get("phase"), "done")
         texts = [str(row.get("text") or "") for row in (route.get("progress") or [])]
-        self.assertTrue(any("没有可自动切出的题块" in text for text in texts),
-                        "0 题块要留一条可框选的人话提示")
+        self.assertTrue(any("自动切题已关闭" in text and "框选切题" in text for text in texts),
+                        "要留一条可手动框选的人话提示")
 
 
 if __name__ == "__main__":

@@ -727,5 +727,92 @@ class SetInclusionTest(unittest.TestCase):
         self.assertEqual(notation_norm.normalize_with_rules(expected)[1], [])
 
 
+class LogAndBraceBackfillTest(unittest.TestCase):
+    r"""回填非标写法：裸对数函数名补反斜杠、dcases 退 cases、漏定界 \right 补 \right.。"""
+
+    def test_01_bare_log_functions_get_backslash(self) -> None:
+        pairs = (
+            (r"由 $ln 7$ 得", r"由 $\ln 7$ 得"),
+            (r"$ln7$", r"$\ln 7$"),
+            (r"$y=e^{lnx}$", r"$y=e^{\ln x}$"),
+            (r"$log 2 + lg 5$", r"$\log 2 + \lg 5$"),
+            (r"$log_2 8$", r"$\log_2 8$"),
+            (r"$lg\dfrac{1}{2}$", r"$\lg\dfrac{1}{2}$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+            self.assertEqual(notation_norm.normalize(expected), expected, source)
+
+    def test_02_log_boundaries_untouched(self) -> None:
+        sources = (
+            r"$y=\ln 7$",
+            r"$y=\log_{2} x$",
+            r"$\lg 5$",
+            r"$\text{log 与 ln}$",
+            r"正文 ln 7 不碰",
+            r"$alnx$",
+            # 带底数的 OCR 写法留给 answer_quality 的 _repair_logs，不抢答。
+            r"$logm2$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_03_dcases_family_falls_back_to_cases(self) -> None:
+        pairs = (
+            (r"$\begin{dcases}x+1, & x\gt 0 \\ x, & x\leqslant 0\end{dcases}$",
+             r"$\begin{cases}x+1, & x\gt 0 \\ x, & x\leqslant 0\end{cases}$"),
+            (r"$\begin{dcases*}a\\b\end{dcases*}$",
+             r"$\begin{cases}a\\b\end{cases}$"),
+            (r"$\begin{rcases}a\\b\end{rcases}$",
+             r"$\begin{cases}a\\b\end{cases}$"),
+            (r"$\text{\begin{dcases}a\end{dcases}}$",
+             r"$\text{\begin{dcases}a\end{dcases}}$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+            self.assertEqual(notation_norm.normalize(expected), expected, source)
+
+    def test_04_aligned_with_two_ampersands_becomes_cases(self) -> None:
+        source = (r"$\operatorname{sgn} x=\left\{\begin{aligned}"
+                  r"&1, &x \gt 0 \\ &0, &x = 0 \\ &-1, &x \lt 0\end{aligned}\right$")
+        self.assertEqual(
+            notation_norm.normalize(source),
+            r"$\operatorname{sgn} x=\begin{cases}1, & x \gt 0 \\ "
+            r"0, & x = 0 \\ -1, & x \lt 0\end{cases}$")
+
+    def test_05_hanging_right_gets_empty_delimiter(self) -> None:
+        # 带尾部逗号的数组拆不进 cases（保守不猜），但漏定界的 \right 必须补成 \right.
+        source = (r"$\left\{ \begin{array}{l} a - 2 \lt 3a \\ "
+                  r"a - 2 \geqslant -2, \\ 3a \leqslant 3 \end{array} \right$")
+        out = notation_norm.normalize(source)
+        self.assertIn(r"\right.$", out)
+        self.assertNotIn(r"\right$", out)
+        self.assertEqual(notation_norm.normalize(out), out)
+
+    def test_06_right_delimiter_boundaries_untouched(self) -> None:
+        sources = (
+            r"$\left\{x\mid x\gt 0\right.$",
+            r"$\left\{x\mid x\gt 0\right\}$",
+            r"$A\rightarrow B$",
+            r"$\left(x+1\right)$",
+            r"$\left|x\right|$",
+            r"$\text{\right$}$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_07_host_entries_report_rules(self) -> None:
+        source = (r"$\begin{dcases}ln 7, & x \gt 0 \\ "
+                  r"x, & x \leqslant 0\end{dcases}$")
+        expected = (r"$\begin{cases}\ln 7, & x \gt 0 \\ "
+                    r"x, & x \leqslant 0\end{cases}$")
+        self.assertEqual(normalize_latex(source), expected)
+        self.assertEqual(clean_dirty_latex(source)["text"], expected)
+        rules = notation_norm.normalize_with_rules(source)[1]
+        self.assertIn("cases_env", rules)
+        self.assertIn("log_function", rules)
+        self.assertEqual(latex_norm.clean(expected)["text"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,8 +56,28 @@ _CASES_OPEN = re.compile(
 )
 
 # \right. 或真实题库里常见的 \right$（\right 后直接收数学段）；\right\} 不收——
-# cases 自带右花括号，再保留一个会多一层。
-_CASES_RIGHT = re.compile(r"\\right\s*(?:\.|(?=\$)|$)")
+# cases 自带右花括号，再保留一个会多一层。环境收尾与 \right 之间允许夹 OCR 残留标点
+# （``\end{array} , \right$`` / ``\end{array} . \right$``）。
+_CASES_RIGHT = re.compile(r"[\s,，.。;；]*\\right\s*(?:\.|(?=\$)|$)")
+
+# mathtools 的 dcases / rcases / drcases 与 cases* 在 MathJax 里没有对应环境，
+# 统一退回标准 cases（语义都是分段大括号，cases 自带左花括号）。
+_CASES_ENV_ALIAS = re.compile(
+    r"\\(?P<kind>begin|end)\{(?P<env>(?:d|r|dr)cases\*?|cases\*)\}"
+)
+# OCR 把对数函数打成裸文字：ln 7 / lnx / log 2 / log_2 / lg5 → 补回反斜杠命令。
+# 命令前不能是反斜杠或字母（\\ln、alnx、logm2 这种带底数的留给后续规则）；
+# 紧跟一个独立变量字母（lnx）也认，但 logm2 这类「字母+数字」不抢答。
+_BARE_LOG = re.compile(
+    r"(?<![\\A-Za-z])(?P<name>ln|log|lg)"
+    r"(?=(?:[\s\d(\[{_\\])|(?:[A-Za-z](?![A-Za-z0-9])))"
+)
+# 漏了定界符的 \right：后面直接是数学段收尾 $、空白结尾、换行/对齐符或中文标点。
+# \right. 自身（后面紧跟 .）与 \rightarrow 等长命令名不碰；\right\} / \right) 等
+# 合法定界符也不碰。
+_MISSING_RIGHT_DELIM = re.compile(
+    r"\\right(?!\.)(?![A-Za-z])(?=\s*(?:\$|$|\\\\|&|[,，。;；、]))"
+)
 
 
 def _read_command(text: str, start: int) -> tuple[str | None, int]:
@@ -153,6 +173,41 @@ def _split_comma(row: str) -> tuple[str, str] | None:
     return None
 
 
+def _row_body(row: str) -> str | None:
+    r"""去掉一行里的对齐符 &：最多两列非空；三列以上（a,&b,&c）不猜。"""
+    cells: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    index = 0
+    n = len(row)
+    while index < n:
+        char = row[index]
+        if char == "\\":
+            buffer.append(row[index:index + 2])
+            index += 2
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif char == "&" and depth == 0:
+            # 对齐符只用来分列：拼回一行后按「取值, 条件」重新切。
+            cells.append("".join(buffer))
+            buffer = []
+            index += 1
+            continue
+        buffer.append(char)
+        index += 1
+    if depth != 0:
+        return None
+    cells.append("".join(buffer))
+    if len([cell for cell in cells if cell.strip()]) > 2:
+        return None
+    return "".join(cells)
+
+
 def _convert_rows(body: str) -> str | None:
     r"""aligned/array/matrix 的 body → cases 的 body；拆不干净返回 None。"""
     if "\\begin{" in body or "\\end{" in body:
@@ -161,7 +216,6 @@ def _convert_rows(body: str) -> str | None:
     seps: list[str] = []
     buffer: list[str] = []
     depth = 0
-    ampersands = 0
     index = 0
     n = len(body)
     while index < n:
@@ -180,7 +234,6 @@ def _convert_rows(body: str) -> str | None:
                     rows.append("".join(buffer))
                     seps.append(sep)
                     buffer = []
-                    ampersands = 0
                     index = end
                     continue
                 buffer.append("\\\\")
@@ -195,13 +248,6 @@ def _convert_rows(body: str) -> str | None:
             depth -= 1
             if depth < 0:
                 return None
-        elif char == "&" and depth == 0:
-            # 对齐符只用来分列：拼回一行后按「取值, 条件」重新切。
-            ampersands += 1
-            if ampersands > 1:
-                return None
-            index += 1
-            continue
         buffer.append(char)
         index += 1
     if depth != 0:
@@ -215,7 +261,10 @@ def _convert_rows(body: str) -> str | None:
         return None
     converted: list[str] = []
     for row in rows:
-        row = re.sub(r"[ \t]{2,}", " ", row).strip()
+        raw = _row_body(row)
+        if raw is None:
+            return None
+        row = re.sub(r"[ \t]{2,}", " ", raw).strip()
         if not row:
             return None
         split = _split_comma(row)
@@ -287,6 +336,65 @@ def _cases(segment: str) -> tuple[str, bool]:
         segment = segment[:match.start()] + replacement + segment[right.end():]
         changed = True
         search_from = match.start() + len(replacement)
+    return segment, changed
+
+
+def _cases_envs(segment: str) -> tuple[str, bool]:
+    r"""dcases / rcases / drcases / cases* → 标准 cases（MathJax 只认后者）。"""
+    if "cases" not in segment:
+        return segment, False
+    protected = _text_spans(segment)
+    changed = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        if _overlaps(match.start(), match.end(), protected):
+            return match.group(0)
+        changed = True
+        return "\\" + match.group("kind") + "{cases}"
+
+    segment = _CASES_ENV_ALIAS.sub(replace, segment)
+    return segment, changed
+
+
+def _log_functions(segment: str) -> tuple[str, bool]:
+    r"""数学段内的裸对数函数名 ln / log / lg 补回反斜杠命令。"""
+    if "l" not in segment:
+        return segment, False
+    protected = _text_spans(segment)
+    changed = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        if _overlaps(match.start(), match.end(), protected):
+            return match.group(0)
+        changed = True
+        name = match.group("name")
+        tail = match.end()
+        # ln7 / lnx：命令名只吃字母，数字或变量字母前补一个空格才不会被粘成 \lnx。
+        if tail < len(segment) and segment[tail].isascii() and segment[tail].isalnum():
+            return "\\" + name + " "
+        return "\\" + name
+
+    segment = _BARE_LOG.sub(replace, segment)
+    return segment, changed
+
+
+def _right_delimiters(segment: str) -> tuple[str, bool]:
+    r"""漏了定界符的 \right（常见 \end{aligned}\right$）补成合法空定界 \right.。"""
+    if "\\right" not in segment:
+        return segment, False
+    protected = _text_spans(segment)
+    changed = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        if _overlaps(match.start(), match.end(), protected):
+            return match.group(0)
+        changed = True
+        return "\\right."
+
+    segment = _MISSING_RIGHT_DELIM.sub(replace, segment)
     return segment, changed
 
 
@@ -922,9 +1030,18 @@ def normalize_span(segment: str, context: bool = False) -> tuple[str, list[str]]
     context 是调用方按整段文本算出的「集合运算语境」，只在收裸 \partial 时用。
     """
     rules: list[str] = []
+    segment, env_hit = _cases_envs(segment)
+    if env_hit:
+        rules.append("cases_env")
+    segment, log_hit = _log_functions(segment)
+    if log_hit:
+        rules.append("log_function")
     segment, cases_hit = _cases(segment)
     if cases_hit:
         rules.append("cases")
+    segment, right_hit = _right_delimiters(segment)
+    if right_hit:
+        rules.append("right_delimiter")
     segment, set_hit = _number_sets(segment)
     if set_hit:
         rules.append("number_set")
