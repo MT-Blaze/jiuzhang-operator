@@ -206,6 +206,46 @@ class PdfChildRealRunTest(_IsolatedPdf):
         self.assertEqual(health["pages"], 1)
         self.assertFalse(health["has_text_layer"])
 
+    @staticmethod
+    def _text_pdf(text: str) -> bytes:
+        """最小单页 PDF：Helvetica 一行英文/ASCII，用来钉文本层体检口径。"""
+        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream = ("BT /F1 12 Tf 72 720 Td (" + escaped + ") Tj ET").encode("latin-1")
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
+            + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for number, body in enumerate(objects, 1):
+            offsets.append(len(out))
+            out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+        xref = len(out)
+        out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+        for offset in offsets[1:]:
+            out += f"{offset:010d} 00000 n \n".encode()
+        out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+                f"startxref\n{xref}\n%%EOF\n").encode()
+        return bytes(out)
+
+    def test_watermark_only_text_layer_is_not_a_text_layer(self) -> None:
+        r"""组卷站二维码占位串 `{#QQAB...#}` 不算文本层（B-033 扫描卷实测）。"""
+        if page_render._pdfium is None:
+            self.skipTest("本机没装 pypdfium2")
+        watermark = self._text_pdf(
+            "{#{QQABQYiAogAIQJIAARhCAQHSCgEQkAAACYoOhAAQoAAAyRFABAA=}#}")
+        health = page_render.pdf_text_health(watermark)
+        self.assertEqual(health["pages"], 1)
+        self.assertEqual(health["text_chars"], 0)
+        self.assertFalse(health["has_text_layer"])
+        real = page_render.pdf_text_health(self._text_pdf("1. Given set A={1,2}, find its subsets."))
+        self.assertTrue(real["has_text_layer"])
+
 
 class PdfWorkerNonZeroExitTest(_IsolatedPdf):
     """真起一个非 0 退出的子进程：走的是真 subprocess，不是打桩 _execute。"""

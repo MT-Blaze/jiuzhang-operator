@@ -531,6 +531,64 @@ def _binary_set_ops(segment: str) -> tuple[str, bool]:
     return "".join(pieces), True
 
 
+# ------------------------------------------- 集合包含关系（2026-12-17）
+# 异体写法（\subseteqq、\subsetneqq、\varsubsetneq 及 Unicode ⊆ ⊊ ⊇ ⊋ 等）
+# 统一收敛到 \subseteq / \subsetneq / \supseteq / \supsetneq。\subset/\supset
+# 是字典独立条目，不并进来；文字组内、不认识的命令原样保留；幂等。
+_SET_INCLUSION_COMMANDS: dict[str, str] = {
+    "subseteqq": "subseteq",
+    "subsetneqq": "subsetneq",
+    "varsubsetneq": "subsetneq",
+    "varsubsetneqq": "subsetneq",
+    "supseteqq": "supseteq",
+    "supsetneqq": "supsetneq",
+    "varsupsetneq": "supsetneq",
+    "varsupsetneqq": "supsetneq",
+}
+_SET_INCLUSION_GLYPHS: dict[str, str] = {
+    "⊆": "\\subseteq", "⫅": "\\subseteq",
+    "⊊": "\\subsetneq", "⫋": "\\subsetneq",
+    "⊇": "\\supseteq", "⫆": "\\supseteq",
+    "⊋": "\\supsetneq", "⫌": "\\supsetneq",
+}
+_SET_INCLUSION = re.compile(
+    r"\\(?P<cmd>" + "|".join(
+        sorted(_SET_INCLUSION_COMMANDS, key=len, reverse=True)) + r")(?![A-Za-z])"
+    r"|(?P<glyph>[" + "".join(_SET_INCLUSION_GLYPHS) + r"])"
+)
+
+
+def _set_inclusion(segment: str) -> tuple[str, bool]:
+    r"""数学段内把集合包含关系的异体写法收敛成四条标准命令。"""
+    if not _SET_INCLUSION.search(segment):
+        return segment, False
+    protected = _protected_spans(segment)
+    edits: list[tuple[int, int, str]] = []
+    for match in _SET_INCLUSION.finditer(segment):
+        if _overlaps(match.start(), match.end(), protected):
+            continue
+        if _escaped(segment, match.start()):
+            continue
+        cmd = match.group("cmd")
+        if cmd is not None:
+            replacement = "\\" + _SET_INCLUSION_COMMANDS[cmd]
+        else:
+            replacement = _SET_INCLUSION_GLYPHS[match.group("glyph")]
+        if segment[match.start():match.end()] == replacement:
+            continue
+        edits.append((match.start(), match.end(), replacement))
+    if not edits:
+        return segment, False
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, replacement in edits:
+        pieces.append(segment[cursor:start])
+        pieces.append(replacement)
+        cursor = end
+    pieces.append(segment[cursor:])
+    return "".join(pieces), True
+
+
 def _complement(segment: str, context: bool = False) -> tuple[str, bool]:
     r"""数学段内的补集误识 → \complement；偏导 \partial 不动。
 
@@ -873,6 +931,9 @@ def normalize_span(segment: str, context: bool = False) -> tuple[str, list[str]]
     segment, big_hit = _binary_set_ops(segment)
     if big_hit:
         rules.append("set_operator")
+    segment, inclusion_hit = _set_inclusion(segment)
+    if inclusion_hit:
+        rules.append("set_inclusion")
     segment, complement_hit = _complement(segment, context)
     if complement_hit:
         rules.append("complement")
@@ -888,7 +949,7 @@ def _set_context_near(text: str, start: int, end: int, radius: int = 40) -> bool
 
 def normalize_with_rules(text: str) -> tuple[str, list[str]]:
     """同 normalize，另交命中规则名（delimiter_split / cases / number_set /
-    set_operator / complement），供清洗口回话术。"""
+    set_operator / set_inclusion / complement），供清洗口回话术。"""
     if not isinstance(text, str):
         return "", []
     from app.core.content import latex_style_dict as style

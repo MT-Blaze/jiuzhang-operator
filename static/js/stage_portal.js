@@ -81,13 +81,46 @@
     }
 
     function refresh(tab) {
-      if (tab && tab.portal) paint(tab);
+      if (!tab || !tab.portal) return;
+      paint(tab);
+      // 舞台矩形变了（沉浸全屏退出/侧栏折叠）：把新矩形推给插件，钉位同步更新，
+      // 不能继续钉在旧舞台上。只在 portal 仍开着时发。
+      if (notify) {
+        notify(tab, "stage.portal.stage", {
+          stage: stageRect(tab),
+          viewport: { width: window.innerWidth, height: window.innerHeight }
+        });
+      }
+    }
+
+    function watchStage(tab) {
+      if (!window.ResizeObserver || !tab || !tab.panel || tab.portalObserver) return;
+      var host = tab.panel.parentElement;
+      if (!host) return;
+      var observer = new window.ResizeObserver(function () {
+        if (!tab.portal) {
+          observer.disconnect();
+          if (tab.portalObserver === observer) tab.portalObserver = null;
+          return;
+        }
+        refresh(tab);
+      });
+      observer.observe(host);
+      tab.portalObserver = observer;
+    }
+
+    function unwatchStage(tab) {
+      if (tab && tab.portalObserver) {
+        try { tab.portalObserver.disconnect(); } catch (error) { /* 已经断开 */ }
+        tab.portalObserver = null;
+      }
     }
 
     function clear(tab) {
       if (!tab) return;
       var had = Boolean(tab.portal);
       tab.portal = null;
+      unwatchStage(tab);
       paint(tab);
       // 宿主退出 portal 时必须通知插件撤掉自己的根节点定位钉，避免插件帧在
       // on:false 回复丢失/迟到时永久停在旧舞台矩形（画布左侧留白、整块错位）。
@@ -119,6 +152,7 @@
       var board = sanitizeBoard(payload.board);
       if (board) portal.board = board;
       paint(tab);
+      watchStage(tab);
       if (replyHost) {
         replyHost(tab, message, true, {
           on: true,

@@ -679,5 +679,53 @@ class SplitSpanTest(unittest.TestCase):
         self.assertEqual(notation_norm.normalize_with_rules(self.FIXED)[1], [])
 
 
+class SetInclusionTest(unittest.TestCase):
+    r"""集合包含关系异体写法收敛到 \subseteq / \subsetneq / \supseteq / \supsetneq。"""
+
+    def test_01_variants_converge(self) -> None:
+        pairs = (
+            (r"$B \subseteq A$", r"$B \subseteq A$"),
+            (r"$B \subseteqq A$", r"$B \subseteq A$"),
+            (r"$B \subsetneq A$", r"$B \subsetneq A$"),
+            (r"$B \subsetneqq A$", r"$B \subsetneq A$"),
+            (r"$B \varsubsetneq A$", r"$B \subsetneq A$"),
+            (r"$B \varsubsetneqq A$", r"$B \subsetneq A$"),
+            (r"$B \supseteq A$", r"$B \supseteq A$"),
+            (r"$B \supseteqq A$", r"$B \supseteq A$"),
+            (r"$B \supsetneq A$", r"$B \supsetneq A$"),
+            (r"$B \supsetneqq A$", r"$B \supsetneq A$"),
+            (r"$B \varsupsetneq A$", r"$B \supsetneq A$"),
+            (r"$B \varsupsetneqq A$", r"$B \supsetneq A$"),
+            ("$B ⊊ A$", r"$B \subsetneq A$"),
+            ("$B ⊋ A$", r"$B \supsetneq A$"),
+        )
+        for source, expected in pairs:
+            self.assertEqual(notation_norm.normalize(source), expected, source)
+
+    def test_02_boundaries_are_untouched(self) -> None:
+        sources = (
+            r"$B \subset A$",
+            r"$B \supset A$",
+            r"$B \nsubseteq A$",
+            r"$B \not\subseteq A$",
+            r"$\text{\subseteq 就是包含于}$",
+            r"正文 \subsetneqq 不碰",
+            r"$B \varsubsetneqX A$",
+        )
+        for source in sources:
+            self.assertEqual(notation_norm.normalize(source), source, source)
+
+    def test_03_host_entries_and_idempotent(self) -> None:
+        source = r"$A \varsubsetneqq \complement_{\mathbf{R}} B$"
+        expected = r"$A \subsetneq \complement_{\mathbf{R}} B$"
+        self.assertEqual(normalize_latex(source), expected)
+        self.assertEqual(clean_dirty_latex(source)["text"], expected)
+        self.assertEqual(latex_norm.clean(source)["text"], expected)
+        cleaned = latex_norm.clean(source)
+        self.assertIn("set_inclusion", cleaned["rules"])
+        self.assertEqual(notation_norm.normalize(expected), expected)
+        self.assertEqual(notation_norm.normalize_with_rules(expected)[1], [])
+
+
 if __name__ == "__main__":
     unittest.main()

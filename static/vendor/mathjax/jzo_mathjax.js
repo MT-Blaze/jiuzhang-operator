@@ -51,8 +51,25 @@
 
   var cache = new Map();
 
+  // 集合包含关系异体写法统一到四条标准命令（与后端 notation_norm 同口径）：
+  // \subseteq / \subsetneq / \supseteq / \supsetneq。
+  var SET_INCLUSION = {
+    subseteqq: "subseteq",
+    subsetneqq: "subsetneq",
+    varsubsetneq: "subsetneq",
+    varsubsetneqq: "subsetneq",
+    supseteqq: "supseteq",
+    supsetneqq: "supsetneq",
+    varsupsetneq: "supsetneq",
+    varsupsetneqq: "supsetneq"
+  };
+  var SET_INCLUSION_RE = /\\(subseteqq|subsetneqq|varsubsetneq|varsubsetneqq|supseteqq|supsetneqq|varsupsetneq|varsupsetneqq)(?![A-Za-z])/g;
+
   function normalize(source) {
     var text = String(source == null ? "" : source);
+    text = text.replace(SET_INCLUSION_RE, function (_, cmd) {
+      return "\\" + SET_INCLUSION[cmd];
+    });
     text = text.replace(/\\paren\*?(?:\[([^\]]*)\])?/g, function (_, answer) {
       if (answer == null || answer === "") {
         return "\\left(\\kern{2em}\\right)";

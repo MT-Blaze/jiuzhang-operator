@@ -103,6 +103,10 @@
   function mountFrame(tab) {
     if (tab.state === "live") return Promise.resolve(tab);
     var panel = tab.panel;
+    if (tab.portalObserver) {
+      try { tab.portalObserver.disconnect(); } catch (error) { /* 已经断开 */ }
+      tab.portalObserver = null;
+    }
     panel.textContent = "";
     panel.classList.remove("ws-plugin-overlay");
     panel.classList.remove("ws-plugin-portal");
@@ -177,6 +181,12 @@
 
   function hibernate(tab, reason) {
     if (tab.kind !== "plugin" || tab.state !== "live") return;
+    var hadPortal = Boolean(tab.portal);
+    if (hadPortal) notify(tab, "stage.portal.off", {});
+    if (tab.portalObserver) {
+      try { tab.portalObserver.disconnect(); } catch (error) { /* 已经断开 */ }
+      tab.portalObserver = null;
+    }
     // 尽力通知，不等回复：休眠不能被一个装死的插件拖住
     notify(tab, "plugin.deactivate", { reason: reason || "lru" });
     if (tab.frame && tab.frame.parentNode) tab.frame.parentNode.removeChild(tab.frame);

@@ -208,6 +208,22 @@
       replyHost: replyHost,
       notify: function (tab, event, payload) { return stageFrame.notify(tab, event, payload); }
     }) : null;
+  // 顶层 portal 打开时 Esc 归浮窗：焦点若在宿主页上（点了侧栏/辅助栏），把 Esc
+  // 转给开 portal 的插件页签去关板，不让宿主先处理成退沉浸/切布局。
+  document.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented) return;
+    if (event.key !== "Escape" && event.key !== "Esc") return;
+    if (document.querySelector(".ws-dialog-backdrop")) return;
+    var openTab = null;
+    stageState.tabs.some(function (tab) {
+      if (tab && tab.portal) { openTab = tab; return true; }
+      return false;
+    });
+    if (!openTab) return;
+    event.preventDefault();
+    event.stopPropagation();
+    notify(openTab, "stage.escape", {});
+  }, true);
   var stageDraft = window.JzoStageDraft.create({
   });
   var loadDraft = stageDraft.loadDraft;

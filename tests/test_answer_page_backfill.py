@@ -441,17 +441,40 @@ class BackfillTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(route["answer_pages"]["calls"], 1)
         self.assertEqual(route["answer_pages"]["prompt_tokens"], 100)
 
-    async def test_no_mineru_result_does_not_call_any_model(self) -> None:
+    async def test_no_mineru_result_falls_back_to_vision_answer_pages(self) -> None:
+        from app.core.ingest import answer_pages_vision
+
         items = [_item(1)]
         route: dict = {}
+        binding = mock.Mock(is_configured=True, base_url="http://x", api_key="k",
+                            model="m", name="seat")
+        saved: list[dict] = []
+
+        def fake_save(batch, *, batch_id=None, origin="", **_kwargs):
+            saved.extend(batch)
+            return {"saved_ids": [entry["pending_id"] for entry in batch]}
+
+        async def fake_vision(pages, *, binding=None):
+            return {"ok": True, "answers": [{"no": 1, "answer": "A",
+                                             "solution": "由题意得结论。"}],
+                    "calls": 1, "prompt_tokens": 10, "completion_tokens": 5,
+                    "elapsed_ms": 12, "notes": []}
+
         with mock.patch.object(answer_pages.service, "list_batch_questions",
-                               return_value=self._snapshot(items)), \
+                               side_effect=[self._snapshot(items), self._snapshot(items)]), \
                 mock.patch.object(answer_pages.ai_center, "resolve_task",
-                                  side_effect=AssertionError("没有 MinerU 结果不应调用 AI")):
+                                  return_value=binding), \
+                mock.patch.object(answer_pages_vision, "recognize_page_batch",
+                                  side_effect=fake_vision), \
+                mock.patch.object(answer_pages.service, "save_draft",
+                                  side_effect=fake_save):
             result = await answer_pages.backfill("B-001", {}, route)
-        self.assertFalse(result["handled"])
-        self.assertTrue(route["failures"])
-        self.assertIn("MinerU", route["failures"][0]["reason"])
+        self.assertTrue(result["handled"])
+        self.assertEqual(items[0]["question"]["answer"]["final"], "A")
+        self.assertEqual(items[0]["question"]["solution"], "由题意得结论。")
+        self.assertEqual(route["answer_pages"]["source"], "vision")
+        self.assertEqual(route["answer_pages"]["filled"], 1)
+        self.assertEqual(len(saved), 1)
 
     async def test_no_answer_page_returns_handled_false(self) -> None:
         route: dict = {}
