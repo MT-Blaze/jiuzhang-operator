@@ -41,12 +41,18 @@ from app.core.ingest.intake import tables  # noqa: E402
 
 DIST = (plugin_source_root() or (ROOT / "plugins")) / "org.jiuzhang.editor" / "dist"
 
-# 与 test_ai_recognize / test_vlm_local_run 同形状：两行两列，单元格里带行内公式。
+# 与 test_ai_recognize 同形状：两行两列，单元格里带行内公式。
 TABLE_HTML = ("<table><tr><td>分组</td><td>频数 $f_i$</td></tr>"
               "<tr><td>$[0,10)$</td><td>12</td></tr></table>")
 TABLE_MARKDOWN = ("| 分组 | 频数 $f_i$ |\n"
                   "| :--- | ---: |\n"
                   "| $[0,10)$ | 12 |")
+SPAN_TABLE_HTML = (
+    '<table><tr><td>行政区</td><td>门类</td><td>个数</td></tr>'
+    '<tr><td rowspan="2">东城区</td><td>A: 革命遗址及革命纪念建筑物</td><td>3</td></tr>'
+    '<tr><td>C: 古建筑及历史纪念建筑物</td><td>5</td></tr>'
+    '<tr><td colspan="2">合计</td><td>8</td></tr></table>'
+)
 
 
 class EditorTableRenderTest(unittest.TestCase):
@@ -113,6 +119,13 @@ class EditorTableRenderTest(unittest.TestCase):
                     math: [...host.querySelectorAll('.ed-math')].map((n) => n.textContent),
                     cellMath: host.querySelectorAll('table.ed-table .ed-math').length,
                     firstCell: (host.querySelector('table.ed-table td') || {textContent: ''}).textContent,
+                    cellSpans: [...host.querySelectorAll('table.ed-table td')].map((td) => ({
+                      rowspan: td.getAttribute('rowspan'),
+                      colspan: td.getAttribute('colspan'),
+                      textAlign: getComputedStyle(td).textAlign,
+                      verticalAlign: getComputedStyle(td).verticalAlign,
+                      text: td.textContent,
+                    })),
                     text: host.innerText,
                     innerHTML: host.innerHTML,
                   };
@@ -183,6 +196,29 @@ class EditorTableRenderTest(unittest.TestCase):
         self.assertNotIn("tabular", row["text"])
         self.assertGreaterEqual(row["cellMath"], 1, "单元格公式仍要进 .ed-math")
         self.assertEqual(row["cellMath"], 2, "两个单元格公式都要渲染出来")
+
+    def test_06_merged_cells_render_as_td_spans_and_center(self) -> None:
+        """rowspan/colspan 保留为真合并单元格，且居中（含合并格）。"""
+        tabular = tables.convert_tables(SPAN_TABLE_HTML)
+        self.assertIn(r"\multirow{2}{*}{东城区}", tabular)
+        self.assertIn(r"\multicolumn{2}{c}{合计}", tabular)
+        row = self.render(tabular)
+        self.assertEqual(row["tables"], 1)
+        self.assertEqual(row["rows"], 4)
+        self.assertEqual(row["cells"], 10, "合并格不重复：3+3+2+2=10 个 td")
+        first = row["cellSpans"][3]
+        self.assertEqual(first["text"], "东城区")
+        self.assertEqual(first["rowspan"], "2")
+        self.assertIsNone(first["colspan"])
+        total = [c for c in row["cellSpans"] if c["text"] == "合计"][0]
+        self.assertEqual(total["colspan"], "2")
+        self.assertIsNone(total["rowspan"])
+        self.assertEqual(row["cellSpans"].count(next(
+            c for c in row["cellSpans"] if c["text"] == "东城区")), 1,
+            "合并格文字只出现一次")
+        for cell in row["cellSpans"]:
+            self.assertEqual(cell["textAlign"], "center", cell["text"])
+            self.assertEqual(cell["verticalAlign"], "middle", cell["text"])
 
 
 if __name__ == "__main__":

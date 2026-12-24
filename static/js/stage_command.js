@@ -30,7 +30,9 @@
     "bank.dashboard_stats", "bank.dashboard_heatmap",
     // 全库查重合并（九章题库数据看板独立入口）：读分组只读，合并走写令牌。
     "bank.dedupe_groups", "bank.dedupe_merge",
-    "basket.list", "basket.remove", "basket.clear",
+    // 组卷筛选级联目录（教材册次/章节/知识点/题型/难度/年级/模块）
+    "bank.paper_catalog",
+    "basket.list", "basket.add", "basket.remove", "basket.clear",
     "asset.upload",
     // 图片黑名单（按 sha256）：只有托管配图地址能进，写令牌由宿主代取。
     "asset.blacklist",
@@ -64,13 +66,19 @@
     "meta.region_picks", "meta.region_pick",
     // 军令 #25：拖入/粘贴的文件进中转站。
     "ingest.files",
-    // 本地 YOLO 模型仓库：查硬件/模型落地状态（只读），按需下载（老师点击才出网）。
-    "layout.model_status", "layout.model_download",
     // 模型注册表：目录 × 运行时三态（只读），配置页与引擎下拉的单源。
     "models.registry_status",
     // MinerU 本地一键装（老师点击才出网）＋安装进度只读＋启用/停用与默认选择代笔。
-    "models.mineru_install", "models.mineru_status", "models.prefs_save", "models.vlm_install", "models.vlm_status", "models.ocr_install", "models.ocr_status", "models.uninstall_vlm", "models.uninstall_mineru", "models.uninstall_ocr", "models.vlm_intern_install", "models.vlm_intern_status", "models.uninstall_vlm_intern", "models.vlm_minicpm_install", "models.vlm_minicpm_status", "models.uninstall_vlm_minicpm", "pending.return_batch",
+    "models.mineru_install", "models.mineru_status", "models.prefs_save", "models.uninstall_mineru", "pending.return_batch",
     "draft.save", "draft.load",
+    // 组卷排版后端：工作区配置/模板、试卷记录、成品预览与导出
+    "paper.config_load", "paper.config_save",
+    "paper.records_list", "paper.records_get", "paper.records_save", "paper.records_delete",
+    "paper.preview", "paper.export", "paper.pandoc_status",
+    // 讲题台：最近会话与按 source+item 保存的手写批注落工作区 lecture_sessions.toml
+    "lecture.sessions_load", "lecture.sessions_save",
+    // 公共题库检索（活跃 provider，只读）：讲题台首页从题库搜索选题，不影响各页签自有库
+    "bank.search",
     // 军令 #21：脏 LaTeX 清洗是确定性规则，不调模型也不碰题库；
     // 单独开一个通道，是为了让录题端与底座共用同一份清洗实现。
     "text.clean_latex",
@@ -85,14 +93,16 @@
     // AI 配置中心：密钥池只回掩码，Key 与写令牌都由宿主代持；拉模型与识别
     // 都是老师点按钮才出网，插件自己碰不到 Key 原文。
     "ai.center", "ai.account_save", "ai.account_delete",
-    "ai.assign", "ai.models", "ai.recognize"
+    "ai.assign", "ai.models", "ai.recognize",
+    // 最小通用 AI 对话（复用 AI 配置中心；AI 选题等只问模型选哪些题）
+    "ai.complete"
   ];
   // 智能体接口只对清单里声明了 ai:invoke 的插件开放：
   // 别的插件即使猜对方法名，也只会拿到 PERMISSION_DENIED。
   var AI_ONLY_METHODS = [
     "ui.params.set", "editor.apply_patch",
     "ai.center", "ai.account_save", "ai.account_delete",
-    "ai.assign", "ai.models", "ai.recognize"
+    "ai.assign", "ai.models", "ai.recognize", "ai.complete"
   ];
   // 预留：任何插件都可以读的宿主清单类方法（当前没有，保留分发判断口）。
   var AGENT_READ_METHODS = [];

@@ -34,7 +34,9 @@
     // 查重三栏：辅助栏裁判台发令变身、决断后换题、画布 Esc 收窗——双向各投对方一帧。
     "editor.dup_compare",
     // 录题偏好：辅助栏改三件高频参数，画布据此收敛行为（自动暂存/预设难度）。
-    "editor.settings"
+    "editor.settings",
+    // 组卷排版：画布与右栏辅助面板之间同步模板/参数（只改本插件状态）。
+    "paper.config_changed"
   ];
 
   function create(ctx) {

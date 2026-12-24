@@ -55,7 +55,7 @@ def _write_online_probe_zip(target: Path) -> None:
         "api_version": "1.0",
         "kind": "renderer",
         "description": "用于验证在线安装全链路的最小测试插件。",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "entry": {"frontend": "dist/index.html"},
         "slots": ["question.card"],
         "capabilities": ["question.render"],
@@ -63,7 +63,7 @@ def _write_online_probe_zip(target: Path) -> None:
     }
     with zipfile.ZipFile(target, "w") as zf:
         zf.writestr(f"{ONLINE_PROBE_ID}/plugin.toml", toml_io.dumps(manifest))
-        zf.writestr(f"{ONLINE_PROBE_ID}/LICENSE", "Apache License 2.0\n")
+        zf.writestr(f"{ONLINE_PROBE_ID}/LICENSE", "AGPL-3.0-only\n")
         zf.writestr(f"{ONLINE_PROBE_ID}/dist/index.html", "<!doctype html><html><body></body></html>")
         zf.writestr(f"{ONLINE_PROBE_ID}/dist/plugin.js", "/* probe */\n")
 

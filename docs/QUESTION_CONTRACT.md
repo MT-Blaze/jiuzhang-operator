@@ -8,9 +8,9 @@
 契约文件（`tests/test_question_contract.py:100-101`）。
 本文档与代码冲突时，一律以代码为准并回来改本文档。
 
-- 结构版本：`3.1`（`CONTRACT_VERSION`，`app/core/contract.py:15`）；`as_document()`
-  恒写 `3.1`（`app/core/question_contract.py:243`、`app/core/question_contract.py:249`）。
-  旧 `3.0` 文档收下并归一为 `3.1`（题源类型 `source.kind` 已于 3.1 移除）。
+- 结构版本：`3.2`（`CONTRACT_VERSION`，`app/core/contract.py:15`）；`as_document()`
+  恒写 `3.2`。旧 `3.0` / `3.1` 文档收下并归一为 `3.2`；3.2 在保留单值
+  `solution` 的前提下新增可选 `solutions`（一题多解，见「一题多解（solutions）」）。
 - 版本号与难度编码只有一份常量表 `app/core/contract.py`，SDK 门面
   `jzo_plugin_sdk/contract.py:9-17` 原样转出。
 - 文本字段：Markdown + LaTeX，行内 `$...$`，独立公式 `$$...$$`
@@ -74,7 +74,7 @@
 
 | 字段 | 必填 | 取值 / 上限 | 依据 |
 | --- | --- | --- | --- |
-| `schema_version` | 是 | 新文档写 `3.1`；旧值 `1.0` / `2.0` / `2.1` / `3.0` 收下并归一为 `3.1`；其余值报「必须是 3.1」 | `app/core/question_contract.py:135-141`、`app/core/contract.py:16` |
+| `schema_version` | 是 | 新文档写 `3.2`；旧值 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` 收下并归一为 `3.2`；其余值报「必须是 3.2」 | `app/core/question_contract.py`、`app/core/contract.py:16` |
 | `id` | 是 | `^q_[A-Za-z0-9_-]{8,64}$` | `app/core/question_contract.py:50`、`app/core/question_contract.py:145` |
 | `type` | 是 | `single_choice` / `multiple_choice` / `fill_blank` / `solution` / `proof`（**没有 `unknown`**） | `app/core/question_contract_stem.py:26`、`app/core/question_contract.py:146` |
 | `stem` | 是 | 字符串，1–50000 字符 | `app/core/question_contract.py:147-148` |
@@ -83,7 +83,8 @@
 | `ordinal` | 否 | 整数 1–99，缺省 `1` | `app/core/question_contract.py:161-162` |
 | `options` | 选择题必填 | 2–12 项；非选择题带选项即拒（旧文档不追溯） | `app/core/question_contract.py:167-179` |
 | `answer` | 否 | 见「题型与答案」 | `app/core/question_contract.py:181-198` |
-| `solution` | 否 | 1–50000 字符 | `app/core/question_contract.py:164-165` |
+| `solution` | 否 | 1–50000 字符；有 `solutions` 时恒等于主解内容 | `app/core/question_contract.py`、`app/core/question_contract_solution.py` |
+| `solutions` | 否 | 1–8 条解析数组；每条 `content` 1–50000 字符，可选 `title` ≤80 字符、`is_primary` 布尔；最多一条主解，缺省第一条为主解 | `app/core/question_contract_solution.py` |
 | `grade` | 否 | ≤20 字符 | `app/core/question_contract.py:163` |
 | `difficulty` / `level` | 二选一必填 | `L1`–`L5`；两者同时出现必须相同 | `app/core/question_contract.py:149-156` |
 | `tags` | 否 | ≤32 项，每项 1–32 字符，不得重复 | `app/core/question_contract.py:200-207` |
@@ -95,9 +96,34 @@
 
 `as_document()` 的固定输出键（`app/core/question_contract.py:247-271`）：`schema_version`、
 `id`、`type`、`stem_key`、`prompt`、`ordinal`、`stem`、`difficulty`、`meta` 必出；
-`options`、`answer`、`solution`、`grade`、`tags`、`taxonomy`、`source`、`images`、
-`extensions` 非空才出。`level` 只是入口别名，不会写进输出文档
-（`app/core/question_contract.py:256`）。
+`options`、`answer`、`solution`、`solutions`、`grade`、`tags`、`taxonomy`、`source`、
+`images`、`extensions` 非空才出。`level` 只是入口别名，不会写进输出文档。
+`solution` 始终是主解正文；旧文档不传 `solutions` 时输出不出现该键，与 3.1 逐字一致。
+
+## 一题多解（solutions）
+
+3.2 新增可选数组 `solutions`，一条 = 一种解法；数组顺序即展示顺序（落库为
+`question_solutions.sort_order`），每条可带标题（如「解法一」）与主解标记：
+
+```json
+"solutions": [
+  {"title": "解法一", "content": "配方法……", "is_primary": true},
+  {"title": "解法二", "content": "导数法……", "is_primary": false}
+]
+```
+
+归一规则（`app/core/question_contract_solution.py`）：
+
+- `solutions` 缺省：只认 `solution`，输出文档不新增键（旧客户端完全兼容）。
+- 给了 `solutions`：最多 8 条，每条正文 1–50000 字符且非空白，标题 ≤80 字符
+  （空串归一为无标题）；`is_primary=true` 最多一条，都没标时若 `solution`
+  恰好等于某一条正文则那条为主解，否则第一条为主解。
+- `solution` 恒等于主解正文；两者同时出现且不一致直接报错。
+- `solutions: []` 表示清空解析（此时不能再带非空 `solution`）。
+- 空数组、缺 `solutions` 的旧文档归一后都不会凭空长出 `solutions`。
+- 题库落库：每条解析写 `question_solutions` 一行（`title` / `content` / `is_primary` /
+  `sort_order`）；`title` 列由 schema v27 迁移新增（备份优先，旧单解行保持 `NULL`）。
+  读回时单解题仍只输出 `solution`，多解题（或带标题的单解）才带 `solutions`。
 
 ## 难度
 
@@ -262,7 +288,7 @@
 
 | 旧写法 | 3.0 处理 | 依据 |
 | --- | --- | --- |
-| `schema_version` 为 `1.0` / `2.0` / `2.1` / `3.0` | 收下并升为 `3.1` | `app/core/contract.py:16`、`app/core/question_contract.py:138-141` |
+| `schema_version` 为 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` | 收下并升为 `3.2` | `app/core/contract.py:16`、`app/core/question_contract.py` |
 | 缺 `stem_key` | 按 `id` 派生：`s_` + `id` 去掉 `q_` 前缀后只留 `[A-Za-z0-9_-]`，不足 8 位补 `0`，截到 64 位 | `app/core/question_contract.py:96-102`、`app/core/question_contract.py:157-158` |
 | 缺 `prompt` / `ordinal` | 补空串 / `1` | `app/core/question_contract.py:159-162` |
 | `difficulty` 写 `basic` / `medium` / `hard` / `novel` | 归一为 `L1` / `L2` / `L3` / `L4` | `app/core/contract.py:18-23` |
@@ -271,14 +297,14 @@
 | 旧文档在非选择题上挂 `options` | 不追溯（仅旧版本文档放行） | `app/core/question_contract.py:176-179` |
 | `type` 写 `unknown` | 不再合法：题型枚举已删 `unknown` | `app/core/question_contract_stem.py:26` |
 
-## 示例（3.1 标准文档）
+## 示例（3.2 标准文档）
 
 以下片段可直接作为插件 `seed/questions.toml` 的 `[[questions]]` 项，与
 `tests/test_question_contract.py:17-38` 的基准文档同构，逐字通过 `validate`：
 
 ```toml
 [[questions]]
-schema_version = "3.1"
+schema_version = "3.2"
 id = "q_01J9Z3K4M5N6P7Q8R9S0T1V2W3"
 type = "single_choice"
 stem_key = "s_01J9Z3K4M5N6P7Q8R9S0T1V2W3"

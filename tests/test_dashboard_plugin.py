@@ -34,6 +34,8 @@ STAGE = stage_source()
 RAIL_JS = (PLUGIN_DIR / "dist" / "rail.js").read_text(encoding="utf-8")
 DEDUPE_JS = (PLUGIN_DIR / "dist" / "dedupe.js").read_text(encoding="utf-8")
 PLUGIN_JS = (PLUGIN_DIR / "dist" / "plugin.js").read_text(encoding="utf-8") + RAIL_JS
+PLUGIN_UI_JS = (PLUGIN_DIR / "dist" / "plugin_ui.js").read_text(encoding="utf-8")
+PLUGIN_TOML = (PLUGIN_DIR / "plugin.toml").read_text(encoding="utf-8")
 PLUGIN_CSS = (PLUGIN_DIR / "dist" / "plugin.css").read_text(encoding="utf-8")
 PLUGIN_HTML = (PLUGIN_DIR / "dist" / "index.html").read_text(encoding="utf-8")
 MANIFEST = manifests.load_manifest(PLUGIN_DIR)
@@ -75,8 +77,10 @@ class HostWiringTest(unittest.TestCase):
     def test_01_relay_whitelist_has_dashboard_channels(self) -> None:
         self.assertIn('"bank.dashboard_stats"', STAGE)
         self.assertIn('"bank.dashboard_heatmap"', STAGE)
+        self.assertIn('"pending.batch_list"', STAGE)
         self.assertIn('fetchJson("/api/bank/dashboard/stats")', STAGE)
         self.assertIn('fetchJson("/api/bank/dashboard/heatmap")', STAGE)
+        self.assertIn('fetchJson("/api/pending/batches")', STAGE)
 
     def test_02_dedupe_entry_wired_to_host_relay(self) -> None:
         self.assertIn('"bank.dedupe_groups"', STAGE)
@@ -160,14 +164,25 @@ class DashboardUiContractTest(unittest.TestCase):
         self.assertNotIn('src="./plugin.js"', PLUGIN_HTML)
         self.assertNotIn('href="./plugin.css"', PLUGIN_HTML)
 
+    def test_06_pending_card_reads_live_pending_pool(self) -> None:
+        """待审核卡取中转站实时待审数（pending.batch_list），不再读题库旧迁移标记。"""
+        self.assertIn('call("pending.batch_list")', PLUGIN_JS)
+        self.assertIn("pending_count", PLUGIN_JS)
+        self.assertIn("system.pending_updated", PLUGIN_JS)
+        self.assertIn("system.pending_updated", PLUGIN_TOML)
+        self.assertIn("renderStats(results[0] || {}, results[2])", PLUGIN_JS)
+        self.assertIn("value: pendingCount", PLUGIN_UI_JS)
+        self.assertNotIn("pending_review", PLUGIN_JS + PLUGIN_UI_JS)
+
 
 class HeatmapRangeSwitchTest(unittest.TestCase):
-    """热力图时间维度：近一周 / 近一月 / 近一年，默认近一年。"""
+    """热力图时间维度：近一周 / 近一月 / 近一年，默认近一周。"""
 
-    def test_01_three_ranges_default_to_year(self) -> None:
+    def test_01_three_ranges_default_to_week(self) -> None:
         for label in ("近一周", "近一月", "近一年"):
             self.assertIn(label, PLUGIN_JS)
-        self.assertIn('DEFAULT_HEAT_RANGE = "year"', PLUGIN_JS)
+        self.assertIn('DEFAULT_HEAT_RANGE = "week"', PLUGIN_JS)
+        self.assertNotIn('DEFAULT_HEAT_RANGE = "year"', PLUGIN_JS)
         self.assertIn("db-range-switch", PLUGIN_JS)
         self.assertIn("db-range-btn", PLUGIN_CSS)
         self.assertIn('aria-pressed', PLUGIN_JS)
@@ -188,6 +203,19 @@ class HeatmapRangeSwitchTest(unittest.TestCase):
 
     def test_04_hover_keeps_date_and_count(self) -> None:
         self.assertIn('node.title = cell.date + "：" + cell.count + " 题"', PLUGIN_JS)
+
+    def test_05_copy_uses_data_and_never_zhanji(self) -> None:
+        """用户口径：看板文案一律称「数据」，不出现「战绩」。"""
+        for label, source in (("plugin.js", PLUGIN_JS),
+                              ("plugin_ui.js", PLUGIN_UI_JS),
+                              ("plugin.toml", PLUGIN_TOML)):
+            self.assertNotIn("战绩", source, f"{label} 不得残留「战绩」")
+        self.assertIn("录题数据一览", PLUGIN_JS)
+        # 默认 week 档 title 为「近一周」，骨架与切档两处标题都拼「录题数据」。
+        self.assertIn(
+            '{ key: "week", label: "近一周", title: "近一周", days: 7 }', PLUGIN_JS)
+        self.assertIn('heatSpec().title + "录题数据"', PLUGIN_JS)
+        self.assertIn('spec.title + "录题数据"', PLUGIN_JS)
 
 
 if __name__ == "__main__":

@@ -21,11 +21,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import mock
 
-from app.core.ingest.recognize import (mineru, mineru_extract, mineru_whole,
+from app.core.ingest.recognize import (mineru, mineru_download, mineru_extract,
+                                       mineru_whole, pdf_question_text,
                                        router as recognize_router, whole_anchor)
 from app.core.ingest.recognize import shared as recognize_shared
 from app.core.pending import assets, db as pending_db
 from app.core.pending.batch import batches
+from tests.test_ai_backfill import _extraction_result, _parse_numbers
 
 
 def _binding() -> SimpleNamespace:
@@ -157,6 +159,80 @@ class SplitMarkdownTest(unittest.TestCase):
         self.assertEqual([option["key"] for option in document["options"]],
                          ["A", "B", "C", "D"])
 
+    def test_q11_lowercase_variable_list_is_not_split_as_options(self) -> None:
+        """B-093 第 11 题：其中 a、b、c、S 为三角形的三边和面积，不是选项链。"""
+        block = (
+            "11. 南宋数学家秦九韶在《数书九章》中提出“三斜求积术”，"
+            "可用公式 $S=\\sqrt{\\frac{1}{4}\\left[c^{2}a^{2}-\\left(\\frac{c^{2}+a^{2}-b^{2}}{2}\\right)^{2}\\right]}$"
+            "（其中 a、b、c、S 为三角形的三边和面积）表示．在 $\\triangle ABC$ 中，"
+            "a、b、c 分别为角 A、B、C 所对的边，则下列命题正确的是（）\n"
+            "A. $\\triangle ABC$ 面积的最大值是 $\\frac{9}{4}\\sqrt{3}$ "
+            "B. $c = \\sqrt{3}a$ C. $b = \\sqrt{3}c$ "
+            "D. $\\triangle ABC$ 面积的最大值是 $\\sqrt{3}$\n"
+        )
+        document, _refs = whole_anchor.document_of_with_images(
+            block, 11, "multiple_choice")
+        self.assertIn("为三角形的三边和面积", document["stem"])
+        self.assertIn("分别为角", document["stem"])
+        self.assertIn("所对的边", document["stem"])
+        self.assertNotIn("$A$.$B$", document["stem"])
+        self.assertEqual([option["key"] for option in document["options"]],
+                         ["A", "B", "C", "D"])
+        self.assertEqual(len(document["options"]), 4)
+
+    def test_b093_instruction_area_and_repeated_cover_are_stripped(self) -> None:
+        """B-093 模式：考生注意 + 1.–4. 说明不算题号；答案区前重复卷头剥离。"""
+        markdown = (
+            "# 牡丹江二中 2023—2024 学年度第二学期高一学年期末考试\n\n"
+            "# 数学\n\n"
+            "考生注意：\n\n"
+            "1.本试卷满分 150 分，考试时间 120 分钟.\n\n"
+            "2.答题前，考生务必用直径0.5毫米黑色墨水签字笔将密封线内项目填写清楚.\n\n"
+            "3.考生作答时，请将答案答在答题卡上.\n\n"
+            "4.本卷命题范围：必修第二册、空间向量与立体几何.\n\n"
+            "## 一、选择题：本题共2小题，每小题5分\n\n"
+            "1. 若复数 $\\frac{2-m\\mathrm{i}}{\\mathrm{i}}+5-\\mathrm{i}$ 为纯虚数，则 $m=$ （ ）A.5 B.-5 C.3 D.-3\n\n"
+            "2. 在 $\\triangle ABC$ 中，则 $AC$ 的长为（）\nA. 1\nB. $\\sqrt{2}$\n\n"
+            "## 四、解答题：本大题共1小题\n\n"
+            "3. 如图，正三棱柱的所有棱长都为 2.\n（1）求证：结论成立；\n\n"
+            "# 牡丹江二中 2023—2024 学年度第二学期高一学年期末考试\n\n"
+            "# 数学\n\n"
+            "考生注意：\n\n"
+            "1.本试卷满分 150 分，考试时间 120 分钟.\n\n"
+            "2.答题前，考生务必用黑色签字笔填写清楚.\n\n"
+            "## 一、选择题：本题共2小题\n\n"
+            "1. 若复数…【答案】A\n\n"
+            "2. 在 $\\triangle ABC$ 中…【答案】D\n\n"
+            "## 四、解答题\n\n"
+            "3. 如图…【答案】（1）证明见解析\n"
+        )
+        parsed, tail = mineru_whole.split_with_tail_kinds(markdown)
+        self.assertEqual([number for number, _text, _kind in parsed], [1, 2, 3])
+        self.assertEqual([kind for _number, _text, kind in parsed],
+                         ["single_choice", "single_choice", "solution"])
+        self.assertNotIn("考生注意", parsed[0][1])
+        self.assertNotIn("本试卷满分", parsed[0][1])
+        self.assertNotIn("牡丹江二中", parsed[-1][1])
+        self.assertNotIn("# 数学", parsed[-1][1])
+        self.assertNotIn("考生注意", parsed[-1][1])
+        self.assertNotIn("本卷命题范围", parsed[-1][1])
+        self.assertIn("（1）求证：结论成立", parsed[-1][1])
+        self.assertTrue(tail.startswith("## 一、选择题"), tail[:80])
+
+    def test_guards_skip_kaosheng_zhuyi_instruction_area(self) -> None:
+        from app.core.ingest.recognize import guards
+
+        lines = [
+            {"text": "考生注意："},
+            {"text": "1.本试卷满分 150 分."},
+            {"text": "2.答题前，考生务必将密封线内项目填写清楚."},
+            {"text": "一、单项选择题"},
+            {"text": "1. 已知 $a=1$."},
+        ]
+        starts, heads, _bad = guards._line_evidence({1: lines}, 1)
+        self.assertEqual(starts, [1])
+        self.assertEqual(heads, [1])
+
 
 class DecideTest(unittest.TestCase):
     """整卷条件：PDF、页数 ≤200（MinerU 单文件上限）、副本读得出；其余回退单题批送。"""
@@ -239,6 +315,8 @@ class MappingTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(mineru_whole, "document_of_with_images",
                                   side_effect=build), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save):
@@ -305,6 +383,8 @@ class StemImageBackfillTest(unittest.IsolatedAsyncioTestCase):
         }
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[outcome]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 mock.patch.object(whole_anchor, "_stem_blacklisted",
                                   return_value=False), \
@@ -379,6 +459,8 @@ class WholeRunTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(mineru_whole, "decide",
                                return_value={"ok": True, "name": "原卷.pdf",
                                              "data": b"%PDF-7", "pages": 7}), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(mineru_extract, "extract_batch", side_effect=fake_batch), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 mock.patch.object(recognize_shared, "item_image_bytes") as images:
@@ -519,6 +601,171 @@ class RouterWholeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(route.get("failures") or [], [])
         self.assertTrue(result["done"])
         self.assertIn("整卷 MinerU 解析失败", route["note"])
+
+
+class PdfTextFallbackTest(unittest.TestCase):
+    """PDF 文本层兜底：带前缀版面文件名、父级 bbox 继承、缺题/缺选项补回源文。"""
+
+    def test_prefixed_layout_files_are_recognized(self) -> None:
+        self.assertTrue(mineru_download._is_layout_file("out/abc_content_list.json"))
+        self.assertTrue(mineru_download._is_layout_file("out/abc_middle.json"))
+        self.assertTrue(mineru_download._is_layout_file("content_list.json"))
+        self.assertFalse(mineru_download._is_layout_file("out/other.json"))
+
+    def test_prefixed_layout_json_is_read_from_zip_with_page_and_bbox(self) -> None:
+        import io
+        import json as _json
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("out/full.md", "1. 题干\n![](images/a.jpg)\n")
+            archive.writestr("out/images/a.jpg", b"\x89PNG\r\n\x1a\nimg")
+            archive.writestr("out/abc_content_list.json", _json.dumps([
+                {"page_idx": 3, "bbox": [100, 200, 400, 600],
+                 "img_path": "images/a.jpg"},
+            ]))
+        markdown, images, layout = mineru_download.pick_package_full(buffer.getvalue())
+        self.assertIn("题干", markdown)
+        self.assertIn("out/images/a.jpg", images)
+        self.assertEqual(layout, [{"path": "images/a.jpg", "page_idx": 3,
+                                   "bbox": [0.1, 0.2, 0.4, 0.6]}])
+
+    def test_layout_bbox_is_inherited_from_parent_block(self) -> None:
+        data = {
+            "pdf_info": [{
+                "page_idx": 2,
+                "para_blocks": [{
+                    "bbox": [100, 200, 400, 600],
+                    "lines": [{"spans": [{"image_path": "images/a.jpg"}]}],
+                }],
+            }],
+        }
+        records = mineru_download._collect_layout(data)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["path"], "images/a.jpg")
+        self.assertEqual(records[0]["page_idx"], 2)
+        self.assertEqual(records[0]["bbox"], [0.1, 0.2, 0.4, 0.6])
+
+    def test_b092_q10_is_inserted_from_pdf_text_block(self) -> None:
+        markdown = (
+            "## 二、多项选择题\n\n"
+            "9. 光明学校调查，下列说法正确的是（ ）A.甲 B.乙 C.丙 D.丁\n\n"
+            "11. 如图，正方形 ABCD 折叠，则（ ）A.甲 B.乙 C.丙 D.丁\n")
+        parsed, tail = mineru_whole.split_with_tail_kinds(markdown)
+        pdf_blocks = {
+            10: {"text": "10．下列说法正确的是（ ）\n"
+                         "A．用简单随机抽样个体 m 被抽到的概率是 0.2\n"
+                         "B．一组数据的方差是 5\n"
+                         "C．分位数是 17\n"
+                         "D．标准差为 16",
+                 "page_no": 2, "kind": "multiple_choice"},
+            11: {"text": "11．如图，正方形 ABCD 折叠，则（ ）", "page_no": 2,
+                 "kind": "multiple_choice"},
+        }
+        new_md, recovered = pdf_question_text.augment_markdown_from_pdf(
+            markdown, parsed, [9, 10, 11], pdf_blocks)
+        self.assertEqual([item["question_no"] for item in recovered], [10])
+        self.assertEqual(recovered[0]["action"], "insert")
+        parsed2, _tail = mineru_whole.split_with_tail_kinds(new_md)
+        self.assertIn(10, [number for number, _text, _kind in parsed2])
+        q10 = next(text for number, text, _kind in parsed2 if number == 10)
+        self.assertIn("用简单随机抽样", q10)
+
+    def test_b105_q2_options_are_appended_from_pdf_text(self) -> None:
+        markdown = (
+            "## 一、选择题\n\n"
+            "2. 某个容量为 1000 的样本的频率分布直方图如下，则在区间上的数据的频数为（）\n\n"
+            "3. 烟花三月的概率为（）A.1 B.2 C.3 D.4\n")
+        parsed, _tail = mineru_whole.split_with_tail_kinds(markdown)
+        pdf_blocks = {
+            2: {"text": "2. 某个容量为 1000 的样本的频率分布直方图如下\n"
+                        "A. 300 B. 30 C. 20 D. 200",
+                "page_no": 1, "kind": "single_choice"},
+            3: {"text": "3. 烟花三月的概率为（）A.1 B.2 C.3 D.4\n",
+                "page_no": 1, "kind": "single_choice"},
+        }
+        new_md, recovered = pdf_question_text.augment_markdown_from_pdf(
+            markdown, parsed, [2, 3], pdf_blocks)
+        self.assertEqual([(item["question_no"], item["action"])
+                          for item in recovered], [(2, "options")])
+        parsed2, _tail = mineru_whole.split_with_tail_kinds(new_md)
+        q2 = next(text for number, text, _kind in parsed2 if number == 2)
+        self.assertIn("A. 300 B. 30 C. 20 D. 200", q2)
+        self.assertNotIn("A. 300", next(text for number, text, _kind in parsed2
+                                       if number == 3))
+
+
+class WholeUpsertTest(unittest.IsolatedAsyncioTestCase):
+    """AI 主结果按题号落池：缺行补建、真实落库数写 route、失败不悄悄回退。"""
+
+    async def test_ai_accepted_question_without_row_is_inserted(self) -> None:
+        route: dict = {}
+        items = [_item(1), _item(2)]
+        markdown = (
+            "## 一、选择题\n\n"
+            "1. 题干一 已知 $x=1$ （ ）A.1 B.2 C.3 D.4\n\n"
+            "2. 题干二 已知 $x=2$ （ ）A.1 B.2 C.3 D.4\n\n"
+            "3. 题干三 已知 $x=3$ （ ）A.1 B.2 C.3 D.4\n")
+        saved: list[tuple[object, dict]] = []
+
+        def save(item, document, _batch_id, _origin, _failure=None, **_kwargs):
+            saved.append((item, document))
+            return True
+
+        async def fake_call(binding, system, user, spot, semaphore):
+            if spot.startswith("知识点"):
+                import json as _json
+                payload = _json.loads(user.split("\n", 1)[1])
+                return _extraction_result({}, _json.dumps({"questions": []}))
+            rows = []
+            for number in (1, 2, 3):
+                rows.append({
+                    "question_no": number, "type": "single_choice",
+                    "stem": "题干%s 已知 $x=%d$ （ ）" % (["一", "二", "三"][number - 1], number),
+                    "options": [{"key": "A", "content": "1"},
+                                {"key": "B", "content": "2"},
+                                {"key": "C", "content": "3"},
+                                {"key": "D", "content": "4"}],
+                    "answer": "A", "answer_keys": ["A"], "solution": "",
+                    "difficulty": "L2", "module_code": "set_logic"})
+            wanted = _parse_numbers(user) or [1, 2, 3]
+            return _extraction_result({row["question_no"]: row
+                                       for row in rows if row["question_no"] in wanted})
+
+        from unittest import mock as _mock
+
+        binding = SimpleNamespace(base_url="https://mineru.test", api_key="k",
+                                  model="mineru")
+        with _mock.patch.object(mineru_extract, "extract_batch",
+                                return_value=[{"ok": True, "markdown": markdown}]), \
+                _mock.patch.object(mineru_whole.ai_backfill, "mode", return_value="ai"), \
+                _mock.patch.object(mineru_whole.ai_backfill, "catalog_data",
+                                   return_value={"modules": [], "knowledge_points": []}), \
+                _mock.patch.object(mineru_whole.ai_backfill, "_resolve_binding",
+                                   return_value=SimpleNamespace(api_key="k", base_url="https://ai.test/v1",
+                                                                model="mock", name="Mock",
+                                                                reasoning_effort="", task="solve",
+                                                                is_configured=True)), \
+                _mock.patch.object(mineru_whole.ai_backfill, "_call_model", side_effect=fake_call), \
+                _mock.patch.object(recognize_shared, "save_back", side_effect=save), \
+                _mock.patch.object(mineru_whole, "region_anchors", return_value={}), \
+                _mock.patch.object(batches, "resequence_by_question_no", return_value=[]):
+            result = await mineru_whole._run_whole(
+                "B-UP", items, [0, 1], binding, route, None,
+                {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["persisted"], 3)
+        self.assertEqual(route["persisted_questions"], 3)
+        self.assertEqual(route["mineru_questions"], 3)
+        self.assertEqual(route["missing_question_nos"], [])
+        numbers = [int((doc.get("source") or {}).get("question_no") or 0)
+                   for _item_, doc in saved]
+        self.assertEqual(sorted(numbers), [1, 2, 3])
+        third = next(item for item, doc in saved
+                     if str((doc.get("source") or {}).get("question_no")) == "3")
+        self.assertNotIn("id", third, "库里没有第 3 题：按新行补建")
+        self.assertEqual(third["page_no"], 1)
 
 
 if __name__ == "__main__":

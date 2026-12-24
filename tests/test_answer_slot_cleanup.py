@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from app.core.content import question_text
@@ -199,8 +200,9 @@ class TrailingImageSlotTest(unittest.TestCase):
                     r"则 $m = (\quad)$", kind)
                 self.assertEqual(out["text"], r"则 $m = \paren$")
                 document = {"type": kind, "stem": r"则 $m = (\quad)$"}
+                # 落库收口把作答位拆出公式：\paren 不在 $...$ 里。
                 self.assertEqual(question_text.finalize_answer_slots(document)["stem"],
-                                 r"则 $m = \paren$")
+                                 r"则 $m =$ \paren")
 
     def test_solution_image_is_not_given_a_slot(self) -> None:
         document = {"type": "solution", "stem": "如图\n\n![](/static/pending/a.png)"}
@@ -294,6 +296,143 @@ class NormalizeMathSymbolsTest(unittest.TestCase):
         text = "cosC 是正文里的英文，不是公式"
         self.assertEqual(question_text.normalize_math_symbols(text)["text"], text)
 
+    def test_triangle_variants_become_standard_triangle(self) -> None:
+        # 四种漏网写法（△ / 三角形 / Δ / \Delta）+ 任意三个大写字母，数学段内外都归一。
+        cases = {
+            "求△ABC 的面积.": "求$\\triangle ABC$ 的面积.",
+            "△AEB≌△ADC": "$\\triangle AEB$≌$\\triangle ADC$",
+            "三角形ABC的面积": "$\\triangle ABC$的面积",
+            "三角形 ADP 中": "$\\triangle ADP$ 中",
+            "ΔABC 中": "$\\triangle ABC$ 中",
+            "\\Delta ABC 中": "$\\triangle ABC$ 中",
+            "$△ABC$ 中": "$\\triangle ABC$ 中",
+            "$Rt△ABC$ 中": "$\\mathrm{Rt}\\triangle ABC$ 中",
+            "$△SBD$": "$\\triangle SBD$",
+            "$三角形ABC$": "$\\triangle ABC$",
+            "$ΔABC$": "$\\triangle ABC$",
+            "$\\Delta ABC$": "$\\triangle ABC$",
+            "$\\DeltaABC$": "$\\triangle ABC$",
+            "$\\Delta  ABC$": "$\\triangle ABC$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_math_symbols(source)
+                self.assertEqual(out["text"], expected)
+                self.assertEqual(out["text"].count("$") % 2, 0)
+                again = question_text.normalize_math_symbols(out["text"])
+                self.assertEqual(again["text"], out["text"])
+                self.assertFalse(again["changed"])
+
+    def test_triangle_lookalikes_and_text_groups_untouched(self) -> None:
+        unchanged = (
+            "判别式 Δ=b^{2}-4ac，Δ>0，Δx 不是三角形",
+            "$\\Delta > 0$，$\\Delta \\leqslant 0$，$\\Delta x$，$\\Delta ABCD$，$\\Delta$",
+            "三角形面积与解三角形，△AB 与 △ABCD 都不动",
+            "$\\triangle ABC$ 已是标准写法",
+            "在 $\\text{△ABC}$ 与 $\\text{三角形ABC}$ 中，文字组不改",
+            "$\\textbf{△ABC}$ 与 \\text{三角形ABC} 也不改",
+        )
+        for text in unchanged:
+            with self.subTest(text=text):
+                out = question_text.normalize_math_symbols(text)
+                self.assertEqual(out["text"], text)
+                self.assertFalse(out["changed"])
+
+    def test_outside_triangle_dollars_stay_paired_and_merge_adjacent(self) -> None:
+        cases = {
+            "已知 $x$，求△ABC 的面积": "已知 $x$，求$\\triangle ABC$ 的面积",
+            "$a$△ABC": "$a\\triangle ABC$",
+            "△ABC$x$": "$\\triangle ABCx$",
+            "$a$△ABC$b$": "$a$ $\\triangle ABC$ $b$",
+            "△ABC与△DEF": "$\\triangle ABC$与$\\triangle DEF$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_math_symbols(source)
+                self.assertEqual(out["text"], expected)
+                self.assertNotIn("$$", out["text"])
+                self.assertEqual(out["text"].count("$") % 2, 0)
+                again = question_text.normalize_math_symbols(out["text"])
+                self.assertEqual(again["text"], out["text"])
+                self.assertFalse(again["changed"])
+
+    def test_rt_triangle_standard_form_and_vertices(self) -> None:
+        cases = {
+            "在 Rt△PBE 中": "在 $\\mathrm{Rt}\\triangle PBE$ 中",
+            "Rt△ABC": "$\\mathrm{Rt}\\triangle ABC$",
+            "$Rt△ABC$ 中": "$\\mathrm{Rt}\\triangle ABC$ 中",
+            "Rt△AD'O 中": "$\\mathrm{Rt}\\triangle AD'O$ 中",
+            "Rt△A_1B_1C_1 中": "$\\mathrm{Rt}\\triangle A_{1}B_{1}C_{1}$ 中",
+            "Rt△A_{1}B_{1}C_{1} 中": "$\\mathrm{Rt}\\triangle A_{1}B_{1}C_{1}$ 中",
+            "Rt△O₁O₂E 中": "$\\mathrm{Rt}\\triangle O_{1}O_{2}E$ 中",
+            "在 $Rt△AD'O$ 中": "在 $\\mathrm{Rt}\\triangle AD'O$ 中",
+            "在 $Rt_{\\triangle}BCF$ 中": "在 $\\mathrm{Rt}\\triangle BCF$ 中",
+            "在 $\\mathrm{Rt}_{\\triangle}POE$ 中": "在 $\\mathrm{Rt}\\triangle POE$ 中",
+            "在 $Rt_{\\triangle ABC}$ 中": "在 $\\mathrm{Rt}\\triangle ABC$ 中",
+            "在 $Rt$\\triangle ADE$ 中": "在 $\\mathrm{Rt}\\triangle ADE$ 中",
+            "在 $Rt$ $\\triangle ADE$ 中": "在 $\\mathrm{Rt}\\triangle ADE$ 中",
+            "在$Rt\\triangle PBE$中": "在$\\mathrm{Rt}\\triangle PBE$中",
+            "在 $Rt\\triangle ABC$ 中": "在 $\\mathrm{Rt}\\triangle ABC$ 中",
+            "Rt\\triangle ABC": "$\\mathrm{Rt}\\triangle ABC$",
+            "在 $Rt△$ $AA_{1}P$ 中": "在 $\\mathrm{Rt}\\triangle AA_{1}P$ 中",
+            "在 $Rt△$ $O_{2}\\,O_{1}\\,D_{1}$ 中":
+                "在 $\\mathrm{Rt}\\triangle O_{2}\\,O_{1}\\,D_{1}$ 中",
+            "在 $∴ R\\,\\mathrm{t}△O₁O₂E$ 中":
+                "在 $∴ \\mathrm{Rt}\\triangle O_{1}O_{2}E$ 中",
+            "在 R\\,\\mathrm{t}△O₁O₂E 中":
+                "在 $\\mathrm{Rt}\\triangle O_{1}O_{2}E$ 中",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_math_symbols(source)
+                self.assertEqual(out["text"], expected)
+                self.assertEqual(out["text"].count("$") % 2, 0)
+                self.assertNotIn("$Rt$\\triangle", out["text"])
+                again = question_text.normalize_math_symbols(out["text"])
+                self.assertEqual(again["text"], out["text"])
+                self.assertFalse(again["changed"])
+
+    def test_rt_triangle_two_occurrences_keep_newlines_and_pairs(self) -> None:
+        raw = ("在 Rt△ADE 中，设 x=1。\n\n"
+               "在 Rt△ABH 中，设 y=2。")
+        out = question_text.normalize_math_symbols(raw)
+        self.assertEqual(
+            out["text"],
+            "在 $\\mathrm{Rt}\\triangle ADE$ 中，设 x=1。\n\n"
+            "在 $\\mathrm{Rt}\\triangle ABH$ 中，设 y=2。")
+        self.assertEqual(out["text"].count("\n"), raw.count("\n"))
+        self.assertEqual(out["text"].count("$") % 2, 0)
+        self.assertNotIn("$Rt$\\triangle", out["text"])
+        again = question_text.normalize_math_symbols(out["text"])
+        self.assertEqual(again["text"], out["text"])
+        self.assertFalse(again["changed"])
+        pbe = "在 Rt△PBE 中，PE=1。\n\n在 Rt△PBE 中，PE=2。"
+        cleaned = question_text.clean_recognized_text(pbe, "", "解析")
+        self.assertEqual(
+            cleaned["text"],
+            "在 $\\mathrm{Rt}\\triangle PBE$ 中，PE=1。\n\n"
+            "在 $\\mathrm{Rt}\\triangle PBE$ 中，PE=2。")
+        self.assertEqual(cleaned["text"].count("\n"), pbe.count("\n"))
+        self.assertEqual(cleaned["text"].count("$") % 2, 0)
+        self.assertNotIn("$Rt$\\triangle", cleaned["text"])
+
+    def test_rt_triangle_lookalikes_and_area_subscripts_untouched(self) -> None:
+        unchanged = (
+            "Rt△ABCD 与 Rt△AB 都不是三点写法",
+            "判别式 Δ>0，Δx 不是三角形，Rt 不是三角形前缀",
+            "$\\Delta = 9 - 4(4a - 1)$",
+            "$\\triangle ABCD$ 已是四点",
+            "$S_{\\triangle ABC} = 6$ 正常面积下标",
+            "$\\text{Rt△ABC}$ 与 $\\text{Rt}_{\\triangle}ABC$ 不改",
+            "$\\text{Rt\\triangle ABC}$ 不改",
+            "Rt 后面不接三角形时不动，如 Rt 表示其它缩写",
+        )
+        for text in unchanged:
+            with self.subTest(text=text):
+                out = question_text.normalize_math_symbols(text)
+                self.assertEqual(out["text"], text)
+                self.assertFalse(out["changed"])
+
 
 class CleanRecognizedTextTest(unittest.TestCase):
     def test_pipeline_and_idempotence(self) -> None:
@@ -311,6 +450,273 @@ class CleanRecognizedTextTest(unittest.TestCase):
         out = question_text.clean_recognized_text(None, "single_choice")
         self.assertEqual(out["text"], "")
         self.assertFalse(out["changed"])
+
+    def test_clean_recognized_text_normalizes_triangle_forms(self) -> None:
+        stem = ("在△ABC中，$A=90^\\circ$，$\\Delta AEB$ 为等腰三角形，"
+                "正三角形BCD中，求△ACD 的面积.")
+        first = question_text.clean_recognized_text(stem, "solution", "题干")
+        self.assertIn("symbols", first["rules"])
+        self.assertEqual(
+            first["text"],
+            "在$\\triangle ABC$中，$A=90^\\circ$，$\\triangle AEB$ 为等腰三角形，"
+            "正$\\triangle BCD$中，求$\\triangle ACD$ 的面积.")
+        self.assertEqual(first["text"].count("$") % 2, 0)
+        second = question_text.clean_recognized_text(
+            first["text"], "solution", "题干")
+        self.assertFalse(second["changed"])
+        self.assertEqual(second["text"], first["text"])
+
+
+class FinalizeTriangleSymbolTest(unittest.TestCase):
+    """落库收口与识别出口共用同一份三角形归一，且幂等。"""
+
+    def test_finalize_stem_solution_options(self) -> None:
+        document = {
+            "type": "solution",
+            "stem": "求△ABC 的面积.",
+            "solution": "在 $Rt△ABC$ 中，$AB=1$；由 $\\Delta ACD$ 得证。",
+            "options": [{"key": "A", "content": "三角形ABC 是锐角三角形"}],
+            "answer": {"kind": "solution", "final": "△ABC"},
+        }
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(document["stem"], "求$\\triangle ABC$ 的面积.")
+        self.assertEqual(
+            document["solution"],
+            "在 $\\mathrm{Rt}\\triangle ABC$ 中，$AB=1$；由 $\\triangle ACD$ 得证。")
+        self.assertEqual(
+            document["options"][0]["content"],
+            "$\\triangle ABC$ 是锐角三角形")
+        # 答案字段不归本收口管，保持原样。
+        self.assertEqual(document["answer"]["final"], "△ABC")
+        snapshot = repr(document)
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(repr(document), snapshot)
+
+
+class RomanSubLabelTest(unittest.TestCase):
+    """小问标号统一：全角括号 + Unicode 罗马数字，公式包裹拆成纯文本。"""
+
+    def test_standard_and_ocr_variants(self) -> None:
+        cases = {
+            "(I)": "（Ⅰ）", "(II)": "（Ⅱ）", "(III)": "（Ⅲ）",
+            "(IV)": "（Ⅳ）", "(V)": "（Ⅴ）", "(VI)": "（Ⅵ）", "(X)": "（Ⅹ）",
+            "（Ⅰ)": "（Ⅰ）", "(Ⅱ）": "（Ⅱ）", "（Ⅱ）": "（Ⅱ）",
+            "(L)": "（Ⅰ）", "(IL)": "（Ⅱ）", "(LI)": "（Ⅱ）",
+            "(LL)": "（Ⅱ）", "(LLL)": "（Ⅲ）",
+            "($I$)": "（Ⅰ）", "($II$)": "（Ⅱ）",
+            "$(I)$": "（Ⅰ）", "$(II)$": "（Ⅱ）", "$(III)$": "（Ⅲ）",
+            "$（Ⅰ）$": "（Ⅰ）", "$(\\mathrm{I})$": "（Ⅰ）",
+            "$(\\text{I})$": "（Ⅰ）", "$\\left(I\\right)$": "（Ⅰ）",
+            "$(II) 6$": "（Ⅱ） 6",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_split_labels_out_of_formula_and_keep_other_math(self) -> None:
+        cases = {
+            "($II$)若 $a = 2$": "（Ⅱ）若 $a = 2$",
+            "$(I)$ $\\dfrac{4}{5}$ $(II)$ $\\dfrac{2\\sqrt{5}-\\sqrt{15}}{10}$":
+                "（Ⅰ） $\\dfrac{4}{5}$ （Ⅱ） $\\dfrac{2\\sqrt{5}-\\sqrt{15}}{10}$",
+            "$(I) 5 (II)$ $\\left(k + \\dfrac{1}{12}\\right)$":
+                "（Ⅰ） 5 （Ⅱ） $\\left(k + \\dfrac{1}{12}\\right)$",
+            "$(I)x^2+1$": "（Ⅰ）$x^2+1$",
+            "$(I) \\dfrac{1}{2}$": "（Ⅰ） $\\dfrac{1}{2}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                self.assertEqual(out["text"].count("$") % 2, 0)
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_lookalikes_are_not_touched(self) -> None:
+        for text in ("(1)", "(2)", "(i)", "(ii)", "(iii)", "(I+1)",
+                     "(1,2)", "(N - V)", "$f(I)$", "$1(I)$"):
+            with self.subTest(text=text):
+                out = question_text.normalize_question_notation(text)
+                self.assertEqual(out["text"], text)
+                self.assertFalse(out["changed"])
+
+
+class SlotOutsideMathTest(unittest.TestCase):
+    r"""``\fillin`` / ``\paren`` 绝不留在公式里，剩余数学段仍成对包裹。"""
+
+    def test_slot_commands_are_unwrapped(self) -> None:
+        cases = {
+            "$\\fillin$": "\\fillin",
+            "$B = \\fillin$": "$B =$ \\fillin",
+            "$\\sin\\dfrac{2023\\pi}{6}=\\paren$":
+                "$\\sin\\dfrac{2023\\pi}{6}=$ \\paren",
+            "$A \\cap B = \\paren$": "$A \\cap B =$ \\paren",
+            "$\\fillin$.$": "\\fillin.",
+            "$x=\\fillin+1$": "$x=$ \\fillin $+1$",
+            "$\\fillin$ 千米": "\\fillin 千米",
+            "\\fillin 已是裸命令": "\\fillin 已是裸命令",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                spans = question_text.latex_style_dict.math_spans(out["text"])
+                for start, end, _unclosed in spans:
+                    self.assertNotRegex(out["text"][start:end],
+                                        r"\\(?:fillin|paren)")
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_finalize_covers_stem_options_solution_answer_prompt(self) -> None:
+        document = {
+            "type": "solution",
+            "stem": "在 $\\triangle ABC$ 中，若 $B = \\fillin$，则 $x=\\paren$",
+            "solution": "（Ⅰ）由 $(II)$ 得 $y=\\fillin$",
+            "options": [{"key": "A", "content": "$A \\cap B = \\paren$"}],
+            "answer": {"kind": "text", "content": "$(I)$ $B = \\fillin$",
+                       "final": "$x = \\paren$"},
+            "prompt": "$p = \\fillin$",
+        }
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(
+            document["stem"],
+            "在 $\\triangle ABC$ 中，若 $B =$ \\fillin，则 $x=$ \\paren")
+        self.assertEqual(document["solution"], "（Ⅰ）由 （Ⅱ） 得 $y=$ \\fillin")
+        self.assertEqual(document["options"][0]["content"],
+                         "$A \\cap B =$ \\paren")
+        self.assertEqual(document["answer"]["content"],
+                         "（Ⅰ） $B =$ \\fillin")
+        self.assertEqual(document["answer"]["final"], "$x =$ \\paren")
+        self.assertEqual(document["prompt"], "$p =$ \\fillin")
+        snapshot = repr(document)
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(repr(document), snapshot)
+
+    def test_clean_recognized_text_applies_all_cleanup(self) -> None:
+        out = question_text.clean_recognized_text(
+            "($II$)若 $B = \\fillin$，且 $x=\\paren$；$\\fillin$.$",
+            "fill_blank", "题干")
+        self.assertEqual(
+            out["text"], "（Ⅱ）若 $B =$ \\fillin，且 $x=$ \\paren；\\fillin.")
+        self.assertEqual(out["text"].count("$") % 2, 0)
+        again = question_text.clean_recognized_text(out["text"], "fill_blank", "题干")
+        self.assertFalse(again["changed"])
+
+
+class StrayDollarCleanupTest(unittest.TestCase):
+    def test_five_reported_shapes(self) -> None:
+        cases = {
+            "最小值为$\\fillin$.$": "最小值为\\fillin.",
+            "高为 $3 \\sqrt{15} \\mathrm{~km}, $B$ 是母线 $S A$ 上一点":
+                "高为 $3 \\sqrt{15} \\mathrm{~km}, B$ 是母线 $S A$ 上一点",
+            "$M \\subseteq N$,NI$ $P = \\varnothing$":
+                "$M \\subseteq N$,NI $P = \\varnothing$",
+            "$![](asset://img_sol_16_0)$f(x)$ 是定义域为 $(-∞,+∞)$ 的奇函数":
+                "![](asset://img_sol_16_0)$f(x)$ 是定义域为 $(-∞,+∞)$ 的奇函数",
+            "取值范围为$\\fillin$.$": "取值范围为\\fillin.",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                self.assertEqual(out["text"].count("$") % 2, 0)
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+
+class VectorNotationTest(unittest.TestCase):
+    def test_low_risk_vector_forms_are_normalized(self) -> None:
+        cases = {
+            "$\\vec {\\alpha} = 1$": "$\\vec{\\alpha} = 1$",
+            "$\\overrightarrow {D B}$": "$\\overrightarrow{DB}$",
+            "$\\left| \\overrightarrow{AB} \\right|$": "$|\\overrightarrow{AB}|$",
+            "$\\vec{AB}$": "$\\overrightarrow{AB}$",
+            "$\\vec a + \\vec{b}$": "$\\vec{a} + \\vec{b}$",
+            "$DG\\bot BC$": "$DG\\perp BC$",
+            "$\\left|\\vec{a}\\right|$": "$|\\vec{a}|$",
+            "$| \\vec{a}|$": "$|\\vec{a}|$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_complex_abs_and_standard_forms_stay(self) -> None:
+        for text in ("$\\left|\\vec{a}+\\vec{b}\\right|$",
+                     "$\\vec{a}\\times\\vec{b}$",
+                     "$\\vec{a}\\parallel\\vec{b}$",
+                     "$\\vec{a}\\perp\\vec{b}$",
+                     "$\\langle\\vec{a},\\vec{b}\\rangle$",
+                     "$\\vec{a}\\cdot\\vec{b}$",
+                     "正文里的 \\vec a 与 // 不动"):
+            with self.subTest(text=text):
+                out = question_text.normalize_question_notation(text)
+                self.assertEqual(out["text"], text)
+                self.assertFalse(out["changed"])
+
+
+class EventComplementTest(unittest.TestCase):
+    def test_event_complements_become_overline(self) -> None:
+        cases = {
+            # B-085 / B-096：P 里的 \bar{B}、双花括号与空格写法
+            "已知事件$A$、$B$互斥，则 $P \\Big ( \\bar { { B } } \\Big ) =$":
+                "已知事件$A$、$B$互斥，则 $P \\Big ( \\overline{B} \\Big ) =$",
+            "已知事件 $A$、$B$ 互斥，则 $P(\\bar{B}) =$":
+                "已知事件 $A$、$B$ 互斥，则 $P(\\overline{B}) =$",
+            # B-087：复合事件补集（必须整段上划线）
+            "$P(M \\cup N)=1-P(\\bar{M \\cup N})=1-P(\\bar{M} \\cap \\bar{N})$":
+                "$P(M \\cup N)=1-P(\\overline{M \\cup N})=1-P(\\overline{M} \\cap \\overline{N})$",
+            # B-091：选项里的 P(AB)、P(A\bar{B}+\bar{A}B)
+            "$P(AB) \\lt P(A\\bar{B} + \\bar{A}B)$":
+                "$P(AB) \\lt P(A\\overline{B} + \\overline{A}B)$",
+            "$=\\left[1-P\\left(\\bar{AB}\\right)P(\\bar{C})\\right]P(D)$":
+                "$=\\left[1-P\\left(\\overline{AB}\\right)P(\\overline{C})\\right]P(D)$",
+            # B-096：文字里「对立事件」
+            "$A$ 的对立事件 $\\bar{A}=\\left\\{A_{1}\\right\\}$":
+                "$A$ 的对立事件 $\\overline{A}=\\left\\{A_{1}\\right\\}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(out["text"])
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_mean_conjugate_and_non_probability_bar_stay(self) -> None:
+        for text in (
+            "平均数为 $\\bar{x}$ ，方差为 $s^{2}$",
+            "则 $\\bar{x}_{4} = 36$ ， $\\bar{z} = \\dfrac{4\\bar{x}_{4}}{6}$",
+            "复数 $z$ 的共轭 $\\bar{z}$ ， $\\bar{z_{2}} = c - d\\mathrm{i}$",
+            "复向量 $\\vec{\\alpha} \\cdot \\vec{\\beta} = z_{1}\\bar { z _ { 3 } } + z_{2}\\bar { z _ { 4 } }$",
+            "若 $A$、$B$、$C$ 三点共线，则 $\\bar{AB} = k\\bar{BC}$",
+            "已知复数 $z$ ，则 $\\bar{z} = 1 + \\mathrm{i}$",
+        ):
+            with self.subTest(text=text):
+                out = question_text.normalize_question_notation(text)
+                self.assertEqual(out["text"], text)
+                self.assertFalse(out["changed"])
+
+    def test_finalize_and_clean_cover_solution_fields(self) -> None:
+        sol = "$P(M \\cup N)=1-P(\\bar{M \\cup N})=1-P(\\bar{M} \\cap \\bar{N})$"
+        document = {"stem": "已知事件 $M$、$N$", "type": "single_choice",
+                    "options": [{"key": "A", "content": "$P(\\bar{M})=1$"}],
+                    "solution": sol}
+        question_text.finalize_answer_slots(document)
+        self.assertIn("\\overline{M \\cup N}", document["solution"])
+        self.assertIn("\\overline{M}", document["options"][0]["content"])
+        before = json.dumps(document, ensure_ascii=False)
+        question_text.finalize_answer_slots(document)
+        self.assertEqual(json.dumps(document, ensure_ascii=False), before)
 
 
 if __name__ == "__main__":

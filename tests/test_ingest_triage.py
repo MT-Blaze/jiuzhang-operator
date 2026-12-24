@@ -98,9 +98,7 @@ class EngineConstantTest(CatalogIsolated):
     """引擎名单单源在插件 catalog（配置归插件卡）；自动＝分流，步骤实现名归底座。"""
 
     def test_01_layout_matrix_auto_waterfall_specific_single(self) -> None:
-        self.assertEqual(layout_router.plan("auto"), ("python", "yolo", "cloud"))
-        self.assertEqual(layout_router.plan("rapidocr_fast"), ("ocr",))
-        self.assertEqual(layout_router.plan("yolo"), ("yolo",))
+        self.assertEqual(layout_router.plan("auto"), ("python", "cloud"))
         self.assertEqual(layout_router.plan("cloud_vision"), ("cloud",))
         self.assertEqual(layout_router.normalize_engine("乱填"), layout_router.LAYOUT_AUTO)
         self.assertEqual(layout_router.normalize_engine(None), layout_router.LAYOUT_AUTO)
@@ -120,7 +118,7 @@ class EngineConstantTest(CatalogIsolated):
         self.assertEqual(recognize_router.from_legacy_channel("mineru"), "mineru")
         self.assertEqual(recognize_router.from_legacy_channel("乱填"), "auto")
         self.assertEqual(layout_router.normalize_engine("cloud"), "cloud_vision")
-        self.assertEqual(layout_router.normalize_engine("ocr"), "rapidocr_fast")
+        self.assertEqual(layout_router.normalize_engine("ocr"), "auto")
 
     def test_04_engine_modules_stay_under_the_size_bands(self) -> None:
         """主规则分档：≤450 正常、451–550 只记录、551–1000 记一笔、>1000 硬拦。
@@ -132,7 +130,7 @@ class EngineConstantTest(CatalogIsolated):
         """
         modules = [
             PLUGIN_DIR / "backend" / "ingest" / "layout" / name
-            for name in ("router.py", "python.py", "yolo.py", "cloud.py")
+            for name in ("router.py", "python.py", "cloud.py")
         ] + [
             PLUGIN_DIR / "backend" / "ingest" / "recognize" / name
             for name in ("router.py", "local.py", "ai.py", "mineru.py",
@@ -472,7 +470,8 @@ class EngineUiContractTest(unittest.TestCase):
         # 大白话说明住 ui_model_table.js；契约意图不变，只认调用形状。
         install_js = (PLUGIN_DIR / "dist" / "ui_model_install.js").read_text(encoding="utf-8")
         table_js = (PLUGIN_DIR / "dist" / "ui_model_table.js").read_text(encoding="utf-8")
-        self.assertIn('hostCall("models." + kind + "_install"', install_js)
+        self.assertIn('hostCall("models.mineru_install"', install_js)
+        self.assertIn('hostCall("models.uninstall_mineru"', install_js)
         self.assertIn('hostCall("models.prefs_save"', config_js)
         self.assertIn("summary_usage", table_js)
         self.assertIn("defs.layout", INTAKE_JS)
@@ -508,7 +507,7 @@ class EngineUiContractTest(unittest.TestCase):
     def test_04_plugin_readme_documents_both_engines(self) -> None:
         readme = (PLUGIN_DIR / "README.md").read_text(encoding="utf-8")
         for token in ("版面引擎", "识别引擎", "YOLO", "MinerU", "全量OCR",
-                      "JZO_YOLO_LAYOUT_URL", "Apache-2.0"):
+                      "JZO_YOLO_LAYOUT_URL", "AGPL-3.0-only"):
             self.assertIn(token, readme)
 
 

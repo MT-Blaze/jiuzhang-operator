@@ -1275,8 +1275,9 @@ class EditorAiAssistRemovedTest(unittest.TestCase):
     def test_03_the_kept_ai_line_is_untouched(self) -> None:
         """别把另一条 AI 功能线误删：单题【AI识题】【AI解析】与批量识别仍在。
 
-        那块 UI 的实现文件已由 ui_meta_strip.js 换成 ui_q_meta.js（元数据表搬进题块，
-        2026-12-04 用户拍板）：旧文件必须彻底退场，新文件必须真的被加载。
+        2026-12-20 起三颗单题 AI 钮（识题/截图解析/解析）住进源码卡片工具栏
+        src_card_tools.js；题头元数据表 ui_q_meta.js 只留 保存 / 删除。
+        旧 ui_meta_strip.js 必须彻底退场，ui_q_meta.js 必须仍被加载。
         """
         html = read("index.html")
         self.assertIn('src="ui_ai_copilot.js"', html)
@@ -1284,9 +1285,11 @@ class EditorAiAssistRemovedTest(unittest.TestCase):
                          "ui_meta_strip.js 已被 ui_q_meta.js 取代，不许以任何形式回到盘上")
         self.assertIn('<script src="ui_q_meta.js"></script>', html,
                       "元数据表脚本必须被加载：那块 UI 的实现文件换成了 ui_q_meta.js")
+        tools = read("src_card_tools.js")
+        self.assertIn('"AI识题"', tools)
+        self.assertIn('"AI解析"', tools)
         table = read("ui_q_meta.js")
-        self.assertIn('"AI识题"', table)
-        self.assertIn('"AI解析"', table)
+        self.assertNotIn('"AI识题"', table, "题头动作条不再重复放 AI 按钮")
         panel = panel_only(html)
         self.assertNotIn('id="epAiBatch"', panel,
                          "批量 AI 识别全卷已撤除：识别入口在画布那两个引擎下拉与上传解析路径上")

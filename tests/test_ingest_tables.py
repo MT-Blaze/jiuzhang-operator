@@ -129,6 +129,23 @@ class PollutedMathBoundaryTest(unittest.TestCase):
         self.assertEqual(tables.convert_html_tables(out), out)
 
 
+class SpanPreserveTest(unittest.TestCase):
+    """rowspan/colspan 保留为 \\multirow/\\multicolumn，不展开成重复行。"""
+
+    def test_rowspan_colspan_preserved_as_latex(self) -> None:
+        html = (
+            '<table><tr><td>行政区</td><td>门类</td><td>个数</td></tr>'
+            '<tr><td rowspan="2">东城区</td><td>A: 革命遗址</td><td>3</td></tr>'
+            '<tr><td>C: 古建筑</td><td>5</td></tr>'
+            '<tr><td colspan="2">合计</td><td>8</td></tr></table>')
+        out = tables.convert_html_tables(html)
+        self.assertIn(r"\multirow{2}{*}{东城区}", out)
+        self.assertIn(r"\multicolumn{2}{c}{合计}", out)
+        self.assertEqual(out.count("东城区"), 1, "合并单元格不许展开成重复行")
+        self.assertNotIn("<table", out)
+        self.assertEqual(tables.convert_html_tables(out), out)
+
+
 class WrapProtectionTest(unittest.TestCase):
     def test_apply_document_converts_stem_options_and_solution(self) -> None:
         document = {

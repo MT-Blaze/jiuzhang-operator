@@ -248,16 +248,24 @@ class SchemeATest(unittest.TestCase):
         self.assertIn("item.source !== item.aiSource", block)
         self.assertIn("item.dirty === true", block)
 
-    def test_03_single_buttons_sit_at_the_block_meta_table(self) -> None:
-        """两颗单题钮 2026-12-04 起住进题块顶部的元数据表（只读条 ui_meta_strip.js 已停用）。"""
+    def test_03_single_buttons_sit_at_the_source_card_tools(self) -> None:
+        """三颗单题 AI 钮 2026-12-20 搬到源码卡片工具栏（与 添加配图/新增切题 同排），
+        题头动作条只留 保存 / 删除；旧只读条 ui_meta_strip.js 已停用。"""
+        tools = (PLUGIN_DIR / "dist" / "src_card_tools.js").read_text(encoding="utf-8")
+        self.assertIn('"AI识题"', tools)
+        self.assertIn('"截图解析"', tools)
+        self.assertIn('"AI解析"', tools, "任务三要求识别与解析两颗单题钮")
+        self.assertNotIn("✨", tools, "三颗钮不再带图标，文案精简到四字")
+        self.assertIn('"ai_ocr"', tools)
+        self.assertIn('"solution_ocr"', tools)
+        self.assertIn('"solve"', tools)
+        self.assertIn("data-mode", tools)
+        self.assertIn('"添加配图"', tools)
+        self.assertIn('"新增切题"', tools)
+        self.assertIn("onAiIdentify", JS, "ui_columns 用 onAiIdentify 判定是否画 AI 三钮")
         table = (PLUGIN_DIR / "dist" / "ui_q_meta.js").read_text(encoding="utf-8")
-        self.assertIn('"AI识题"', table)
-        self.assertIn('"AI解析"', table, "任务三要求识别与解析两颗单题钮")
-        self.assertNotIn("✨", table, "两颗钮不再带图标，文案精简到四字")
-        self.assertIn('"ocr"', table)
-        self.assertIn('"solve"', table)
-        self.assertIn("data-mode", table)
-        self.assertIn("onAiIdentify", table)
+        self.assertNotIn('"AI识题"', table, "题头动作条不再重复放 AI 按钮")
+        self.assertNotIn("ed-q-meta-ai", table)
         self.assertIn("qMeta.render", JS, "元数据表仍是渲染入口")
 
     def test_04_batch_and_config_ride_the_existing_topic(self) -> None:
@@ -383,11 +391,11 @@ class AiAssistPanelRemovalTest(unittest.TestCase):
         panel = panel_only(HTML)
         self.assertNotIn('id="epAiBatch"', panel)
         self.assertIn('id="epAiBatchSolve"', panel)
-        # 2026-12-04 元数据表搬进题块后，AI识题/AI解析 的实现文件由 ui_meta_strip.js
-        # 换成 ui_q_meta.js；这一条线本身不许消失。
+        # 2026-12-20 起 AI识题/AI解析/截图解析 三钮住进源码卡片工具栏
+        # （src_card_tools.js），题头元数据表只留 保存 / 删除；这一条线本身不许消失。
         self.assertFalse((PLUGIN_DIR / "dist" / "ui_meta_strip.js").exists(),
                          "ui_meta_strip.js 已被 ui_q_meta.js 取代，不许回到盘上")
-        block = (PLUGIN_DIR / "dist" / "ui_q_meta.js").read_text(encoding="utf-8")
+        block = (PLUGIN_DIR / "dist" / "src_card_tools.js").read_text(encoding="utf-8")
         self.assertIn('"AI识题"', block)
         self.assertIn('"AI解析"', block)
 

@@ -100,7 +100,7 @@ class SchemaVersionTest(_EngineCase):
             }
         finally:
             con.close()
-        self.assertEqual(25, version, "v25：百强中学并入建库种子")
+        self.assertEqual(27, version, "v27：question_solutions 增加解法标题列")
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -108,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(25, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(27, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)

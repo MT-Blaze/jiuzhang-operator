@@ -80,7 +80,7 @@ class PlanLocalTest(unittest.TestCase):
     def test_03_any_local_step_is_local(self) -> None:
         self.assertTrue(parallel._plan_local(["ai", "mineru_local"],
                                              parallel.CLOUD_RECOGNIZE_STEPS))
-        self.assertTrue(parallel._plan_local(["yolo", "cloud"],
+        self.assertTrue(parallel._plan_local(["python", "cloud"],
                                              parallel.CLOUD_LAYOUT_STEPS))
 
     def test_04_mineru_cloud_skips_load_guard(self) -> None:
@@ -91,8 +91,8 @@ class PlanLocalTest(unittest.TestCase):
             self.assertFalse(parallel.needs_load_guard("cloud_vision", "mineru"))
         with mock.patch.object(recognize_router, "whole_binding", return_value=None):
             with mock.patch.object(parallel, "engines_local", return_value=True):
-                self.assertTrue(parallel.needs_load_guard("rapidocr_fast", "mineru_local"))
-                self.assertTrue(parallel.needs_load_guard("yolo", "vlm_qwen"))
+                self.assertTrue(parallel.needs_load_guard("python", "mineru_local"))
+                self.assertTrue(parallel.needs_load_guard("cloud_vision", "mineru_local"))
             with mock.patch.object(parallel, "engines_local", return_value=False):
                 self.assertFalse(parallel.needs_load_guard("cloud_vision", "ai"))
 
@@ -235,8 +235,7 @@ class IngestEndpointWorkersTest(unittest.TestCase):
             self.assertEqual(api_ingest._JOB_GATE._limit, workers)
 
     def test_04_local_engines_accept_workers(self) -> None:
-        for layout, recognize in (("rapidocr_fast", "mineru_local"),
-                                  ("yolo", "vlm_qwen"),
+        for layout, recognize in (("python", "mineru_local"),
                                   ("cloud_vision", "mineru_local")):
             result = self._call(layout_engine=layout, recognize_engine=recognize,
                                 parse_workers=8)
@@ -247,7 +246,7 @@ class IngestEndpointWorkersTest(unittest.TestCase):
     def test_05_local_concurrency_switch_off_restores_single_slot(self) -> None:
         parallel.set_local_concurrency(False)
         try:
-            result = self._call(layout_engine="rapidocr_fast",
+            result = self._call(layout_engine="python",
                                 recognize_engine="mineru_local",
                                 parse_workers=8)
             self.assertEqual(result["parse_workers"], 1)

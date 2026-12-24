@@ -116,7 +116,7 @@ class DemoZipContractTest(unittest.TestCase):
     def test_03_manifest_matches_contract(self) -> None:
         manifest = tomllib.loads(self._member("plugin.toml").decode("utf-8"))
         self.assertEqual(manifest["id"], DEMO_PLUGIN_ID)
-        self.assertEqual(manifest["license"], "Apache-2.0")
+        self.assertEqual(manifest["license"], "AGPL-3.0-only")
         self.assertEqual(manifest["api_version"], "1.0")
         self.assertNotIn("backend", manifest)
 

@@ -129,7 +129,8 @@ class BusParityContract(unittest.TestCase):
         """参与对账的 iframe 插件集合与各自主题都必须和已知形状逐字一致。"""
         # org.jiuzhang.chat 已随旧 chat 插件包退役，源码树里不再有该目录。
         expect = {
-            "org.jiuzhang.bank-engine": {"question.updated", "system.question_updated"},
+            "org.jiuzhang.bank-engine": {"question.updated", "system.question_updated",
+                                         "system.pending_updated"},
             "org.jiuzhang.editor": {"system.open_editor", "ui.params.changed", "editor.apply_patch",
                                     "stage.selection", "system.question_updated",
                                     "system.pending_updated", "editor.collect_files",
@@ -142,7 +143,10 @@ class BusParityContract(unittest.TestCase):
                                     # 录题偏好：辅助栏改、画布收（AI 提示词 / 预设难度 / 自动暂存）
                                     "editor.settings"},
             "org.jiuzhang.paper-gen": {"ui.params.changed", "basket.changed",
-                                       "system.question_updated", "question.updated"},
+                                       "system.question_updated", "question.updated",
+                                       "paper.config_changed"},
+            # 讲题台只靠宿主请求驱动（激活/命令/取题），不订总线通知，真话为空集。
+            "org.jiuzhang.lecture": set(),
         }
         self.assertEqual(
             {plugin_dir.name for plugin_dir in self.plugins}, set(expect),

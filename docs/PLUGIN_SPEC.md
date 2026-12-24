@@ -340,7 +340,7 @@ interface DataSource {
 
 1. **建目录**：目录名就是插件 `id`（反向域名，如 `com.example.card`），后面必须与 `plugin.toml` 里的 `id` 一字不差。
 2. **写 `plugin.toml`**：字段逐项见 §2.3.2，直接抄下面的例子。
-3. **放 `LICENSE`**：插件根目录必须有 `LICENSE` 文件，内容是 Apache-2.0 全文（复制仓库根目录那份即可）。
+3. **放 `LICENSE`**：插件根目录必须有 `LICENSE` 文件，内容是 GNU AGPL-3.0 全文（复制仓库根目录那份即可）。
 4. **写入口页**：`dist/index.html` 是入口，`dist/plugin.js` 写逻辑；样式放 `dist/plugin.css`，在入口页里正常 `<link>` 即可。
 5. **打包安装**：把整个插件目录压成 zip（zip 最外层是 `id/` 目录，别只压 `dist/`），然后任选一条路：拖进工作台任意位置 / 到「设置与控制」页手动安装 / 解压后把目录放进 `plugins/` / 在插件索引页点【在线安装】。装完打开 `/api/plugins`：`plugins[]` 里有你的 id 就成功了；`rejected[]` 会用中文写清哪条不合格。
 
@@ -388,7 +388,7 @@ api_version = "1.0"
 kind = "renderer"
 description = "一句话说明这个插件做什么，最多 200 字。"
 author = "你的名字"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 slots = ["question.card"]
 capabilities = ["question.render"]
 permissions = ["questions:read"]
@@ -406,7 +406,7 @@ frontend = "dist/index.html"
 | `api_version` | 是 | `"1.x"` 形式；主版本不是 1 一律拒装 |
 | `kind` | 是 | `renderer` / `importer` / `exporter` / `tool` |
 | `description` | 是 | 1–200 字 |
-| `license` | 是 | 只接受 `"Apache-2.0"`；目录里还必须真有 `LICENSE` 文件 |
+| `license` | 是 | 只接受 `"AGPL-3.0-only"`；目录里还必须真有 `LICENSE` 文件 |
 | `entry` | 是 | 表，只认 `entry.frontend`：包内相对路径，必须位于 `dist/` 下，且文件真实存在 |
 | `slots` | 是 | 非空数组，取值 `question.card` / `question.detail` / `question.paper` / `answer.panel` / `stage.center`（v0.6.0，中央画布，见 §2.4）/ `sidebar.right`（右栏辅助面板，见 §2.9） |
 | `capabilities` | 是 | 非空数组，取值 `question.render` / `question.import` / `question.export` / `question.edit`（v0.6.2 录题写入）/ `paper.generate` / `handout.render` / `bank.provider`（§2.6.1）/ `models.catalog`（§2.6.2）；`renderer` 必须含 `question.render` |
@@ -680,16 +680,29 @@ frontend = "dist/index.html"
 > 写题走 `bank.engine_create` / `bank.update`；第二批同时退役了无前端入口的旧兼容 HTTP 面（大纲/教研笔记/待审/随机一题/
 > 旧新增与删题/一题多卷来源列表/`POST /api/basket`/旧字典单行与引用 GET），详见 `API_REFERENCE.md` 顶部变更说明。
 > 引擎内部 provider 能力 `question_sources` 与 `update_question(sources=...)` 保留给查重池合并追加来源。
+>
+> **2026-12-24 组卷排版 v2.0.0 恢复/新增**：`basket.add` 与 `POST /api/basket` 随组卷左栏入篮恢复（上表精简记录中的 `basket.add` 退役作废）；
+> `bank.list` 恢复 `textbook`/`chapter`/`topic`（知识点即考点，任一关联命中即算）并新增 `grade`/`rules`（≤8 条多条关键词条件）与空格多词 AND、`#题号`；
+> 新增 `bank.paper_catalog`（筛选级联）、`paper.*`（组卷后端配置/记录/预览/导出）与 `ai.complete`（仅 `ai:invoke`，复用 AI 配置中心）。
 
 | 方法 | 用途 | 关键约束 |
 | --- | --- | --- |
-| `bank.list` | 分页取题 | `grade` / `difficulty` / `type` / `chapter` / `textbook` / `q` / `page` / `page_size`；`page_size` ≤100，搜索词 ≤100 字；面板的展示值「全部」由宿主翻译为「不过滤」 |
+| `bank.list` | 分页取题 | `grade` / `difficulty` / `type` / `module` / `chapter` / `textbook` / `topic` / `rules` / `q` / `page` / `page_size`；`page_size` ≤100，搜索词 ≤100 字；`q` 空格多词 AND、`#题号`；`rules` 为 `{field,operator,keyword}` ≤8 条；面板的展示值「全部」由宿主翻译为「不过滤」 |
+| `bank.paper_catalog` | 组卷筛选级联目录 | 只读；教材册次 / 章节 / 章节知识点 / 知识点 / 题型 / 难度 / 年级 / 模块 |
+| `bank.search` | 公共题库只读检索（活跃 provider） | 与 `bank.get` 共用 `sharedBase`，按当前活跃 provider 查 `/questions`；参数同 `bank.list`（`q` / `grade` / `difficulty` / `type` / `module` / `chapter` / `textbook` / `page` / `page_size`）；供没有自有库的页签（如讲题台）选题，只读、不改任何题库 |
 | `bank.stats` | 年级/难度/题型/章节计数 | 只读 |
 | `bank.get` | 单题全文 | `id` 必须匹配 `^[A-Za-z0-9_-]{1,80}$` |
 | `bank.update` | 修改一道题 | 需 `questions:write`；`payload.sources` 给了就整组重挂（空数组只留主来源），`question.source: null` 清空主来源；其余口径见 `API_REFERENCE.md` §2.7 |
 | `basket.list` | 读题篮 | `expand: true` 时附带题目全文 |
+| `basket.add` | 加入题篮 | 需 `questions:write`；`question_id` 必须在活跃题库存在；同题幂等；`plugin_id` 由宿主按页签代填 |
 | `basket.remove` | 移除一题 | 需要题目 id |
 | `basket.clear` | 清空 | 无参数 |
+| `paper.config_load` / `paper.config_save` | 组卷配置与我的模板 | 工作区 `paper_gen_config.toml`；写走令牌 |
+| `paper.records_list` / `paper.records_get` / `paper.records_save` / `paper.records_delete` | 试卷记录 | 每卷一份 `paper_gen_record_<id>.toml`；写走令牌 |
+| `paper.preview` | XeLaTeX 成品预览 | 写令牌；返回 `preview_id` 与页面尺寸；页面图走 `/api/paper-gen/preview/<id>/pages/N` |
+| `paper.export` | 导出并宿主侧下载 | 目标：学生/解析/原位/集中答案/答题卡 PDF、TeX 源码包、Word、一键打包；二进制由宿主落盘 |
+| `paper.pandoc_status` | pandoc 探测 | 只读 |
+| `ai.complete` | 最小通用 AI 对话 | 仅 `ai:invoke`；写令牌；复用 AI 配置中心「解题→元数据→首个可用账号」或预置档；未配置回 400 人话 |
 | `asset.upload` | 上传框选/切出的题目配图（军令 #13） | 需 `assets:write` 权限；`payload.data_url` 只接受 PNG / JPEG / WebP 的 base64 data URL，解码后 ≤8 MiB；文件名由底座生成，返回 `{id, uri, mime, bytes, sha256}`，`uri` 可直接写进 `\includegraphics{...}` 与 `images[].uri` |
 | `text.clean_latex` | 脏 LaTeX 规则清洗（军令 #21） | `payload.text` ≤20000 字，超长直接回 `BAD_REQUEST`，**不截断**；返回 `{ok, text, changed, rules[], options[]}`。底座实现只有 `app/core/content/question_parser.py` 的 `clean_dirty_latex` 一处：定界符、等价记号、`\displaystyle`、`\fillin`、文本宏转 Markdown、列表与 `choices` 环境；同一输入永远同一输出，不调模型、不碰题库 |
 | `layout.model_status` | 本地 YOLO 模型仓库快照 | 只读；返回 `{hardware:{ready,providers,gpu,hardware_label}, models:{...}, download}`，`models` 的键按插件目录 `model_config.toml` 实际配置的型号返回（当前发行只有 `full`）。不出网、不碰库，插件据此决定是否弹下载窗与播报哪一路硬件 |
@@ -704,7 +717,7 @@ frontend = "dist/index.html"
 - 每次调用限流 80 次 / 10 秒 / 页签，单次转发 20 秒超时；超限回 `RATE_LIMITED`，不会把本机 SQLite 打满；
 - 方法白名单之外一律回 `UNSUPPORTED_METHOD`，插件无法借宿主访问任意 URL；
 - `text.clean_latex` 是**任何插件**都能用的确定性工具，不属于智能体专属那排，也不需要 `ai:invoke`；
-- **智能体专属的那一排**（`ui.params.set` / `editor.apply_patch` / `ai.center` / `ai.account_*` / `ai.assign` / `ai.models` / `ai.recognize`）除白名单外还要查页签插件清单里的
+- **智能体专属的那一排**（`ui.params.set` / `editor.apply_patch` / `ai.center` / `ai.account_*` / `ai.assign` / `ai.models` / `ai.recognize` / `ai.complete`）除白名单外还要查页签插件清单里的
   `ai:invoke` 权限，未声明一律 `PERMISSION_DENIED`——助手插件的完整边界见 §2.10；
 - 写入类方法（`bank.update` / `bank.engine_create` / `asset.upload` / `pending.*` 写）在宿主侧先查页签插件的 `permissions`，未声明 `questions:write` / `assets:write` 直接回 `FORBIDDEN`，不进入后端。
 
@@ -1645,12 +1658,12 @@ FastAPI + 原生前端底座，插件以 zip 包安装，运行在沙箱 iframe�
 插件包结构（zip 顶层目录名 = 插件 id）：
   <id>/plugin.toml      # schema_version:"1.0"、id(反向域名)、name、version(语义化)、
                         # api_version:"1.0"、kind(renderer/importer/exporter/tool)、
-                        # description、license:"Apache-2.0"、entry.frontend:"dist/index.html"、
+                        # description、license:"AGPL-3.0-only"、entry.frontend:"dist/index.html"、
                         # slots、capabilities、permissions；可选 stage / bus / ui /
                         # contributes(commands) / show_in_sidebar / min_host_version /
                         # engine.host_version。
                         # 可选 [backend] 后端声明（见 §2.2.1）。根目录必须有
-                        # LICENSE（Apache-2.0 全文）。
+                        # LICENSE（AGPL-3.0 全文）。
   <id>/backend/         # 可选后端插件代码；清单声明 [backend] 才装载
     __init__.py         # create(ctx) 工厂，只 import jzo_plugin_sdk / 标准库 / 三方库
   <id>/dist/index.html  # 入口页

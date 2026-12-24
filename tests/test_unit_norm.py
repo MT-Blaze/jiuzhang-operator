@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.core.content import scan_text, unit_norm  # noqa: E402
-from app.core.ingest.recognize import shared, vlm_local  # noqa: E402
+from app.core.ingest.recognize import shared  # noqa: E402
 
 NB = "\u00a0"
 
@@ -434,19 +434,6 @@ class IdempotenceTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     """已知路径接线：本地 VLM。"""
 
-    def test_53_vlm_path_normalizes_after_notation(self) -> None:
-        payload = ('{"type":"fill_blank","stem":"长 3m","options":[],'
-                   '"answer":"3cm","solution":"面积 6m²"}')
-        with mock.patch.object(vlm_local, "_chat",
-                               return_value={"ok": True, "text": payload}):
-            outcome = vlm_local.recognize_image(
-                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
-        self.assertTrue(outcome["ok"])
-        document = shared.document_from_ai(outcome["question"], {})
-        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$")
-        self.assertEqual(document["solution"], r"面积 $6\,\mathrm{m^{2}}$")
-        self.assertEqual(document["answer"]["final"], "3cm")
-
     def test_60_escaped_dollar_pair_is_normalized_once(self) -> None:
         parsed = scan_text.parse_scan_text("已知 $3cm$ 的长方形")
         self.assertEqual(parsed["stem"], r"已知 \$3cm\$ 的长方形")
@@ -455,20 +442,6 @@ class WiringTest(unittest.TestCase):
         self.assertNotIn(r"\$$", normalized["stem"])
         self.assertEqual(unit_norm.normalize_text(r"\$x=3\$"), r"\$x=3\$")
         self.assertEqual(unit_norm.normalize_text("$3cm$"), r"$3\,\mathrm{cm}$")
-
-    def test_61_vlm_path_surfaces_unit_pending(self) -> None:
-        payload = ('{"type":"solution","stem":"已知 m>0，长 3m","options":[],'
-                   '"answer":"","solution":""}')
-        with mock.patch.object(vlm_local, "_chat",
-                               return_value={"ok": True, "text": payload}):
-            outcome = vlm_local.recognize_image(
-                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
-        question = outcome["question"]
-        self.assertIn("3m", question["stem"])
-        document = shared.document_from_ai(question, {})
-        pending = document["extensions"]["org.jiuzhang.editor"]["unit_pending"]
-        self.assertEqual(pending[0]["kind"], "unit_conflict")
-
 
 class DollarQuantityTest(unittest.TestCase):
     """H：$3$ cm 的裸单位吸附；带单位的量整体进公式（第 57 条 2026-12-04 修订）。"""

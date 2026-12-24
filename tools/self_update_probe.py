@@ -264,13 +264,13 @@ def seed_teacher_assets(install: Path) -> None:
         "api_version": "1.0",
         "kind": "renderer",
         "description": "自更新真机探针的本地插件",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "slots": ["question.card"],
         "capabilities": ["question.render"],
         "permissions": ["questions:read"],
         "entry": {"frontend": "dist/index.html"},
     }), encoding="utf-8")
-    (plugin / "LICENSE").write_text("Apache-2.0 probe fixture\n", encoding="utf-8")
+    (plugin / "LICENSE").write_text("AGPL-3.0-only probe fixture\n", encoding="utf-8")
     (plugin / "dist" / "index.html").write_text("<!doctype html><p>本地插件</p>\n", encoding="utf-8")
     (plugin / "bank" / "bank.db").write_bytes(b"LOCAL-PLUGIN-BANK-BYTES")
 

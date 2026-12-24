@@ -109,7 +109,7 @@ class AboutSectionTest(unittest.TestCase):
     def test_01_about_information_present(self) -> None:
         self.assertIn('id="st-about-title"', HTML)
         self.assertIn("关于底座", HTML)
-        self.assertIn("Apache License 2.0", HTML)
+        self.assertIn("AGPL-3.0-only", HTML)
         self.assertIn('href="/about"', HTML)
         self.assertIn("（About）", HTML)
 

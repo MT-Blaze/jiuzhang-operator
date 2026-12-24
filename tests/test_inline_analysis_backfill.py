@@ -207,6 +207,8 @@ class AnswerOnlyMarkdownTest(unittest.IsolatedAsyncioTestCase):
                                   model="mineru")
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(mineru_whole, "document_of_with_images") as build, \
                 mock.patch.object(recognize_shared, "save_back") as save:
             result = await mineru_whole._run_whole(

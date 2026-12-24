@@ -110,7 +110,7 @@ MANIFEST = {
     "api_version": "1.0",
     "kind": "renderer",
     "description": "舞台探针：只用于验证画布页签、LRU 休眠与事件总线。",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "entry": {"frontend": "dist/index.html"},
     "slots": ["question.card", "stage.center"],
     "capabilities": ["question.render"],

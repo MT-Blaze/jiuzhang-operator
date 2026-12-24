@@ -39,7 +39,7 @@ MANIFEST = {
     "api_version": "1.0",
     "kind": "renderer",
     "description": "只用于调用安全加固校验的最小插件",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "entry": {"frontend": "dist/index.html"},
     "slots": ["stage.center"],
     "capabilities": ["question.render"],
@@ -50,7 +50,7 @@ MANIFEST = {
 def build_plugin_dir(root: Path) -> Path:
     plugin_dir = root / PLUGIN_ID
     (plugin_dir / "dist").mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "LICENSE").write_text("Apache License 2.0 (fixture)", encoding="utf-8")
+    (plugin_dir / "LICENSE").write_text("AGPL-3.0-only (fixture)", encoding="utf-8")
     (plugin_dir / "dist" / "index.html").write_text("<!doctype html><title>p</title>", encoding="utf-8")
     toml_io.write(plugin_dir / "plugin.toml", MANIFEST)
     return plugin_dir
@@ -108,7 +108,7 @@ class RequiresUserNormalizeTest(unittest.TestCase):
 
         model = InstalledPlugin(
             id=PLUGIN_ID, name="x", version="1.0.0", api_version="1.0", kind="tool",
-            description="d", license="Apache-2.0", slots=["stage.center"],
+            description="d", license="AGPL-3.0-only", slots=["stage.center"],
             capabilities=["question.render"], permissions=[],
             entry_url="/plugin-assets/com.example.hardening/dist/index.html",
             commands=[{"id": "com.example.hard.destructive", "title": "删改", "requires_user": True}],

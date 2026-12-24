@@ -43,7 +43,7 @@ def _manifest(plugin_id: str, **extra: object) -> dict:
         "api_version": "1.0",
         "kind": "tool",
         "description": "主机状态偏好契约用的最小插件",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "entry": {"frontend": "dist/index.html"},
         "slots": ["stage.center"],
         "capabilities": ["question.export"],
@@ -56,7 +56,7 @@ def _manifest(plugin_id: str, **extra: object) -> dict:
 def _plugin_dir(root: Path, manifest: dict) -> Path:
     plugin_dir = root / manifest["id"]
     (plugin_dir / "dist").mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "LICENSE").write_text("Apache License 2.0 (fixture)", encoding="utf-8")
+    (plugin_dir / "LICENSE").write_text("AGPL-3.0-only (fixture)", encoding="utf-8")
     (plugin_dir / "dist" / "index.html").write_text(
         "<!doctype html><title>p</title>", encoding="utf-8"
     )

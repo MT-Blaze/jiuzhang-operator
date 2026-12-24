@@ -98,7 +98,9 @@ _BUS_PUBLISH = {"region.dock", "region.left", "region.right", "stage.selection",
                 # 查重三栏：辅助栏的裁判台发令，画布变身三栏；画布 Esc 收窗回投辅助栏。
                 "editor.dup_compare",
                 # 录题偏好：辅助栏改 AI 提示词 / 预设难度 / 自动暂存，画布据此收敛行为。
-                "editor.settings"}
+                "editor.settings",
+                # 组卷模板/参数在画布与右栏辅助面板两帧之间同步（都只改本插件状态）。
+                "paper.config_changed"}
 _BUS_SUBSCRIBE = {
     "ui.params.changed",
     "layout.changed",
@@ -141,6 +143,8 @@ _BUS_SUBSCRIBE = {
     "editor.dup_compare",
     # 录题偏好：面板改、画布收。
     "editor.settings",
+    # 组卷模板/参数变更：画布与右栏辅助面板互相同步。
+    "paper.config_changed",
 }
 # 每个插件最多声明多少个主题。军令 #31 给录题插件加了第九条（查重开窗），
 # 上限跟着抬到 10；4.3 再加两条（清洗对照 + 回执）后录题插件订到 11 条，
@@ -529,7 +533,7 @@ def validate_plugin(
         isinstance(description, str) and 1 <= len(description) <= 200,
         "description 长度必须为 1–200",
     )
-    _require(manifest.get("license") == "Apache-2.0", "license 必须为 Apache-2.0")
+    _require(manifest.get("license") == "AGPL-3.0-only", "license 必须为 AGPL-3.0-only")
     _require((plugin_dir / "LICENSE").is_file(), "缺少插件 LICENSE 文件")
     backend = _normalize_backend(plugin_dir, manifest.get("backend"))
 

@@ -1,0 +1,21 @@
+Nine Zhang Operator (jiuzhang-operator)
+Copyright (C) 2026 九章算子 contributors
+License: GNU Affero General Public License v3.0 only (AGPL-3.0-only)
+
+Third-party / reference-project reuse
+-------------------------------------
+Per the 2026-12-24 owner decision recorded in docs/AGENTS.md §1, this repository
+allows adapting code and styles from JudgePeach/math-question-bank (AGPL-3.0-only)
+with attribution. The reuse in this release is concentrated in the sibling plugin
+repository's org.jiuzhang.paper-gen plugin; see:
+
+  ../jiuzhang-plugins/NOTICE
+  docs/reference/paper-gen-adaptation.md
+
+The operator host itself adds only small generic glue for that plugin:
+  - static/js/stage_relay_paper.js (paper.* relay / host-side download)
+  - static/js/stage_relay_bank.js (basket.add, bank.paper_catalog, query rules)
+  - static/js/stage_relay_agent.js (generic ai.complete relay)
+  - app/api/ai.py (generic AI completion reusing the existing AI config center)
+  - static/js/stage_command.js / app/core/plugins/registry.py (whitelists)
+No reference fonts, .sty templates, databases, question data or images are copied.

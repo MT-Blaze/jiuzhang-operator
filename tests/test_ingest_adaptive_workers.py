@@ -252,7 +252,7 @@ class LocalGuardTest(unittest.TestCase):
         thread = threading.Thread(target=holder, daemon=True)
         thread.start()
         try:
-            with local_guard.serialized("vlm_local"):
+            with local_guard.serialized("mineru_local"):
                 self.assertTrue(True, "OCR 忙时 VLM 仍可进入")
         finally:
             gate.set()

@@ -171,6 +171,8 @@ class SaveBackFailureDetailTest(unittest.IsolatedAsyncioTestCase):
                                return_value=[{"ok": True,
                                               "markdown": "1. 已知 $x+1=2$，求 $x$。",
                                               "detail": ""}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch("app.core.pending.service.save_draft",
                            side_effect=refuse):
             result = await mineru_whole._run_whole(

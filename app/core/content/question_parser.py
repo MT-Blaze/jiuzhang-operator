@@ -447,6 +447,13 @@ def clean_question(document: Any) -> tuple[Any, list[dict[str, str]]]:
         if isinstance(cleaned.get(field), str):
             cleaned[field] = _without_bare_number_dollars(normalize_latex(cleaned[field]))
 
+    solutions = cleaned.get("solutions")
+    if isinstance(solutions, list):
+        for item in solutions:
+            if isinstance(item, dict) and isinstance(item.get("content"), str):
+                item["content"] = _without_bare_number_dollars(
+                    normalize_latex(item["content"]))
+
     option_rows: list[dict[str, str]] = []
     options = cleaned.get("options")
     if isinstance(options, list):
@@ -481,6 +488,18 @@ def clean_question(document: Any) -> tuple[Any, list[dict[str, str]]]:
                 "code": "solution_" + issue["code"],
                 "message": issue["message"].replace("题干", "解析", 1),
             })
+    if isinstance(solutions, list):
+        for index, item in enumerate(solutions):
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, str) and content.strip():
+                for issue in sanity_check(content):
+                    issues.append({
+                        "code": "solution_" + issue["code"],
+                        "message": "solutions[%d]：" % index
+                        + issue["message"].replace("题干", "解析", 1),
+                    })
     return cleaned, issues
 
 

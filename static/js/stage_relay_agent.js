@@ -12,10 +12,18 @@
     var broadcast = deps.broadcast;
     var dock = deps.dock;
     var fetchJson = deps.fetchJson;
+    var intValue = deps.intValue;
     var plainObject = deps.plainObject;
     var textValue = deps.textValue;
     var urlValue = deps.urlValue;
     var withWriteToken = deps.withWriteToken;
+
+  function intValueOr(payload, key, fallback, min, max) {
+    if (typeof intValue === "function") return intValue(payload, key, fallback, min, max);
+    var value = Math.floor(Number(payload && payload[key]));
+    if (!Number.isFinite(value) || value < min) return fallback;
+    return Math.min(value, max);
+  }
 
   // 任务键与底座 ai_center.TASKS 同名单；账号 id 形状与底座 ACCOUNT_ID_RE 一致。
   var AI_TASKS = ["ocr", "solve", "meta", "mineru"];
@@ -157,6 +165,30 @@
           base_url: modelAccount ? "" : modelBase,
           api_key: typeof payload.api_key === "string" ? payload.api_key.trim().slice(0, 512) : ""
         })
+      }).then(done, fail);
+      return;
+    }
+
+    // 最小通用 AI 对话：复用 AI 配置中心（解题/元数据任务指派或预置档），
+    // 供组卷 AI 选题这类「只问模型选哪些题」的插件使用；密钥由底座代持，插件碰不到。
+    if (method === "ai.complete") {
+      var completePrompt = textValue(payload, "prompt", 20000);
+      if (!completePrompt) { failWith("BAD_REQUEST", "缺少 prompt"); return; }
+      var completeSystem = textValue(payload, "system", 8000);
+      var completeBody = {
+        system: completeSystem,
+        prompt: completePrompt,
+        max_tokens: intValueOr(payload, "max_tokens", 1200, 1, 4000),
+        temperature: Number.isFinite(Number(payload.temperature)) ? Number(payload.temperature) : 0.2
+      };
+      if (typeof payload.model === "string" && payload.model.trim()) {
+        completeBody.model = payload.model.trim().slice(0, 128);
+      }
+      withWriteToken("/api/ai/complete", {
+        method: "POST",
+        headers: jsonHeaders,
+        timeout: AI_RECOGNIZE_TIMEOUT_MS,
+        body: JSON.stringify(completeBody)
       }).then(done, fail);
       return;
     }

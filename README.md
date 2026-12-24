@@ -5,7 +5,7 @@
 底座只负责四件事——鉴权、导航、数据总线、插件生命周期；题目渲染、录题、导入、组卷、讲义、
 导出、AI 辅助一律由插件提供，插件坏了底座照样能用。
 
-- **协议**：Apache License 2.0，永久自由使用、修改与分发。
+- **协议**：GNU Affero General Public License v3.0（AGPL-3.0-only），可自由使用、修改与分发；分发修改版本或通过网络提供服务时，须按 AGPL-3.0 开放对应源码。
 - **出身**：干净房间（Clean Room）开发，全部代码从零手写，不复用任何历史项目代码。
 - **插件**：官方插件与索引都在独立的 [jiuzhang-plugins](https://github.com/MT-Blaze/jiuzhang-plugins) 仓库，
   安装方式见下文「只读入口」与「自己写一个插件」。
@@ -33,7 +33,7 @@
 
 1. 新建一个**空文件夹**（路径含中文与空格都没关系，但别放进只读盘）。
 2. 把 `install.bat` 放进这个空文件夹，双击运行。它会：
-   - 从 Releases 下载最新纯净发行包 `jiuzhang-operator.zip`（不含 tests/tools/.qoder
+   - 从 Releases 下载最新纯净发行包 `jiuzhang-operator.zip`（不含 tests/tools
      等开发文件）；插件仓库 `jiuzhang-plugins` 仍下载 main 分支源码包；
    - 主镜像超时或失败自动切换备用镜像，不直连 GitHub 裸域；
    - 在当前文件夹生成两个平级目录：`jiuzhang-operator/`（底座）与
@@ -126,7 +126,7 @@ curl -X GET http://127.0.0.1:65496/healthz
    [`template-plugin.zip`](examples/template-plugin.zip)），改三处——清单里的 `id`/`name`（**目录名与 `id` 一字不差**）、
    `dist/plugin.js` 顶部的 `PLUGIN_ID`、入口页界面；
 2. 照最小清单填 `plugin.toml`（字段表见 [PLUGIN_SPEC.md §2.3.2](docs/PLUGIN_SPEC.md)）：`entry.frontend` 必须在 `dist/` 下，
-   根目录带 Apache-2.0 的 `LICENSE`；纯前端插件不写 `backend`，需要进程内后端能力就加
+   根目录带 AGPL-3.0 的 `LICENSE`；纯前端插件不写 `backend`，需要进程内后端能力就加
    `[backend]` 并把代码放进 `backend/`（只能 import `jzo_plugin_sdk` / 标准库 / 三方库，§2.2.1）；
    要接管中央画布就加 `"slots": ["stage.center"]` 与 `stage` / `bus` 声明（§2.4）；
 3. 把 zip 拖进工作台任意位置，或在「设置与控制 → 插件」里装，然后打开 `/api/plugins` 看自己的 id 有没有出现。
@@ -149,7 +149,7 @@ curl -X GET http://127.0.0.1:65496/healthz
 
 ## 许可与社区
 
-本项目以 [Apache License 2.0](LICENSE) 发布，可自由使用、修改、分发（含商业用途），请保留许可证与版权声明。
+本项目以 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0-only）发布，可自由使用、修改、分发（含商业用途）；分发修改版本或通过网络提供服务时，须按 AGPL-3.0 提供完整对应源码并保留许可证与版权声明。
 个人版的免费与开源承诺已写成对插件作者的硬约束（PLUGIN_SPEC §1.1），不是 README 上的一句口号。
 
 欢迎提需求、报 bug、换题库、做插件：QQ 群 `1105273716`，扫码 <https://qm.qq.com/q/WMqM5l8YQc>。

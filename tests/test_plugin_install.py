@@ -43,7 +43,7 @@ MANIFEST = {
     "api_version": "1.0",
     "kind": "renderer",
     "description": "仅用于安装接口契约测试的最小渲染插件",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "slots": ["question.card"],
     "capabilities": ["question.render"],
     "permissions": ["questions:read"],
@@ -51,7 +51,7 @@ MANIFEST = {
 }
 
 PLUGIN_JS = "console.log('install-test plugin');"
-LICENSE_TEXT = "Apache License 2.0 (fixture)"
+LICENSE_TEXT = "AGPL-3.0-only (fixture)"
 
 
 def build_zip(
@@ -264,7 +264,7 @@ class PluginInstallApiTest(unittest.TestCase):
         self.assertIn("plugin.toml", wire.dumps(body, ensure_ascii=False))
 
     def test_12_rejects_manifest_contract_violation(self) -> None:
-        broken = {**MANIFEST, "license": "MIT"}  # 契约要求 Apache-2.0
+        broken = {**MANIFEST, "license": "MIT"}  # 契约要求 AGPL-3.0-only
         status, body = self.post_zip(build_zip(manifest=broken), replace=True)
         self.assertEqual(status, 400, body)
         self.assertIn("license", wire.dumps(body, ensure_ascii=False))

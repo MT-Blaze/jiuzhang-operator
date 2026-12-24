@@ -21,6 +21,16 @@
 > `GET /api/bank/engine/dict/{table}/{row_id}` 与 `.../references`。
 > 引擎内部 provider 能力 `create_question` / `delete_question` / `update_question`（含 `sources`）/ `question_sources` 仍保留：
 > 查重池合并追加来源依赖 `question_sources` 与 `update_question(sources=...)`。
+>
+> **2026-12-24 组卷排版 v2.0.0 变更**：① 恢复 `basket.add` 中继与 `POST /api/basket`（组卷左栏入篮）；
+> ② `bank.list` / `/api/bank/plugins/{id}/questions` 的 `textbook` / `chapter` / `topic` 重新接通
+> `dim_textbooks` → `dim_textbook_chapters` → `chapter_knowledge_map` → `question_knowledge_map`，
+> 知识点即考点（任一关联命中即算，无主/辅角色），新增 `rules` 多条关键词条件（最多 8 条）与空格多词 AND、`#题号`；
+> ③ 新增 `bank.paper_catalog`（`GET /api/bank/paper/catalog`）供筛选级联；
+> ④ 组卷排版自有后端 `/api/paper-gen/*` 与宿主中继 `paper.config_*` / `paper.records_*` / `paper.preview` / `paper.export` /
+> `paper.pandoc_status`（模板/记录按工作区写 TOML，预览与导出由 XeLaTeX 编译）；旧 `/api/paper-templates` 与
+> `paper.templates_load/save`、`paper_gen_templates.toml` 退役；
+> ⑤ 新增最小通用 AI 调用 `POST /api/ai/complete` 与中继 `ai.complete`（仅 `ai:invoke`，复用 AI 配置中心）。
 
 ---
 
@@ -235,7 +245,7 @@ result：更新后的完整题目；宿主广播 `system.question_updated`（`ac
 
 2026-12-15 精简：官方插件零调用，已从宿主中继移除。
 
-### 2.12 `bank.dashboard_stats` — 数据看板四数（军令 #11 新增，只读；最近录入已下架）
+### 2.12 `bank.dashboard_stats` — 题库统计三数（军令 #11 新增，只读；最近录入已下架）
 
 payload：无。result：
 
@@ -244,15 +254,15 @@ payload：无。result：
   "date": "2026-10-23",
   "total_questions": 0,
   "today_added": 0,
-  "pending_review": 0,
   "stored_total": 0 }
 ```
 
 
 口径：`total_questions` = 题库总行数；`today_added` = 按 `created_at`（东八区本地日）等于今天的入库数；
-`pending_review` = 仍带未清审核标记的题数；
-`stored_total` = `total_questions − pending_review`（已清审正式落库数）。
-（「最近录入」面板与 `recent` 字段已于 2026-12-15 随看板精简一起移除。）
+`stored_total` = `total_questions`（已落库 = 总题数）。
+（看板「待审核」卡另走宿主只读通道 `pending.batch_list` 汇总中转站各批次 `pending_count`；
+旧 `pending_review`（core-bank 迁移审核标记）与「最近录入」`recent` 字段均已移除，
+2026-12-20 起待审核池不再与题库旧迁移标记混算。）
 
 ### 2.12.1 `bank.dedupe_groups` — 全库查重分组（只读）
 
@@ -286,17 +296,36 @@ payload：无（HTTP 直连时可带 `?days=N`，1–3650，默认 365）。resu
   { "date": "2026-10-23", "count": 5 } ]
 ```
 
-### 2.14 `basket.list` / `basket.remove` / `basket.clear` — 工作区题篮
+### 2.14 `basket.list` / `basket.add` / `basket.remove` / `basket.clear` — 工作区题篮
 
 题篮是**工作区级**的易失集合（组卷/讲义的取料筐），与具体哪个库无关。
 
 | 方法 | payload | result |
 | --- | --- | --- |
 | `basket.list` | `{"expand": true}`（可选，附题目全文） | `{items: [{question_id, plugin_id, question?}], total, missing?}` |
+| `basket.add` | `{"question_id": "q_..."}` | `{items, total}`；同题幂等；后端复核题目存在，`plugin_id` 由宿主按页签代填 |
 | `basket.remove` | `{"question_id": "q_..."}` | `{items, total}` |
 | `basket.clear` | 无 | `{items: [], total: 0}` |
 
-写题篮由宿主代取一次性令牌；成功后宿主广播 `basket.changed`。
+写题篮由宿主代取一次性令牌；成功后宿主广播 `basket.changed`。入篮需 `questions:write`。
+
+### 2.14.1 `bank.paper_catalog` / `bank.list` 筛选增强 — 组卷筛选
+
+| 方法 | 说明 |
+| --- | --- |
+| `bank.paper_catalog` | 只读级联目录：`{textbooks[], chapters[], chapter_knowledge[], knowledge[], types[], difficulties[], grades[], modules[]}`（`GET /api/bank/paper/catalog`） |
+| `bank.list` | 新增/恢复参数：`textbook`（册次 id/code/name）、`chapter`（章节 id/name/code，含子节）、`topic`（知识点 id/code/name）、`grade`、`module`、`rules[]`（`{field: all/stem/answer/solution/source/tags, operator: include/exclude, keyword}`，≤8 条）；`q` 支持空格多词 AND 与 `#题号`（原卷题号 / 题目 id） |
+
+### 2.14.2 `paper.*` / `ai.complete` — 组卷排版后端与通用 AI 调用
+
+| 方法 | 说明 |
+| --- | --- |
+| `paper.config_load` / `paper.config_save` | 工作区组卷配置与「我的模板」（`paper_gen_config.toml`；写走令牌） |
+| `paper.records_list` / `paper.records_get` / `paper.records_save` / `paper.records_delete` | 试卷记录（`paper_gen_record_<id>.toml`；写走令牌） |
+| `paper.preview` | 调后端 XeLaTeX 编译成品预览（写令牌），回 `{preview_id, pages, page_count, warnings}`；页面图由 `<img src="/api/paper-gen/preview/<id>/pages/N">` 读取 |
+| `paper.export` | 调后端导出并**在宿主侧触发文件下载**（学生/解析/原位/集中答案/答题卡 PDF、TeX 包、Word、打包）；回 `{filename, bytes, notice, warnings}` |
+| `paper.pandoc_status` | 本机 pandoc 探测 |
+| `ai.complete` | 最小通用 AI 对话（仅 `ai:invoke`；写令牌）；复用 AI 配置中心「解题→元数据→首个可用账号」，缺配置回 400 人话 |
 
 ### 2.15 `draft.save` / `draft.load` — 宿主代持草稿（本地易失态）
 
@@ -407,7 +436,8 @@ payload = { command_id, context, from, trace }
 | `GET /api/bank/provider` | 当前活跃题库 provider（含 `fallback_reason`） |
 | `GET /api/bank/textbooks` | 教材版本清单 + 当前工作区生效版本（`active_textbook_id`） |
 | `GET /api/bank/plugins/{plugin_id}/stats` | 题库统计 |
-| `GET /api/bank/plugins/{plugin_id}/questions?grade=&difficulty=&type=&chapter=&textbook=&topic=&q=&page=&page_size=` | 分页取题 |
+| `GET /api/bank/plugins/{plugin_id}/questions?grade=&difficulty=&type=&chapter=&textbook=&topic=&rules=&q=&page=&page_size=` | 分页取题（`textbook`/`chapter`/`topic` 走知识点映射；`rules` 为 `field~operator~keyword` 换行分隔，≤8 条；`q` 支持空格多词 AND 与 `#题号`） |
+| `GET /api/bank/paper/catalog` | 组卷筛选级联目录（教材册次/章节/知识点/题型/难度/年级/模块） |
 | `GET /api/bank/plugins/{plugin_id}/questions/{question_id}` | 单题详情 |
 | ✍ `PATCH /api/bank/plugins/{plugin_id}/questions/{question_id}` | 审核回写：`{"question": {..., "clear_flags": [...], "source": {...}\|null}, "sources": [...]}` |
 | `GET /api/bank/export` | 导出当前工作区题库为标准交换包 `.json`（`Content-Disposition: attachment`；`{format, format_version, schema_version, exported_at, plugin_id, count, questions}`） |
@@ -418,8 +448,16 @@ payload = { command_id, context, from, trace }
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/basket?expand=true` | 读题篮 |
+| ✍ `POST /api/basket` | 入篮：`{"question_id": "q_..."}`（重复幂等；题目必须存在于活跃题库） |
 | ✍ `DELETE /api/basket/{question_id}` | 移除一题 |
 | ✍ `DELETE /api/basket` | 清空 |
+| `GET /api/paper-gen/config` / ✍ `PUT /api/paper-gen/config` | 组卷配置与模板（`paper_gen_config.toml`） |
+| `GET /api/paper-gen/records` / `GET /api/paper-gen/records/{id}` / ✍ `POST /api/paper-gen/records` / ✍ `DELETE /api/paper-gen/records/{id}` | 试卷记录（`paper_gen_record_<id>.toml`） |
+| ✍ `POST /api/paper-gen/preview` | 成品预览（XeLaTeX，写令牌，单并发 429） |
+| `GET /api/paper-gen/preview/{id}/pages/{n}` / `GET /api/paper-gen/preview/{id}/pdf` | 预览页面 PNG / PDF |
+| ✍ `POST /api/paper-gen/export` | 导出 `student_pdf` / `explain_pdf` / `inplace_pdf` / `answers_pdf` / `sheet_pdf` / `tex` / `word` / `word_answers` / `bundle`（二进制响应） |
+| `GET /api/paper-gen/pandoc/status` | 本机 pandoc 状态 |
+| ✍ `POST /api/ai/complete` | 最小通用 AI 调用：`{system?, prompt, max_tokens?, temperature?, model?}`；复用 AI 配置中心；未配置 400 |
 
 ### 3.3 插件管理
 
@@ -571,7 +609,7 @@ payload = { command_id, context, from, trace }
 ```
 
 配套清单要点（完整字段表见 PLUGIN_SPEC §2.3.2）：目录名 = `id`；`entry.frontend` 必须在 `dist/` 下；
-根目录必须有 Apache-2.0 的 `LICENSE`；接管画布要 `"slots": [..., "stage.center"]` + `"stage": {...}`；
+根目录必须有 AGPL-3.0 的 `LICENSE`；接管画布要 `"slots": [..., "stage.center"]` + `"stage": {...}`；
 zip 顶层目录名即插件 id，纯 zip 解压即用。
 
 ---

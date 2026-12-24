@@ -1,7 +1,8 @@
 """数据看板只读 API（军令 #11 阶段一）：/api/bank/dashboard/stats 与 /heatmap。
 
 守住的口径：
-- 四个数的定义（总题数 / 今日入库 / 待审核 / 已落库 = 总数 − 待审核）；
+- 题库统计三数：总题数 / 今日入库 / 已落库（= 总题数；旧迁移 flags 不再参与统计）；
+- 待审核池数量在中转站（录题插件 pending.batch_list），不属 bank.dashboard_stats；
 - 热力图返回裸数组、含今天、逐日补零、长度恰为 days；
 - 两条接口都是只读开放（本机口径，不占写令牌），且不回任何令牌信息。
 
@@ -165,28 +166,20 @@ class DashboardApiTest(unittest.TestCase):
                 return error.code, {"raw": payload}
 
     # ---------- /api/bank/dashboard/stats ----------
-    def test_stats_four_numbers(self) -> None:
+    def test_stats_numbers_and_stored_total(self) -> None:
         status, data = self._get("/api/bank/dashboard/stats")
         self.assertEqual(status, 200)
         self.assertEqual(data["plugin_id"], PLUGIN_ID)
         self.assertEqual(data["total_questions"], 10)
         self.assertEqual(data["today_added"], 3)
-        self.assertEqual(data["pending_review"], 2)
-        self.assertEqual(data["stored_total"], 8)   # 已落库 = 总数 − 待审核
+        # 旧 core-bank flags（夹具里 2 题带标记）不再影响已落库口径。
+        self.assertEqual(data["stored_total"], 10)
+        self.assertNotIn("pending_review", data)
         self.assertEqual(data["date"], datetime.now(LOCAL_TZ).date().isoformat())
 
-    def test_stats_recent_five_sorted_desc(self) -> None:
+    def test_stats_retired_recent_field_is_absent(self) -> None:
         _, data = self._get("/api/bank/dashboard/stats")
-        recent = data["recent"]
-        self.assertEqual(len(recent), 5)
-        stamps = [item["created_at"] for item in recent]
-        self.assertEqual(stamps, sorted(stamps, reverse=True))
-        for item in recent:
-            self.assertTrue(item["id"].startswith("q_"))
-            self.assertIn(item["type"], ("single_choice", "multiple_choice",
-                                         "fill_blank", "solution"))
-            self.assertLessEqual(len(item["stem"]), 80)
-        self.assertEqual(recent[0]["id"], "q_dash_000003")   # 今天 11 点那条最新
+        self.assertNotIn("recent", data)
 
     def test_stats_is_readonly_no_token_needed(self) -> None:
         status, _ = self._get("/api/bank/dashboard/stats")

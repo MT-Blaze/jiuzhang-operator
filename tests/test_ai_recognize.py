@@ -28,7 +28,6 @@ from app.core.ai.platform import center as ai_center
 from app.core.ai.recognition import recognize as ai_recognize
 from app.core.ai.recognition.exam_source import build_exam_source
 from app.core.ingest.recognize import shared as recognize_shared
-from app.core.ingest.recognize import vlm_local
 from app.core.ingest.intake import media
 
 IMAGE = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
@@ -677,10 +676,6 @@ class PromptTranscriptOnlyTest(unittest.TestCase):
         for token in ("只输出一个 JSON 对象", "只负责补答案与解析", "figures",
                       "单独一行", "答案：<答案>", "多选写连续字母如 AD"):
             self.assertIn(token, prompt)
-
-    def test_local_vlm_prompt_forbids_solving(self) -> None:
-        self.assertIn("图里没有", vlm_local.QUESTION_PROMPT)
-        self.assertIn("绝不自己解题", vlm_local.QUESTION_PROMPT)
 
     def test_media_prompt_forbids_self_answering(self) -> None:
         self.assertIn("绝不自行解答", media.OCR_SYSTEM_PROMPT)

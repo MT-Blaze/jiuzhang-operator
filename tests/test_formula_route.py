@@ -82,26 +82,6 @@ class DispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(outcome["ok"])
         self.assertIn("云端 AI OCR 公式识别失败", outcome["detail"])
 
-    async def test_local_vlm_seat_reuses_single_image_ability(self) -> None:
-        ready = {"ok": True, "base_url": "http://127.0.0.1:43210", "token": "tok"}
-        with mock.patch.object(formula.vlm_service, "ensure_ready",
-                               return_value=ready), \
-                mock.patch.object(formula.vlm_local, "recognize_image",
-                                  return_value={"ok": True, "latex": "x^3"}) as recognize:
-            outcome = await formula.dispatch({"plan_recognize": ["vlm_local"]},
-                                             b"png", _item())
-        self.assertTrue(outcome["ok"])
-        self.assertEqual(outcome["latex"], "x^3")
-        self.assertEqual(recognize.call_args.kwargs["kind"], "formula")
-
-    async def test_local_vlm_unready_is_explicit(self) -> None:
-        with mock.patch.object(formula.vlm_service, "ensure_ready",
-                               return_value={"ok": False, "detail": "未安装，请点安装"}):
-            outcome = await formula.dispatch({"plan_recognize": ["vlm_local"]},
-                                             b"png", _item())
-        self.assertFalse(outcome["ok"])
-        self.assertIn("请点安装", outcome["detail"])
-
     async def test_mineru_cloud_without_account_is_explicit(self) -> None:
         with mock.patch.object(formula.ai_center, "find_mineru", return_value=None):
             outcome = await formula.dispatch({"plan_recognize": ["mineru"]},

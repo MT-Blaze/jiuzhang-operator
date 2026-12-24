@@ -226,10 +226,10 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
                 "设 $f(x)=$[公式图:1]，且[公式图:2]。",
                 [graphic(1), graphic(2)],
                 {1: real_png(), 2: real_png()},
-                {"id": "vlm_qwen", "name": "千问 Qwen2.5-VL（本地）"})
+                {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertEqual(text, "设 $f(x)=$$x^2$，且$y_1$。")
         self.assertEqual(stats, {"ok": 2, "fail": 0})
-        self.assertTrue(any("千问" in note and "成功 2 张" in note for note in notes))
+        self.assertTrue(any("MinerU" in note and "成功 2 张" in note for note in notes))
         self.assertEqual(dispatch.await_count, 2)
 
     async def test_ai_seat_caps_at_three_and_replaces_by_index(self) -> None:
@@ -286,8 +286,8 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
                 "A[公式图:1]B[公式图:2]C[公式图:3]。",
                 [graphic(index) for index in range(1, 4)],
                 {index: real_png() for index in range(1, 4)},
-                {"id": "vlm_qwen", "name": "千问", "plan_recognize": ["vlm_local"]})
-        self.assertEqual(active["max"], 1, "本地 VLM 仍串行单活座")
+                {"id": "mineru_local", "name": "本地 MinerU", "plan_recognize": ["mineru_local"]})
+        self.assertEqual(active["max"], 1, "本地 MinerU 仍串行单活座")
         self.assertEqual(text, "A$x$B$x$C$x$。")
         self.assertEqual(stats, {"ok": 3, "fail": 0})
 
@@ -355,7 +355,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
             text, notes, stats = await self._fill(
                 "求 [公式图:1] 的值。", [graphic(1)], {1: real_png()},
-                {"id": "vlm_qwen", "name": "千问"})
+                {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertIn("[公式图:1]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 1})
         self.assertTrue(any("第 1 处公式识别失败：显存不足" in note for note in notes))
@@ -380,7 +380,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
             text, notes, stats = await self._fill(
                 "求 [公式图:1] 与 [公式图:2]。", [graphic(1), graphic(2)],
                 {1: real_png(), 2: real_png()}, None,
-                "公式图识别座「vlm_qwen」未就绪（未安装）")
+                "公式图识别座「mineru_local」未就绪（未安装）")
         self.assertIn("[公式图:1]", text)
         self.assertIn("[公式图:2]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 2})
@@ -395,7 +395,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
             text, notes, stats = await self._fill(
                 "求 [公式图:1]。", [graphic(1, inline=False)],
-                {1: real_png()}, {"id": "vlm_qwen", "name": "千问"})
+                {1: real_png()}, {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertIn("[公式图:1]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 1})
         self.assertTrue(any("浮动图片" in note for note in notes))
@@ -409,7 +409,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
             text, notes, stats = await self._fill(
                 "求 [公式图:1]。",
                 [graphic(1, has_image=False, media="word/embeddings/oleObject1.bin")],
-                {}, {"id": "vlm_qwen", "name": "千问"})
+                {}, {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertIn("[公式图:1]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 1})
         self.assertFalse(any("OLE" in note for note in notes),
@@ -424,7 +424,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
             text, notes, stats = await self._fill(
                 "求 [公式图:1]。", [graphic(1, media="word/media/image1.emf")],
-                {1: fake_emf()}, {"id": "vlm_qwen", "name": "千问"})
+                {1: fake_emf()}, {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertIn("[公式图:1]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 1})
         self.assertTrue(any("EMF 转 PNG 失败" in note for note in notes))
@@ -438,7 +438,7 @@ class FillFormulaImagesTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
             text, notes, stats = await self._fill(
                 "求 [公式图:1] 与 [公式图:2]。", [graphic(1), graphic(2)],
-                {1: big}, {"id": "vlm_qwen", "name": "千问"})
+                {1: big}, {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertIn("[公式图:1]", text)
         self.assertIn("[公式图:2]", text)
         self.assertEqual(stats, {"ok": 0, "fail": 2})
@@ -459,7 +459,7 @@ class IntakePipelineTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(formula_recognize, "dispatch", new=dispatch):
             documents, warnings, kind, text, page_only = \
                 await intake_media._items_from_file(
-                    "卷.docx", data, {"id": "vlm_qwen", "name": "千问"})
+                    "卷.docx", data, {"id": "mineru_local", "name": "MinerU 本地", "plan_recognize": ["mineru_local"]})
         self.assertEqual(kind, "docx")
         self.assertFalse(page_only)
         self.assertIn("$x^2$", text)

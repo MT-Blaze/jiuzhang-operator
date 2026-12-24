@@ -121,7 +121,7 @@ def manifest(plugin_id: str, version: str, min_host: str = "") -> dict:
         "api_version": "1.0",
         "kind": "renderer",
         "description": "军令 #13 任务 10 的一次性更新探针插件",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "slots": ["question.card"],
         "capabilities": ["question.render"],
         "permissions": ["questions:read"],

@@ -17,7 +17,7 @@
 | --- | --- |
 | 项目 | 九章算子（Jiuzhang Operator）——为独立教师打造的模块化数学题库底座 |
 | 仓库 | `https://github.com/MT-Blaze/jiuzhang-operator` |
-| 许可 | Apache License 2.0（见 `LICENSE`；铁律，不得修改或删改） |
+| 许可 | GNU AGPL-3.0-only（GNU Affero General Public License v3，见 `LICENSE`；铁律，不得修改或删改） |
 | 技术栈 | Python 3.10+ / FastAPI / Uvicorn；原生 HTML+CSS+JS（无打包器）；SQLite（WAL，标准库 `sqlite3`） |
 | 底座版本唯一事实来源 | `app/__init__.py` 的 `__version__`；页面徽章由 `/healthz` 经 `static/js/version.js` 写入 `[data-app-version]` |
 | 官方插件仓库 | `jiuzhang-plugins`（`plugins.json`；界面默认预填 gh-proxy 国内镜像直链） |
@@ -38,7 +38,7 @@
    旧 `1.0` / `2.0` / `2.1` 读入时归一为 3.0；不存在独立 Schema 文件）；
    文本一律 Markdown + LaTeX（`$...$` / `$$...$$`），不得另造公式方言；题目全局身份只有 `id`（`q_` 前缀），
    原卷题号只属于来源关系；插件私有数据只能写进 `extensions`，键用反向域名前缀。
-5. **白嫖不可撤销**：个人版永久开源免费（Apache-2.0），底座与插件免注册、免卡密、无签名校验、
+5. **白嫖不可撤销**：个人版永久开源免费（AGPL-3.0-only），底座与插件免注册、免卡密、无签名校验、
    无远程禁用；插件格式为**纯 zip 解压即用**，禁止专属后缀。**出网铁律（2026-10-23 主公裁决，逐字生效）：
    底座严禁后台静默自动拉取。但允许用户手动点击【一键更新全部】按钮后，触发单次批量下载。**
    三个口子都必须人在界面上当场点击发起：①插件索引拉取；②单条目在线安装；③双轨更新（检查更新 /
@@ -46,7 +46,7 @@
    更新的写范围只有 `plugins/<id>/` 代码目录与底座程序文件，**严禁触碰 `data/`**（唯一例外：
    `data/update_state.toml` 只记版本号与待办 id，不含题目数据）。详见 `PLUGIN_SPEC.md` §1.7。
 6. **干净房间（铁律一）**：所有代码与文档原创，严禁从 `E:\math-question-bank-main` 等历史目录复制源码、
-   样式、脚本、测试、图片与目录结构。依赖白名单 Apache/MIT/BSD/ISC，**禁止 AGPL/GPL**。
+   样式、脚本、测试、图片与目录结构。依赖白名单 Apache/MIT/BSD/ISC（可被 AGPL-3.0 吸收），AGPL-3.0 同许可直接可用，GPL-3.0 合并后整件按 AGPL-3.0 发布须逐项评审，**禁止 GPL-2.0 等与 AGPL-3.0 不兼容的 copyleft 许可**。
 7. **AI 代理不得**执行 `git push`、建远端、改写历史或发布 Release，**除非用户明确要求**。
 8. **发版前必须大扫除（军令「本地仓库物理瘦身」2026-11-02 起长期铁律）**：每次改动底座版本号、
    准备发版之前（如 1.2.0 → 1.3.0），**必须手动运行一次**
@@ -314,7 +314,7 @@
 > 同一份文本落两处后**主仓库 `plugins.json` 与 `E:/jiuzhang-plugins/plugins.json` 逐字节全等**；
 > 插件仓库那份索引里已退役的 `org.jiuzhang.placeholder` 条目随之从索引消失（**它的 zip 仍在盘上、
 > 插件仓库工作树未提交，等主公处置**——`git status` 显示 4 个 zip + plugins.json 已改）。
-> 四个对外插件用 `tools/build_plugin.py` 重出：顶层目录名 == `plugin.toml` 的 id、带 Apache-2.0 LICENSE、
+> 四个对外插件用 `tools/build_plugin.py` 重出：顶层目录名 == `plugin.toml` 的 id、带 AGPL-3.0 LICENSE、
 > 零 `.db` 零 `bank/assets/`；抽包验货确认阶段七的修复真进了发布件。底座包
 > `dist/jiuzhang-operator-beta-v0.10.0.zip` **2,146,161 B / 274 条目 / 单顶层目录**，无 `.env`、
 > 无 `data/`、无 `.venv`、无 `.system_generated`，唯一 `.db` 是 0 题空基线（`user_version=2`），

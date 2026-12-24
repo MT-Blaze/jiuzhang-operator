@@ -3,18 +3,18 @@
 本文件是九章算子仓库面向开发者与 AI 代理的唯一开发规范来源。任何代码、文档、资源或配置变更都必须先满足本文件；与本文冲突的局部约定一律无效。
 
 项目身份：**九章算子 (Jiuzhang Operator)**，为独立教师打造的模块化数学题库底座。
-许可：**Apache License 2.0**（全文见 `LICENSE`，不得替换或删改）。
+许可：**GNU AGPL-3.0-only**（GNU Affero General Public License v3，全文见 `LICENSE`，不得替换或删改）。
 
-## 1. 铁律一：干净房间开发（Clean Room）
+## 1. 铁律一：干净房间开发（Clean Room，2026-12-24 起允许参考项目例外）
 
-**所有代码从零手写，严禁从原项目复制粘贴。**
+**默认仍须从零手写，严禁从原项目复制粘贴；唯一例外是已获用户书面授权的参考项目复用。**
 
-- 禁止从 `E:\math-question-bank-main`、`E:\math-question-bank` 或任何其他历史目录复制源码、样式、脚本、注释、测试、文档、图片、字体、数据或目录结构。
+- 禁止从 `E:\math-question-bank-main`、`E:\math-question-bank` 或其他未授权历史目录复制源码、样式、脚本、注释、测试、文档、图片、字体、数据或目录结构。
 - 禁止通过“改名、换变量、删注释、拆函数”等方式变相搬运旧实现。
 - 可以阅读公开标准（JSON Schema、HTTP、Apache 2.0、Markdown、LaTeX 等）、通用算法描述与公开语言文档；落笔必须是原创表达。
-- 设计思想可以讨论，代码与文档表述必须独立完成。若确实需要引用第三方片段，必须同时满足：许可与 Apache 2.0 兼容、在 `NOTICE` / 文件头注明来源与许可、经过评审；默认答案是“不引入”。
-- 依赖许可白名单：Apache-2.0、MIT、BSD、ISC。**禁止 AGPL / GPL**；LGPL 及其他弱 copyleft 依赖必须逐项评审后才能引入。
-- 提交前自查：本次 diff 中是否存在任何来自旧项目的逐字内容？存在即停止提交。
+- **授权例外（2026-12-24 主公裁决）**：允许复用参考项目 `JudgePeach/math-question-bank`（同为 AGPL-3.0-only）的代码、样式与逻辑，但必须同时满足：① 复用的文件在文件头注明「源自 JudgePeach/math-question-bank，AGPL-3.0-only，已修改」；② 在仓库 `NOTICE` 与相关 `docs/` 记录来源、许可与改动范围；③ 必须改编适配到本项目的沙箱/插件/底座架构，不得原样整段搬运无法运行的代码；④ 不得复制该项目的字体、`.sty` 模板、数据库、图片或真题数据。除此之外仍按“默认不引入”执行。
+- 依赖许可白名单：Apache-2.0、MIT、BSD、ISC（均可被 AGPL-3.0 吸收）；AGPL-3.0 同许可直接可用；GPL-3.0 仅在与本项目合并后整件按 AGPL-3.0 发布时可用，须逐项评审；**禁止 GPL-2.0 等与 AGPL-3.0 不兼容的 copyleft 许可**；LGPL 及其他弱 copyleft 依赖必须逐项评审后才能引入。
+- 提交前自查：本次 diff 中是否存在任何来自未授权项目的逐字内容？存在即停止提交；授权例外文件须能在 `NOTICE` 与文件头逐一定位。
 
 ## 2. 铁律二：插件化架构（Harness 模式）
 
@@ -62,7 +62,7 @@
     新增模块必须先回答「它属于哪条流程」，答不出来就不许加进 `app/core/` 平铺。
     先例：`app/api/`、`app/bank_engine/`、`app/legacy/`。
     **深度封顶（2026-11-18 主公裁）**：
-    ① 深度封顶 3 层：从 `app/`、插件 `src/<id>/`、`docs/`、`.qoder/` 起算，目录最多 3 级；
+    ① 深度封顶 3 层：从 `app/`、插件 `src/<id>/`、`docs/` 起算，目录最多 3 级；
     第 3 层一律平铺，不许开第 4 层（`__pycache__` 等生成物不算结构）。
     ② 文件夹只按流程/功能分类开，不按文件数量开、不按流程步骤开；
     体积超线拆分（>1000 行必拆）＝同目录兄弟文件（靠文件名区分），不加层；体积口径沿用 §9 门禁与根 `AGENTS.md` 500 行红线
@@ -121,7 +121,7 @@
    并自查有没有动到禁改区——`LICENSE`、本文件铁律一与铁律二、`app/core/question_contract.py` 契约破坏性变更、用户 `data/` 目录。
 2. **【包结构自检】**（涉及插件才填）：顶层目录名 == `plugin.toml` 的 `id`；
    声明 `[backend]` 时 `backend/` 目录真实存在且不 `import app`，未声明时不得有 `backend/`；
-   附 Apache-2.0 `LICENSE` 全文；`min_host_version` / `engine.host_version` 与当前底座版本的关系如实写明。
+   附 AGPL-3.0 `LICENSE` 全文；`min_host_version` / `engine.host_version` 与当前底座版本的关系如实写明。
 3. **【三查结果】**：`fetch(`、`parent.document`、`localStorage` 三项 grep 命中数（插件侧必须为 0）；
    请求 id 全部符合 `^[A-Za-z0-9_-]{1,80}$` 且不含点号（含点号必被宿主 `BAD_REQUEST_ID` 拒发）。
 4. **【测试与探针】**：跑了哪些单测模块、各自 N/N 绿（解释器必须是 `.venv/Scripts/python.exe`）；
@@ -155,7 +155,7 @@
 2. 铁律二插件化：插件侧 `fetch(` / `parent.document` / `localStorage` 命中必须为 0；插件不得直连数据库、文件系统、环境变量；插件间不得直接调用。后端插件（`[backend]`）只准 import `jzo_plugin_sdk` / 标准库 / 三方库，`import app` 一律拒装。
 3. 出网铁律：任何出网必须由界面当场点击发起，禁止定时器轮询与启动时顺手拉。
 4. 底座不随包发布插件索引：仓库与发行包都不得含 `plugins.toml`。官方索引地址只许作为输入框默认值出现在 `static/js/plugins.js` 的 `DEFAULT_INDEX_URL` 一处（2026-12-01 主公裁决），不得内置镜像或插件 zip 地址；插件清单只由插件仓库发布，底座只访问输入框里的那一个地址。
-5. 版本单一事实源 `app/__init__.py`；`plugin.toml` 顶层 `id` == 目录名、`[backend]` 与 `backend/` 目录成对出现、必带 Apache-2.0 `LICENSE`。
+5. 版本单一事实源 `app/__init__.py`；`plugin.toml` 顶层 `id` == 目录名、`[backend]` 与 `backend/` 目录成对出现、必带 AGPL-3.0 `LICENSE`。
 6. `data/` 是用户财产，底座可写范围仅 `data/update_state.toml` 与 `data/workspaces/<id>/*.toml`。
 7. 测试只能用 `.venv` 解释器逐模块跑；禁止 pytest、禁止 `unittest discover`（零用例假通过）。
 8. `.bat` 必须纯 ASCII + CRLF；禁止正则后行断言；写接口必须鉴权。
@@ -187,7 +187,7 @@
 
 ### 9.4 交付证据口径
 
-**唯一对外交付证据仍是 §7.1 机械证据回传单**（五项缺一不可）；`.qoder/records/biz/` 只作过程稿，不做双写同步。门禁与验证的结构化结论作为回传单第 4 项的证据来源抄录，数字必须来自当次实测输出。
+**唯一对外交付证据仍是 §7.1 机械证据回传单**（五项缺一不可）。门禁与验证的结构化结论作为回传单第 4 项的证据来源抄录，数字必须来自当次实测输出。
 
 ---
 

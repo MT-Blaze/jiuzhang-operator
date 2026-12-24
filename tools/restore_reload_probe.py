@@ -125,7 +125,7 @@ def build_zip(label: str, version: str, name: str) -> bytes:
         "kind": "tool",
         "description": f"军令 #18-结 第七条取证夹具 {label}：只为自己回显「我这一版正在跑」。",
         "author": "九章算子",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "entry": {"frontend": "dist/index.html"},
         "slots": ["stage.center"],
         "capabilities": ["question.render"],

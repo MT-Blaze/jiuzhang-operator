@@ -30,6 +30,12 @@ from app.core.contract_fields import (  # noqa: F401  契约错误类型在此�
     text as _text,
     unique as _unique,
 )
+from app.core.question_contract_solution import (
+    MAX_SOLUTIONS,
+    MAX_TITLE as MAX_SOLUTION_TITLE,
+    QuestionSolution,
+    resolve_solutions as _resolve_solutions,
+)
 from app.core.question_contract_source import STATUSES, Meta, Source, Taxonomy
 from app.core.question_contract_stem import (  # noqa: F401  题干层在此再导出
     CHOICE_TYPES,
@@ -112,6 +118,8 @@ class Question:
     options: tuple[QuestionOption, ...] | None = None
     answer: Answer | None = None
     solution: str | None = None
+    # 3.2 新增：一题多解。None 表示旧文档没传该字段（只有单值 solution）。
+    solutions: tuple[QuestionSolution, ...] | None = None
     grade: str | None = None
     tags: tuple[str, ...] | None = None
     taxonomy: Taxonomy | None = None
@@ -127,8 +135,8 @@ class Question:
                       errors: list[str] | None = None) -> Question:
         caught: list[str] = [] if errors is None else errors
         allowed = {"schema_version", "id", "type", "stem", "stem_key", "prompt", "ordinal",
-                   "options", "answer", "solution", "grade", "difficulty", "level", "tags",
-                   "taxonomy", "source", "images", "extensions", "meta"}
+                   "options", "answer", "solution", "solutions", "grade", "difficulty",
+                   "level", "tags", "taxonomy", "source", "images", "extensions", "meta"}
         mapping = _mapping(data, path, caught, allowed) or {}
         _present(mapping, path, ("schema_version", "id", "type", "stem", "meta"), caught)
         raw_version = mapping.get("schema_version")
@@ -162,6 +170,8 @@ class Question:
         grade = _text(mapping["grade"], f"{path}.grade", caught, maximum=20) if "grade" in mapping else None
         solution = (_text(mapping["solution"], f"{path}.solution", caught, minimum=1,
                           maximum=50000) if "solution" in mapping else None)
+        solutions, solution = _resolve_solutions(
+            mapping, solution, f"{path}.solutions", caught)
 
         options = None
         if "options" in mapping:
@@ -240,8 +250,8 @@ class Question:
             raise ContractError(caught)
         return cls(
             CONTRACT_VERSION, question_id, qtype, stem, difficulty, meta,
-            options, answer, solution, grade, tags, taxonomy, source, images, extensions,
-            stem_key or "", prompt or "", ordinal if ordinal is not None else 1,
+            options, answer, solution, solutions, grade, tags, taxonomy, source, images,
+            extensions, stem_key or "", prompt or "", ordinal if ordinal is not None else 1,
         )
     def as_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {
@@ -261,6 +271,8 @@ class Question:
             value = getattr(self, key)
             if value is not None:
                 document[key] = value.as_document() if hasattr(value, "as_document") else value
+        if self.solutions is not None:
+            document["solutions"] = [item.as_document() for item in self.solutions]
         if self.tags is not None:
             document["tags"] = list(self.tags)
         if self.images is not None:
@@ -291,7 +303,8 @@ def normalize_document(document: Any) -> dict[str, Any]:
 __all__ = [
     "ANSWER_KINDS", "CHOICE_TYPES", "CONTRACT_VERSION", "ContractError",
     "DIFFICULTY_LEVELS", "IMAGE_ROLES", "Image", "ImageLayout",
-    "LEGACY_SCHEMA_VERSIONS", "Meta", "OPTION_KEY_RE", "QUESTION_TYPES",
-    "Question", "QuestionOption", "STATUSES", "Source", "Stem",
-    "Taxonomy", "normalize_document", "validate", "validate_stem",
+    "LEGACY_SCHEMA_VERSIONS", "MAX_SOLUTIONS", "MAX_SOLUTION_TITLE", "Meta",
+    "OPTION_KEY_RE", "QUESTION_TYPES", "Question", "QuestionOption",
+    "QuestionSolution", "STATUSES", "Source", "Stem", "Taxonomy",
+    "normalize_document", "validate", "validate_stem",
 ]

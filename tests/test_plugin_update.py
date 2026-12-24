@@ -49,7 +49,7 @@ from app.core.plugins.lifecycle.update import (
 from tests.core_sources import settings_source, stage_source, workspace_source  # noqa: E402
 
 PLUGIN_ID = "org.jiuzhang.update-test"
-LICENSE_TEXT = "Apache License 2.0 (fixture)"
+LICENSE_TEXT = "AGPL-3.0-only (fixture)"
 
 
 def manifest(version: str = "1.0.0", min_host: str | None = None,
@@ -62,7 +62,7 @@ def manifest(version: str = "1.0.0", min_host: str | None = None,
         "api_version": "1.0",
         "kind": "renderer",
         "description": "仅用于热更新契约测试的最小渲染插件",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "slots": ["question.card"],
         "capabilities": ["question.render"],
         "permissions": ["questions:read"],

@@ -105,7 +105,7 @@ MANIFEST = {
     "api_version": "1.0",
     "kind": "renderer",
     "description": "军令 #13 任务 3 的一次性右栏插件",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "entry": {"frontend": "dist/index.html"},
     "slots": ["stage.center", "sidebar.right"],
     "capabilities": ["question.render"],
@@ -149,7 +149,7 @@ def call(method: str, path: str, payload=None, token: str = "", port: int = PORT
 def build_plugin(plugins_dir: Path) -> None:
     target = plugins_dir / PLUGIN_ID
     (target / "dist").mkdir(parents=True, exist_ok=True)
-    (target / "LICENSE").write_text("Apache License 2.0 (probe fixture)", encoding="utf-8")
+    (target / "LICENSE").write_text("AGPL-3.0-only (probe fixture)", encoding="utf-8")
     (target / "dist" / "index.html").write_text(PLUGIN_HTML, encoding="utf-8")
     (target / "dist" / "plugin.js").write_text(PLUGIN_JS, encoding="utf-8")
     (target / "plugin.toml").write_text(toml_io.dumps(MANIFEST), encoding="utf-8")

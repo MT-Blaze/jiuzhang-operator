@@ -523,11 +523,18 @@ def normalize_text(text: str, symbols: dict[str, frozenset[str]] | None = None,
 
 def normalize_question(question: Any,
                        pending: list[dict[str, Any]] | None = None) -> Any:
-    """只处理 stem／solution／options[].content；answer 不动，返回新 dict。"""
+    """处理 stem／solution／solutions[].content／options[].content；answer 不动，返回新 dict。
+
+    有 ``solutions`` 时每条解析走同一变换，并把主解同步回 ``solution``（契约要求一致）。
+    """
     if not ENABLE_UNIT_NORM or not isinstance(question, dict):
         return question
     parts = [question[key] for key in ("stem", "solution")
              if isinstance(question.get(key), str)]
+    raw_solutions = question.get("solutions")
+    if isinstance(raw_solutions, list):
+        parts += [item["content"] for item in raw_solutions
+                  if isinstance(item, dict) and isinstance(item.get("content"), str)]
     if isinstance(question.get("options"), list):
         parts += [option["content"] for option in question["options"]
                   if isinstance(option, dict) and isinstance(option.get("content"), str)]
@@ -537,6 +544,24 @@ def normalize_question(question: Any,
     for key in ("stem", "solution"):
         if isinstance(result.get(key), str):
             result[key] = normalize_text(result[key], symbols, pending, unit_ctx)
+    if isinstance(raw_solutions, list):
+        cleaned_solutions: list[Any] = []
+        for item in raw_solutions:
+            if isinstance(item, dict):
+                item = dict(item)
+                if isinstance(item.get("content"), str):
+                    item["content"] = normalize_text(
+                        item["content"], symbols, pending, unit_ctx)
+            cleaned_solutions.append(item)
+        result["solutions"] = cleaned_solutions
+        entries = [item for item in cleaned_solutions if isinstance(item, dict)]
+        if entries:
+            primary = next(
+                (item for item in entries if item.get("is_primary") is True), entries[0])
+            for item in entries:
+                item["is_primary"] = item is primary
+            if isinstance(primary.get("content"), str) and primary["content"].strip():
+                result["solution"] = primary["content"]
     options = result.get("options")
     if isinstance(options, list):
         cleaned: list[Any] = []

@@ -40,14 +40,14 @@ def write_catalog_plugin(plugins_dir: Path, plugin_id: str = EDITOR,
         "kind": "tool",
         "description": "测试夹具：只声明 models.catalog 的最小 headless 插件，不带界面。",
         "author": "tests",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "headless": True,
         "show_in_sidebar": False,
         "slots": [],
         "capabilities": capabilities if capabilities is not None else [CATALOG_CAPABILITY],
         "permissions": ["questions:write"],
     })
-    (plugin / "LICENSE").write_text("Apache-2.0（测试夹具占位，非发行包）\n",
+    (plugin / "LICENSE").write_text("AGPL-3.0-only（测试夹具占位，非发行包）\n",
                                     encoding="utf-8")
     source = catalog_source or (PLUGIN_SOURCE_DIR / EDITOR / "catalog.toml")
     shutil.copyfile(source, plugin / "catalog.toml")

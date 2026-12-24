@@ -159,6 +159,8 @@ class RealGluedOptionBackfillTest(unittest.IsolatedAsyncioTestCase):
                                return_value=[{"ok": True,
                                               "markdown": "## 二、多选题\n"
                                                           + InlineOptionGlueTest.REAL_Q11 + "\n"}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(whole_anchor, "region_anchors", return_value={}), \
                 mock.patch.object(mineru_whole.ai_usage, "record"), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save_back):
@@ -377,15 +379,16 @@ class StemImageTest(unittest.TestCase):
         self.assertNotIn("@@JZOIMG", document["stem"])
         self.assertNotIn("watermark", document["stem"])
 
-    def test_04_without_layout_falls_back_to_first_image_only(self) -> None:
+    def test_04_without_layout_keeps_all_non_watermark_images(self) -> None:
         document, _refs, stem_refs = whole_anchor.document_of_with_images(
             self.BLOCK, 2, include_stem=True)
         assets = whole_anchor.attach_stem_images(
             document, stem_refs,
             {self.VENN: self.VENN_PNG, self.WATERMARK: self.WATERMARK_PNG},
             blacklist_root=self.root)
-        self.assertEqual(len(assets), 1)
-        self.assertEqual(document["images"][0]["id"], assets[0]["id"])
+        self.assertEqual(len(assets), 2, "没有版面清单时不能再只挂第一张")
+        self.assertEqual([row["id"] for row in document["images"]],
+                         [asset["id"] for asset in assets])
         self.assertNotIn("@@JZOIMG", document["stem"])
 
     def test_05_blacklisted_watermark_is_not_attached(self) -> None:
@@ -413,8 +416,8 @@ class StemImageTest(unittest.TestCase):
         self.assertEqual(document.get("images") or [], [])
         self.assertNotIn("@@JZOIMG", document["stem"])
 
-    def test_07_partial_layout_falls_back_to_first_image(self) -> None:
-        # 清单只覆盖水印、没覆盖韦恩图：不能信这条不完整的版面，只挂第一张。
+    def test_07_partial_layout_still_skips_margin_watermark(self) -> None:
+        # 清单只覆盖水印、没覆盖韦恩图：水印按页边排除，韦恩图仍保留。
         document, _refs, stem_refs = whole_anchor.document_of_with_images(
             self.BLOCK, 2, include_stem=True)
         assets = whole_anchor.attach_stem_images(
@@ -426,6 +429,33 @@ class StemImageTest(unittest.TestCase):
         self.assertEqual(len(assets), 1)
         self.assertEqual(document["images"][0]["id"], assets[0]["id"])
         self.assertNotIn("@@JZOIMG", document["stem"])
+
+    def test_08_light_gray_watermark_is_detected_without_layout(self) -> None:
+        from PIL import Image, ImageDraw
+        import io
+
+        watermark = Image.new("RGB", (120, 120), (255, 255, 255))
+        ImageDraw.Draw(watermark).rectangle((30, 40, 90, 60), fill=(205, 205, 205))
+        buffer = io.BytesIO()
+        watermark.save(buffer, format="PNG")
+        raw = buffer.getvalue()
+        self.assertTrue(whole_anchor._looks_like_watermark(raw))
+        document, _refs, stem_refs = whole_anchor.document_of_with_images(
+            self.BLOCK, 2, include_stem=True)
+        assets = whole_anchor.attach_stem_images(
+            document, stem_refs,
+            {self.VENN: self.VENN_PNG, self.WATERMARK: raw},
+            blacklist_root=self.root)
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(document["images"][0]["uri"], "")
+        self.assertNotIn("watermark", document["stem"])
+
+    def test_09_page_no_one_does_not_kill_layout_image_from_other_page(self) -> None:
+        """历史 page_no=1 不能再把第 8 页的题干图过滤掉。"""
+        record = {"path": self.VENN, "page_idx": 7,
+                  "bbox": [0.05, 0.32, 0.45, 0.66]}
+        self.assertTrue(whole_anchor._stem_page_ok(record, 1))
+        self.assertFalse(whole_anchor._stem_page_ok(record, 2))
 
 
 class SolutionImageTest(unittest.TestCase):
@@ -633,6 +663,8 @@ class WholeRunStashTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode",
+                                  return_value="rule"), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save):
             result = await mineru_whole._run_whole(
                 "B-900", [_item("15"), _item("16")], [0, 1], _binding(),

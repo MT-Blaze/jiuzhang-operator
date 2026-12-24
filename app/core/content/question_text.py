@@ -12,7 +12,7 @@ from typing import Any
 
 from app.core.content import (
     blank_slots, cfrac_norm, dollar_number, latex_norm, latex_style_dict,
-    notation_norm,
+    notation_norm, question_markup,
 )
 from app.core.content.section_head import (
     is_section_head, section_kind, strip_section_heads,  # noqa: F401  门面再导出
@@ -312,9 +312,7 @@ _NUMERIC_FRAGMENT = re.compile(r"^\d{1,4}(?:\.\d{1,4})?$")
 # 记号：函数名后紧跟大写变量补空格；\cosh/\sinh/\tanh 是整词命令，不在此列。
 _FUNC_GLUE = re.compile(
     r"\\(arcsin|arccos|arctan|cot|sec|csc|sin|cos|tan|log|ln|lg)(?=[A-Z])")
-# 德尔塔接的应是 >/</=/≥/≤ 一类关系符号；\Delta 后面紧跟 3 个大写字母
-# （ABC/BCD/POD…）是把三角形符号 △ 误写成 Δ，统一换成 \triangle。
-_DELTA_WORD = re.compile(r"\\Delta\s*(?=[A-Z]{3}(?![A-Za-z]))")
+# 三角形 / 直角三角形归一住在 question_markup.py（normalize_triangle_notation）。
 # 斜杠双写是「平行」的键盘口语（MinerU 常见），数学段内落成 \parallel；URL 的 :// 不碰。
 _PARALLEL = re.compile(r"(^|[^:/])//")
 
@@ -416,6 +414,10 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
             kind = section["kind"]
             document["type"] = kind
         core, image_blocks = _split_trailing_image_blocks(cleaned)
+        early = normalize_question_notation(cleaned)
+        if early["changed"]:
+            cleaned = early["text"]
+            core, image_blocks = _split_trailing_image_blocks(cleaned)
         if image_blocks and kind in ("single_choice", "multiple_choice"):
             # 图块挡在作答位与正文之间：统一收口到图块之前，只留 \paren，
             # 图片块独占一行排在后面（与 clean_answer_slot/_choice_slot 同口径）。
@@ -450,12 +452,14 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
                 cleaned = _append_fillin(cleaned)
         cleaned = standardize_math_symbols(
             normalize_math_symbols(repair_stray_dollars(cleaned))["text"])
+        cleaned = normalize_question_notation(cleaned)["text"]
         if cleaned != stem:
             document["stem"] = cleaned
     solution = document.get("solution")
     if isinstance(solution, str) and solution:
         repaired = standardize_math_symbols(
             normalize_math_symbols(repair_stray_dollars(solution))["text"])
+        repaired = normalize_question_notation(repaired)["text"]
         if repaired != solution:
             document["solution"] = repaired
     options = document.get("options")
@@ -464,8 +468,22 @@ def finalize_answer_slots(document: Any) -> dict[str, Any]:
             if isinstance(option, dict) and isinstance(option.get("content"), str):
                 content = standardize_math_symbols(
                     normalize_math_symbols(repair_stray_dollars(option["content"]))["text"])
+                content = normalize_question_notation(content)["text"]
                 if content != option["content"]:
                     option["content"] = content
+    answer = document.get("answer")
+    if isinstance(answer, dict):
+        for key in ("content", "final"):
+            value = answer.get(key)
+            if isinstance(value, str) and value:
+                cleaned = normalize_question_notation(value)["text"]
+                if cleaned != value:
+                    answer[key] = cleaned
+    prompt = document.get("prompt")
+    if isinstance(prompt, str) and prompt:
+        cleaned = normalize_question_notation(prompt)["text"]
+        if cleaned != prompt:
+            document["prompt"] = cleaned
     return document
 
 
@@ -551,25 +569,31 @@ def merge_wrapped_lines(text: Any, label: str = "") -> dict[str, Any]:
 
 
 def normalize_math_symbols(text: Any) -> dict[str, Any]:
-    r"""只在数学段内收敛漏网记号：``\Delta ABC`` → ``\triangle ABC``，
-    ``\cosC`` → ``\cos C``，``a//b`` → ``a\parallel b``；``\cosh`` 等整词命令保持原样。"""
+    r"""收敛漏网记号（幂等）：
+
+    - 三角形（含直角三角形）：``Rt△ABC`` → ``\mathrm{Rt}\triangle ABC``，
+      ``△ABC`` / ``ΔABC`` / ``\Delta ABC`` / ``三角形ABC`` → ``\triangle ABC``，
+      数学段外裸写的成对包上 ``$...$``，紧贴既有公式段时并进该段。
+    - 数学段内：``\cosC`` → ``\cos C``，``a//b`` → ``a\parallel b``；
+      ``\cosh`` 等整词命令、``\text{...}`` 文字组内原样保留。
+    """
     if not isinstance(text, str):
         return {"text": "", "changed": False, "rules": []}
+    original = text
+    text = question_markup.normalize_triangle_notation(text)["text"]
     pieces: list[str] = []
     cursor = 0
     for start, end, _unclosed in latex_style_dict.math_spans(text):
         pieces.append(text[cursor:start])
         segment = text[start:end]
         segment = _FUNC_GLUE.sub(lambda match: "\\" + match.group(1) + " ", segment)
-        segment = _DELTA_WORD.sub("\\\\triangle ", segment)
-        segment = re.sub(r"\\triangle[ \t]{2,}", "\\\\triangle ", segment)
         segment = _PARALLEL.sub(lambda match: match.group(1) + "\\parallel ", segment)
         pieces.append(segment)
         cursor = end
     pieces.append(text[cursor:])
     out = "".join(pieces)
-    return {"text": out, "changed": out != text,
-            "rules": ["symbols"] if out != text else []}
+    return {"text": out, "changed": out != original,
+            "rules": ["symbols"] if out != original else []}
 
 
 def break_solution_sentences(text: Any) -> dict[str, Any]:
@@ -682,7 +706,20 @@ def repair_stray_dollars(text: Any) -> str:
             return "%s %s $%s$" % (match.group(1), match.group(2), content)
         return "%s $%s$" % (match.group(1), match.group(4))
 
-    return _LABEL_MISSING_OPEN.sub(reopen_label, out)
+    out = _LABEL_MISSING_OPEN.sub(reopen_label, out)
+    return question_markup.repair_unmatched_dollars(out)
+
+
+def normalize_question_notation(text: Any) -> dict[str, Any]:
+    """统一版面记号清洗（幂等）：小问标号、作答位拆包、落单 ``$``、向量写法。
+
+    返回 ``{text, changed, rules}``；题干/选项/解析/答案各字段共用同一份实现，
+    识别回填与落库收口都在出口调用。
+    """
+    if not isinstance(text, str):
+        return {"text": "", "changed": False, "rules": []}
+    updated, rules = question_markup.normalize_markup(text)
+    return {"text": updated, "changed": updated != text, "rules": rules}
 
 
 def standardize_math_symbols(text: Any) -> str:
@@ -735,10 +772,16 @@ def clean_recognized_text(text: Any, kind: Any = "", label: str = "") -> dict[st
         broken = break_solution_sentences(text)
         text = broken["text"]
         rules.extend(broken["rules"])
+    early = normalize_question_notation(text)
+    text = early["text"]
+    rules.extend(early["rules"])
     slot = clean_answer_slot(text, kind)
     text = slot["text"]
     rules.extend(slot["rules"])
     warnings.extend(slot["warnings"])
+    marked = normalize_question_notation(text)
+    text = marked["text"]
+    rules.extend(marked["rules"])
     return {"text": text, "changed": text != original,
             "rules": list(dict.fromkeys(rules)),
             "warnings": list(dict.fromkeys(warnings))}

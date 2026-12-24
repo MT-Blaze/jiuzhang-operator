@@ -33,7 +33,7 @@ from app.core.content import unit_norm  # noqa: E402
 from app.core.ingest.intake import text as intake_text  # noqa: E402
 from app.core.ingest.recognize import (  # noqa: E402
     ai as recognize_ai, mineru, mineru_local,
-    mineru_whole, shared as recognize_shared, vlm_local,
+    mineru_whole, shared as recognize_shared,
 )
 
 
@@ -77,32 +77,6 @@ class CommonAssemblyTest(unittest.TestCase):
         documents, _w = intake_text.build_documents("1. 长 3 厘米")
         self.assertEqual(documents[0]["stem"], "1. 长 3" + "\u00a0" + "厘米")
         self.assertNotIn("$", documents[0]["stem"])
-
-
-class VlmLocalPathTest(unittest.TestCase):
-    def test_01_final_document_after_notation(self) -> None:
-        payload = ('{"type":"fill_blank","stem":"长 3m，且 $x=3$",'
-                   '"options":[],"answer":"3cm","solution":"面积 6m²"}')
-        with mock.patch.object(vlm_local, "_chat",
-                               return_value={"ok": True, "text": payload}):
-            outcome = vlm_local.recognize_image(
-                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
-        self.assertTrue(outcome["ok"])
-        document = recognize_shared.document_from_ai(outcome["question"], {})
-        self.assertEqual(document["stem"], r"长 $3\,\mathrm{m}$，且 $x=3$")
-        self.assertEqual(document["solution"], r"面积 $6\,\mathrm{m^{2}}$")
-        self.assertEqual(document["answer"]["final"], "3cm")
-
-    def test_02_final_document_keeps_unit_pending(self) -> None:
-        payload = ('{"type":"solution","stem":"已知 m>0，长 3m","options":[],'
-                   '"answer":"","solution":""}')
-        with mock.patch.object(vlm_local, "_chat",
-                               return_value={"ok": True, "text": payload}):
-            outcome = vlm_local.recognize_image(
-                b"png", {"base_url": "http://127.0.0.1:1", "token": "t"})
-        document = recognize_shared.document_from_ai(outcome["question"], {})
-        self.assertEqual(_editor(document)["unit_pending"][0]["kind"],
-                         "unit_conflict")
 
 
 class CloudPathTest(unittest.IsolatedAsyncioTestCase):

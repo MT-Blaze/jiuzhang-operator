@@ -259,6 +259,12 @@
       return true;
     }
 
+    if (method === "bank.paper_catalog") {
+      // 组卷筛选面板的级联目录（教材册次/章节/知识点/题型/难度/年级/模块）。
+      fetchJson("/api/bank/paper/catalog").then(done, fail);
+      return true;
+    }
+
     if (method === "bank.list") {
       var params = new URLSearchParams();
       params.set("grade", filterValue(payload, "grade", 32));
@@ -273,17 +279,58 @@
       if (sourceKind) params.set("source_kind", sourceKind);
       params.set("chapter", filterValue(payload, "chapter", 64));
       params.set("textbook", filterValue(payload, "textbook", 64));
-      var topic = textValue(payload, "topic", 20);
-      if (topic && !EXAM_POINT_ID_RE.test(topic)) {
-        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "考点节点 id 不合法" });
-        return true;
-      }
+      // 知识点即考点：id / code / 名称均可，不再局限于旧 tp_ 节点 id。
+      var topic = textValue(payload, "topic", 64);
       if (topic) params.set("topic", topic);
       var search = textValue(payload, "q", 100);
       if (search) params.set("q", search);
+      var ruleLines = [];
+      if (Array.isArray(payload.rules) && payload.rules.length) {
+        if (payload.rules.length > 8) {
+          replyHost(tab, message, false, { code: "BAD_REQUEST", message: "关键词条件最多 8 条" });
+          return true;
+        }
+        var RULE_FIELDS = ["all", "stem", "answer", "solution", "source", "tags"];
+        for (var ri = 0; ri < payload.rules.length; ri += 1) {
+          var rule = plainObject(payload.rules[ri]);
+          var rField = textValue(rule, "field", 16) || "all";
+          var rOp = textValue(rule, "operator", 16) || "include";
+          var rKeyword = textValue(rule, "keyword", 100);
+          if (RULE_FIELDS.indexOf(rField) < 0 || (rOp !== "include" && rOp !== "exclude") || !rKeyword) {
+            replyHost(tab, message, false, { code: "BAD_REQUEST", message: "关键词条件形状不合法" });
+            return true;
+          }
+          ruleLines.push(rField + "~" + rOp + "~" + rKeyword);
+        }
+      }
+      if (ruleLines.length) params.set("rules", ruleLines.join("\n"));
       params.set("page", String(intValue(payload, "page", 1, 1, 10000)));
       params.set("page_size", String(intValue(payload, "page_size", 20, 1, 100)));
-      fetchJson(base + "/questions?" + params.toString()).then(done, fail);
+      // 组卷等非 provider 页签的 bank.list 查活跃 provider；provider 页签仍走自己的 base。
+      var listBase = (tab && typeof hasCapability === "function"
+        && hasCapability(tab, "bank.provider")) ? base : sharedBase;
+      fetchJson(listBase + "/questions?" + params.toString()).then(done, fail);
+      return true;
+    }
+
+    if (method === "bank.search") {
+      // 公共题库检索：讲题台这类「没有自己库」的页签按活跃 provider 只读检索。
+      // 与 bank.get 共用 sharedBase；不写库、不改变各页签自有库的归属。
+      var searchParams = new URLSearchParams();
+      searchParams.set("grade", filterValue(payload, "grade", 32));
+      searchParams.set("difficulty", filterValue(payload, "difficulty", 32));
+      searchParams.set("type", filterValue(payload, "type", 32));
+      var searchModule = textValue(payload, "module", 64);
+      if (searchModule) searchParams.set("module", searchModule);
+      var searchChapter = filterValue(payload, "chapter", 64);
+      if (searchChapter) searchParams.set("chapter", searchChapter);
+      var searchTextbook = filterValue(payload, "textbook", 64);
+      if (searchTextbook) searchParams.set("textbook", searchTextbook);
+      var searchQuery = textValue(payload, "q", 100);
+      if (searchQuery) searchParams.set("q", searchQuery);
+      searchParams.set("page", String(intValue(payload, "page", 1, 1, 10000)));
+      searchParams.set("page_size", String(intValue(payload, "page_size", 20, 1, 100)));
+      fetchJson(sharedBase + "/questions?" + searchParams.toString()).then(done, fail);
       return true;
     }
 
@@ -309,6 +356,24 @@
 
     if (method === "basket.list") {
       fetchJson("/api/basket?expand=" + (payload.expand === true ? "true" : "false")).then(done, fail);
+      return true;
+    }
+
+    if (method === "basket.add") {
+      // 入篮：写令牌由宿主代取；题目是否真实存在由后端复核，插件自报 plugin_id 不认。
+      var addId = textValue(payload, "question_id", 80) || textValue(payload, "id", 80);
+      if (!ID_RE.test(addId)) {
+        replyHost(tab, message, false, { code: "BAD_REQUEST", message: "题目 id 不合法" });
+        return true;
+      }
+      withWriteToken("/api/basket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_id: addId, plugin_id: tab.plugin.id })
+      }).then(function (result) {
+        done(result);
+        noteBasketChange(tab, "add", result, 1);
+      }, fail);
       return true;
     }
 

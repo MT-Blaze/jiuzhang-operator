@@ -133,7 +133,7 @@ def caller_zip() -> bytes:
         "kind": "tool",
         "description": "只用于官方插件能力契约取证的最小调用方",
         "author": "九章算子",
-        "license": "Apache-2.0",
+        "license": "AGPL-3.0-only",
         "min_host_version": HOST_VERSION,
         "entry": {"frontend": "dist/index.html"},
         "slots": ["stage.center"],

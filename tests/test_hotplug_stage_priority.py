@@ -41,7 +41,7 @@ MANIFEST = {
     "api_version": "1.0",
     "kind": "renderer",
     "description": "只用于热插拔与打包契约测试的最小插件",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "entry": {"frontend": "dist/index.html"},
     "slots": ["stage.center"],
     "capabilities": ["question.render"],
@@ -53,7 +53,7 @@ MANIFEST = {
 def make_plugin(root: Path, manifest: dict = MANIFEST) -> Path:
     plugin_dir = root / manifest["id"]
     (plugin_dir / "dist").mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "LICENSE").write_text("Apache License 2.0 (fixture)", encoding="utf-8")
+    (plugin_dir / "LICENSE").write_text("AGPL-3.0-only (fixture)", encoding="utf-8")
     (plugin_dir / "dist" / "index.html").write_text("<!doctype html><title>p</title>", encoding="utf-8")
     toml_io.write(plugin_dir / "plugin.toml", manifest)
     return plugin_dir

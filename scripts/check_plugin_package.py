@@ -2,7 +2,7 @@
 """插件包结构只读校验（L0 门禁）。
 
 逐个检查插件源码根下所有含 plugin.toml 的目录：目录名 == 清单 id、字段齐全、
-``[backend]`` 声明与目录结构对得上且不 import app、LICENSE 为 Apache-2.0。
+``[backend]`` 声明与目录结构对得上且不 import app、LICENSE 为 AGPL-3.0 全文。
 底座不内置官方插件清单，检查范围来自磁盘。
 
 用法：.venv/Scripts/python.exe scripts/check_plugin_package.py
@@ -134,16 +134,16 @@ def check_manifest(plugin_dir: Path) -> None:
             fail(f"{plugin_dir.name}: engine.host_version={host!r} 不是语义化版本")
 
     check_backend(plugin_dir, manifest)
-    if manifest.get("license") != "Apache-2.0":
-        fail(f"{plugin_dir.name}: license 必须是 Apache-2.0，当前 {manifest.get('license')!r}")
+    if manifest.get("license") != "AGPL-3.0-only":
+        fail(f"{plugin_dir.name}: license 必须是 AGPL-3.0-only，当前 {manifest.get('license')!r}")
 
     license_path = plugin_dir / "LICENSE"
     if not license_path.is_file():
         fail(f"{plugin_dir.name}: 缺 LICENSE 文件")
     else:
         head = license_path.read_text(encoding="utf-8", errors="replace")[:400]
-        if "Apache License" not in head or "Version 2.0" not in head:
-            fail(f"{plugin_dir.name}: LICENSE 不是 Apache License 2.0 全文")
+        if "GNU AFFERO GENERAL PUBLIC LICENSE" not in head or "Version 3" not in head:
+            fail(f"{plugin_dir.name}: LICENSE 不是 GNU AGPL v3 全文")
 
     if manifest.get("kind") == "ui":
         notes.append(f"{plugin_dir.name}: kind=ui 需在装载时确认沙箱 iframe 与净化链路")

@@ -79,7 +79,6 @@ class ConfigPageDefaultsTest(unittest.TestCase):
         helper = region(CONFIG_JS, "function wordFormulaSeat(", "function readyIds(")
         self.assertIn('String(plan[0] || "")', helper)
         self.assertIn('head === "ai"', helper)
-        self.assertIn('head === "vlm_local"', helper)
         ready = region(CONFIG_JS, "function readyIds(", "function nameOf(")
         self.assertIn("!(wordFormula && !wordFormulaSeat(entry.id))", ready)
         seats = region(CONFIG_JS, "function renderAutoSeats(", "var installer")

@@ -135,12 +135,6 @@ class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
                               return_value={"state": "idle"}),
             mock.patch.object(registry.mineru_setup, "health",
                               return_value=dict(missing)),
-            mock.patch.object(registry.vlm_setup, "status",
-                              return_value={"state": "idle"}),
-            mock.patch.object(registry.vlm_setup, "health",
-                              return_value=dict(missing)),
-            mock.patch.object(registry.vlm_setup, "weights_ready",
-                              return_value=False),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -150,7 +144,7 @@ class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
 
     async def test_catalog_defaults_then_prefs_override_image_seat(self) -> None:
         seats = registry.auto_seats()
-        self.assertEqual(seats["auto_image_seat"], "mineru_local")
+        self.assertEqual(seats["auto_image_seat"], "cloud_vision")
         self.assertEqual(seats["auto_formula_seat"], "cloud_vision")
         model_prefs.save({"auto_image_seat": "cloud_vision"}, self._ids(), EDITOR)
         self.assertEqual(registry.auto_seats()["auto_image_seat"], "cloud_vision")
@@ -167,7 +161,7 @@ class PrefsOverrideTest(CatalogIsolated, unittest.IsolatedAsyncioTestCase):
     async def test_override_back_to_auto_restores_catalog_default(self) -> None:
         model_prefs.save({"auto_image_seat": "cloud_vision"}, self._ids(), EDITOR)
         model_prefs.save({"auto_image_seat": "auto"}, self._ids(), EDITOR)
-        self.assertEqual(registry.auto_seats()["auto_image_seat"], "mineru_local")
+        self.assertEqual(registry.auto_seats()["auto_image_seat"], "cloud_vision")
 
 
 if __name__ == "__main__":
