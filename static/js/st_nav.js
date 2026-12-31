@@ -1,15 +1,7 @@
-/**
- * st_nav.js —— settings.js 的「分区导航」小节抽出来的独立模块
- * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
- *
- * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
- */
 (function (global) {
   "use strict";
-
   function create(deps) {
     var loadBackup = deps.loadBackup;
-
   // ============ 左菜单 + 右面板：分区导航 ============
   var PANEL_KEYS = ["workspace", "plugin", "backup", "system"];
   var navItems = {};
@@ -19,7 +11,6 @@
     panelEls[key] = document.getElementById("stPanel" + key.charAt(0).toUpperCase() + key.slice(1));
   });
   var activePanel = "workspace";
-
   function selectPanel(key, focusNav) {
     if (PANEL_KEYS.indexOf(key) === -1) return;
     activePanel = key;
@@ -31,13 +22,11 @@
         tab.classList.toggle("is-active", on);
         tab.setAttribute("aria-selected", on ? "true" : "false");
         tab.tabIndex = on ? 0 : -1;
-        if (on && focusNav) tab.focus();
-      }
+        if (on && focusNav) tab.focus(); }
       if (panel) panel.hidden = !on;
     });
     if (key === "backup") loadBackup();
   }
-
   PANEL_KEYS.forEach(function (name) {
     var tab = navItems[name];
     if (!tab) return;
@@ -54,8 +43,6 @@
       selectPanel(next, true);
     });
   });
-
-  // ============ 插件分区：左菜单下的二级菜单（页签，不做弹窗） ============
   var PLUGIN_TABS = ["manage", "update", "index", "install"];
   var pluginTabButtons = {};
   var pluginTabPanels = {};
@@ -64,7 +51,6 @@
     pluginTabButtons[key] = document.getElementById("stPluginTab" + suffix);
     pluginTabPanels[key] = document.getElementById("stPluginPanel" + suffix);
   });
-
   function selectPluginTab(key, focusTab) {
     if (PLUGIN_TABS.indexOf(key) === -1) return;
     PLUGIN_TABS.forEach(function (name) {
@@ -75,12 +61,10 @@
         tab.classList.toggle("is-active", on);
         tab.setAttribute("aria-selected", on ? "true" : "false");
         tab.tabIndex = on ? 0 : -1;
-        if (on && focusTab) tab.focus();
-      }
+        if (on && focusTab) tab.focus(); }
       if (panel) panel.hidden = !on;
     });
   }
-
   PLUGIN_TABS.forEach(function (name) {
     var tab = pluginTabButtons[name];
     if (!tab) return;
@@ -97,15 +81,11 @@
       selectPluginTab(next, true);
     });
   });
-
-  // 宿主页签可以指定落在哪一区、哪一二级页签：
-  // 首次用地址参数 ?panel=plugin&tab=update，后续用同源 postMessage。
   function requestPanelFromHost(key, sub) {
     if (PANEL_KEYS.indexOf(key) === -1) return;
     selectPanel(key, false);
     if (key === "plugin" && sub) selectPluginTab(String(sub), false);
   }
-
   var urlPanel = /[?&]panel=([^&]+)/.exec(window.location.search);
   var urlTab = /[?&]tab=([^&]+)/.exec(window.location.search);
   if (urlPanel) {
@@ -120,7 +100,6 @@
       requestPanelFromHost(String(data.panel || ""), data.tab ? String(data.tab) : "");
     }
   });
-
     return {
       PANEL_KEYS: PANEL_KEYS,
       PLUGIN_TABS: PLUGIN_TABS,
@@ -136,6 +115,5 @@
       urlTab: urlTab,
     };
   }
-
   global.JzoStNav = { create: create };
 })(window);

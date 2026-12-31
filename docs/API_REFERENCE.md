@@ -499,8 +499,8 @@ payload = { command_id, context, from, trace }
 | ✍ `POST /api/meta/schools/suggest` | AI 补全：`{"short_name"}` → `{full_name, confidence, mock}`；**只回建议不落库**，老师确认后再走上一行建档；简称空串直接 400 |
 | ~~`GET /api/meta/tags?scene=&q=`~~ | **已移除（2026-12-04，回 404）**：题目标签维度已下架（0 题使用）；`exam_types` 表结构保留但不再读写 |
 | ~~✍ `POST /api/meta/tags`~~ | **已移除（2026-12-04，回 404）**：标签记忆一并下线 |
-| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。2026-12-15 起录题阶段已取消题级后台初查：卡片不再带 `dedupe` 字段、`save_draft` 的 `dedupe_queued` 恒为 `false`。卡片另带 `exam_duplicate`（试卷级内容查重结论，可能为 `null`）：`{duplicate, matched, total, ratio, main_matched, prior_batch_id, prior_matched, source: "main"|"prior_batch", forced, checked_at}`；`duplicate=true` 且未 `forced` 时该批默认被拦下，存入主库会被拒 |
-| ✍ `POST /api/pending/batches/{batch_id}/exam-force` | 试卷级查重【仍要录入】：把该批 `exam_duplicate.forced` 置真以解除存入拦截（没有拦截记录回 400，批次不存在回 404） |
+| `GET /api/pending/batches` | 待审批次卡片（左栏历史批次数据源；有未审的批次在前）。2026-12-15 起录题阶段已取消题级后台初查：`save_draft` 的 `dedupe_queued` 恒为 `false`。2026-12-29 起整卷内容查重（`exam_duplicate` / `exam-force`）已整体下线，旧批次 route_json 里遗留的 `exam_duplicate` 键读取时忽略、不迁移不清洗。`?light=1` 只回列表摘要（精简 meta 与 route 状态，不带 failures 的 info/warn 流水与整卷题号清单）；`?light=1&summary=1` 只回 `{batches:[{batch_id,pending_count}],pending_total}`（看板数个数专用）；`?batch_id=B-001` 只取该批完整卡片（辅助栏按批读 meta 用） |
+| `GET /api/pending/progress` | 进度轮询专用：`?ids=B-001,B-002`（最多 40 个）只回这些批次的进度轻卡片；**不带 ids** 时只回活动（解析中/排队）批次 + `done_ids` 已完成批号清单，避免数百批时回传整库历史 route |
 | `GET /api/pending/batches/{batch_id}/questions` | 某批次池内题目（每条带完整题目文档，可直接渲染） |
 | `GET /api/pending/meta/history` | 最近用过的地区 / 主体 / 考试类型 / 学科 / 明细学校，开新批次自动带出 |
 | ✍ `POST /api/ingest/files` | 【开始解析】才调用：`{"files":[{"name","data_url"}]}` → 201 立起批次（先占位、后台解析后原地替换），返回 `batch_id` / 占位题 / `parsing` |

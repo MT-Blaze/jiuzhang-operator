@@ -531,6 +531,9 @@ class FigureCropTest(unittest.IsolatedAsyncioTestCase):
         pixel = image.getpixel((image.size[0] // 2, image.size[1] // 2))
         self.assertGreater(pixel[0], 150)
         self.assertLess(pixel[2], 100)
+        corner = image.getpixel((0, 0))
+        self.assertGreater(min(corner), 200,
+                           "MinerU 配图同样要带白边留白（四周补边后角落应为白）")
 
 
 if __name__ == "__main__":

@@ -129,12 +129,14 @@ class WorkerThreadHttpTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         root = Path(cls.tmp.name)
+        cls.root = root
         cls.worker_marker = root / "worker_thread.txt"
         cls.loop_marker = root / "loop_thread.txt"
+        cls.main_marker = root / "main_thread.txt"
         port = _free_port()
         cls.base = f"http://127.0.0.1:{port}"
         # 服务进程内打桩：build_pages 睡 3 秒模拟重活并记下工作线程号；
-        # stage_ingest 在 async 端点里直跑，记下事件循环线程号。
+        # stage_ingest 在线程池里跑，记下它的线程号并与主线程（事件循环）比对。
         code = (
             "import threading, time, importlib, uvicorn\n"
             "import app.main\n"
@@ -142,6 +144,7 @@ class WorkerThreadHttpTest(unittest.TestCase):
             f"ing = importlib.import_module('{EDITOR_PKG}.ingest.service')\n"
             f"worker_marker = {str(cls.worker_marker)!r}\n"
             f"loop_marker = {str(cls.loop_marker)!r}\n"
+            f"open({str(cls.main_marker)!r}, 'w').write(str(threading.get_ident()))\n"
             "orig_build = pr.build_pages\n"
             "def slow_build(*a, **k):\n"
             "    open(worker_marker, 'w').write(str(threading.get_ident()))\n"
@@ -226,18 +229,32 @@ class WorkerThreadHttpTest(unittest.TestCase):
             if status == 200:
                 cards = json.loads(raw).get("batches") or []
                 card = next((c for c in cards if c.get("batch_id") == batch_id), {})
-                texts = [str(entry.get("text") or "")
-                         for entry in (card.get("route") or {}).get("progress") or []]
-                if any("落池完成" in text for text in texts):
+                if (card.get("route") or {}).get("done") is True:
                     finished = True
                     break
             time.sleep(0.2)
-        self.assertTrue(finished, "收口流水 30 秒内必须落盘")
+        self.assertTrue(finished, "解析 30 秒内必须收口")
+        # 卡片对已完成批次不再下发过程流水（载荷瘦身），「落池完成」落盘以库里原账为准。
+        import sqlite3
+        db_path = self.root / "data" / "pending.db"
+        con = sqlite3.connect(str(db_path))
+        try:
+            row = con.execute("SELECT route_json FROM batches WHERE batch_id = ?",
+                              (batch_id,)).fetchone()
+        finally:
+            con.close()
+        route = json.loads(row[0] or "{}") if row else {}
+        texts = [str(entry.get("text") or "") for entry in route.get("progress") or []]
+        self.assertTrue(any("落池完成" in text for text in texts),
+                        "收口流水 30 秒内必须落盘")
 
-        self.assertTrue(self.loop_marker.exists(), "没记到事件循环线程号")
+        self.assertTrue(self.loop_marker.exists(), "没记到 stage_ingest 线程号")
+        self.assertTrue(self.main_marker.exists(), "没记到主线程（事件循环）线程号")
         worker_id = self.worker_marker.read_text().strip()
         loop_id = self.loop_marker.read_text().strip()
-        self.assertNotEqual(worker_id, loop_id, "重活绝不在事件循环线程上跑")
+        main_id = self.main_marker.read_text().strip()
+        self.assertNotEqual(loop_id, main_id, "stage_ingest 必须在线程池里跑，不堵事件循环")
+        self.assertNotEqual(worker_id, main_id, "重活绝不在事件循环线程上跑")
 
 
 if __name__ == "__main__":

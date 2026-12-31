@@ -14,11 +14,10 @@ dist/ui_std_name.js：切批时 clearTimeout(metaSyncTimer)、applyMetaSync / ap
 一个字节都没放宽。
 
 本探针在真浏览器里跑四条路径（隔离数据目录 + 独立端口，不碰本机 data/）：
-0. **回归（2026-12-07）**：batch_list 升序返回，面板首帧 applyListSelection 接管的就是
-   第一张卡 A（panel.batchId=A），不切批——先趁还在列表里直接改层级/年级，再点开 A 那一行
-   换学校/地区/年级/层级，断言 PATCH 真的发出去、服务端 meta_json 与题面 grade 真的落库。
-   旧代码在「同一批再接管一次」时不认领 metaBatchId，A 自己的自动同步会被当成上一批的
-   静默丢掉，本路径就是红的那条。
+0. **方案 B（2026-12-29）**：批次列表态不认领任何批次——辅助栏批次公共元数据所有字段
+   显示为空、批次号不显示，列表里改层级/年级不发 PATCH、旧批 meta 与题面不动；
+   点开 A 那一行进入审核台后才显示并同步 A 的 meta，再换学校/地区/年级/层级，
+   断言 PATCH 真的发出去、服务端 meta_json 与题面 grade 真的落库。
 1. 打开 A（哈尔滨 66）→ 把面板帧的 panel.batchId 强行切到 B 后立即 applyMetaSync
    （等价于「用户已切批、面板值还是上一批」那一拍）→ B 的 region_id 必须还是 71 / source=school，
    且不许有任何一条 PATCH 写到 B；
@@ -295,57 +294,94 @@ def main() -> int:
                 # 值到了还要等面板落定：紧跟着仍可能有静默补写把字段清一帧重画。
                 page.wait_for_timeout(900)
 
-            # ---------- 路径 0（回归）：不切批，直接编辑列表里已选中的那一批 ----------
-            # 2026-12-07 现场回归：batch_list 升序返回，面板首帧 applyListSelection 接管的就是
-            # 第一张卡 A（panel.batchId=A，面板上摆的已经是 A 的 meta）。点开 A 那一行就是
-            # 「同一批再接管一次」——旧代码在 syncBatchContext 早退前不认领 metaBatchId，
-            # 于是 A 自己的自动同步全被当成上一批的静默丢掉：改什么都被吞。
-            highlighted = ""
+            # ---------- 路径 0（方案 B）：批次列表态公共元数据全空、不认领任何批次 ----------
+            # 2026-12-29 用户拍板方案 B：没进审核台时，辅助栏「批次公共元数据」所有字段
+            # 显示为空、批次号不显示；列表里改字段不许认领或回写任何一批。
+            list_state = {}
             for _ in range(80):
                 try:
-                    highlighted = str(panel_frame.evaluate(
-                        "() => window.__jzoEditorV2.panel.batchId") or "")
+                    list_state = panel_frame.evaluate(
+                        """() => {
+                            var idEl = document.getElementById('epBatchId');
+                            return {
+                                view: window.__jzoEditorV2.panel.view,
+                                batchId: window.__jzoEditorV2.panel.batchId,
+                                batchCard: window.__jzoEditorV2.panel.batchCard,
+                                metaKeys: Object.keys(window.__jzoEditorV2.panel.batchMeta || {}).length,
+                                schools: (window.__jzoEditorV2.panel.schools || []).length,
+                                batchIdText: idEl ? String(idEl.textContent || '') : '',
+                                batchIdHidden: idEl ? Boolean(idEl.hidden) : false
+                            };
+                        }""")
                 except Exception:  # noqa: BLE001 - 帧还没装载完
-                    highlighted = ""
-                if highlighted:
+                    list_state = {}
+                if list_state.get("view") == "list":
                     break
                 page.wait_for_timeout(100)
-            check("首屏面板已接管列表第一张卡 A（点它就是「同一批」）",
-                  highlighted == batch_a, {"panel_batch": highlighted, "a": batch_a})
-            expect(city).to_have_value("哈尔滨", timeout=20000)
-            page.wait_for_timeout(600)
-
-            # 0a. 还在列表里：直接改层级 + 年级，不点任何批次行，不切批。
+            check("列表态不认领任何批次：batchId 为空、无卡片 / meta / 学校",
+                  list_state.get("view") == "list" and list_state.get("batchId") == ""
+                  and list_state.get("batchCard") is None and list_state.get("metaKeys") == 0
+                  and list_state.get("schools") == 0,
+                  list_state)
+            check("列表态批次号不显示",
+                  list_state.get("batchIdText") == "" and list_state.get("batchIdHidden") is True,
+                  {"text": list_state.get("batchIdText"), "hidden": list_state.get("batchIdHidden")})
             level = panel.locator(LEVEL)
             grade = panel.locator(GRADE)
+            empty_fields = {
+                "name": panel.locator("#epSrcName").input_value(),
+                "grade": grade.input_value(),
+                "level": level.input_value(),
+                "province": panel.locator(PROVINCE).input_value(),
+                "city": city.input_value(),
+                "school": panel.locator(SCHOOL).input_value(),
+                "year": panel.locator(YEAR).input_value(),
+            }
+            check("列表态批次公共元数据所有字段显示为空",
+                  all(value == "" for value in empty_fields.values()), empty_fields)
+
+            # 0a. 列表态尝试改字段：不许触发任何一批的 PATCH，也不许认领批次。
+            patch_calls.clear()
+            before_a_meta = meta_of(data_dir, batch_a)
+            before_a_grades = doc_grades(data_dir, batch_a)
             level.click()
             level.fill("省内统考")
             level.press("Enter")
             grade.click()
             grade.fill("高二")
             grade.press("Enter")
-            page.wait_for_timeout(2000)
-            list_meta = meta_of(data_dir, batch_a)
-            result["metrics"]["path0a"] = {"exam_level": list_meta.get("exam_level"),
-                                            "doc_grades": doc_grades(data_dir, batch_a)}
-            check("列表里（不点开、不切批）改层级+年级：这一批的自动同步真的落库",
-                  list_meta.get("exam_level") == "省内统考"
-                  and doc_grades(data_dir, batch_a) == ["高二"],
+            page.wait_for_timeout(1500)
+            list_patches = [call for call in patch_calls if call["url"].endswith("/meta")]
+            after_a_meta = meta_of(data_dir, batch_a)
+            result["metrics"]["path0a"] = {
+                "patches": len(list_patches),
+                "before_level": before_a_meta.get("exam_level"),
+                "after_level": after_a_meta.get("exam_level"),
+                "after_grades": doc_grades(data_dir, batch_a),
+            }
+            check("列表态改字段不发任何 PATCH、旧批 meta 与题面一个字节都不动",
+                  not list_patches
+                  and after_a_meta.get("exam_level") == before_a_meta.get("exam_level")
+                  and doc_grades(data_dir, batch_a) == before_a_grades,
                   result["metrics"]["path0a"])
-            check("列表里改完没把面板重画成空",
-                  grade.input_value() == "高二" and level.input_value() == "省内统考",
-                  {"grade": grade.input_value(), "level": level.input_value(),
-                   "panel_batch": panel_frame.evaluate("() => window.__jzoEditorV2.panel.batchId")})
+            check("列表态改完仍不认领批次（未把值写回任何一批）",
+                  panel_frame.evaluate("() => window.__jzoEditorV2.panel.batchId") == "",
+                  {"panel_batch": panel_frame.evaluate("() => window.__jzoEditorV2.panel.batchId")})
 
-            # 0b. 点开这张**面板已接管**的行：全程没有切批，再换学校 / 地区 / 年级 / 层级。
+            # 0b. 点开 A 那一行进入审核台：从这一刻起才显示并同步 A 的 meta。
             row_a = canvas.locator('.ed-batch-row[data-batch="%s"]' % batch_a)
             expect(row_a).to_be_visible(timeout=20000)
             row_a.click()
             expect(canvas.locator("#edCols")).to_be_visible(timeout=20000)
+            expect(city).to_have_value("哈尔滨", timeout=20000)
             page.wait_for_timeout(900)
             now_batch = panel_frame.evaluate("() => window.__jzoEditorV2.panel.batchId")
-            check("点开的就是面板已接管的那一批（全程没切批）", now_batch == batch_a,
-                  {"panel_batch": now_batch, "a": batch_a})
+            batch_id_text = panel_frame.evaluate(
+                "() => { var node = document.getElementById('epBatchId');"
+                " return node ? String(node.textContent || '') : ''; }")
+            check("进入审核台后正常显示这一批（panel.batchId=A、批次号显示）",
+                  now_batch == batch_a and batch_id_text == batch_a,
+                  {"panel_batch": now_batch, "batch_id_text": batch_id_text, "a": batch_a})
 
             # 换学校：同城的哈三中。学校一落，地区跟着学校落到「黑龙江 / 哈尔滨」。
             change = panel.locator("#epBodySchoolChange")

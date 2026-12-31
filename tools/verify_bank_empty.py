@@ -1,17 +1,12 @@
-# -*- coding: utf-8 -*-
-"""空库交付证据：对 v063.db 跑逐表 COUNT(*)，输出核对文件与终端文本。"""
 import io
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "tests" / "fixtures" / "v063.db"
 OUT_MD = ROOT / "data/bank_v063_empty_check.md"
-
 ORDER = ["schools", "topics", "topic_notes", "sources", "questions",
          "question_topics", "question_sources", "bank_meta"]
-
 con = sqlite3.connect(f"file:{DB.as_posix()}?mode=ro", uri=True)
 objects = [r[0] for r in con.execute(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
@@ -26,7 +21,6 @@ integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
 fingerprint = [r[0] for r in con.execute(
     "SELECT name FROM sqlite_master WHERE name LIKE '%fingerprint%' OR name LIKE '%similar%'")]
 con.close()
-
 total = sum(counts.values())
 import hashlib
 schema_sha = hashlib.sha256((ROOT / "app" / "legacy" / "bank_schema_v1.sql").read_bytes()).hexdigest()
@@ -39,8 +33,7 @@ lines = [
     "schema.sql SHA-256 : %s" % schema_sha,
     "user_version : %d   integrity_check : %s" % (version, integrity),
     "表 : %d   索引 : %d   触发器 : %d   视图 : %d" % (len(objects), indexes, triggers, views),
-    "",
-]
+    "", ]
 for t in ORDER:
     lines.append('SELECT COUNT(*) FROM "%s";  -- %d' % (t, counts.get(t, -1)))
 lines += ["", "总计行数 : %d" % total,
@@ -49,7 +42,6 @@ lines += ["", "总计行数 : %d" % total,
           "指纹/同类题表 : %s" % (fingerprint or "无（已按要求抛弃）")]
 text = "\n".join(lines)
 print(text)
-
 buf = io.StringIO()
 buf.write("# core-bank v0.6.3 空库核对（交付证据）\n\n")
 buf.write("- 库：`%s`（%s B）\n" % (DB.relative_to(ROOT).as_posix(), f"{DB.stat().st_size:,}"))

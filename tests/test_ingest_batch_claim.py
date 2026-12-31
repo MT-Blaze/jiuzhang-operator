@@ -229,6 +229,9 @@ class StaleJobTest(BindingBase):
     def test_stale_job_pre_fix_would_have_written(self) -> None:
         """反向证明：把身份证核对关掉（＝修前口径），老 sha 闸口挡不住这一格。"""
         group, batch_id = self._stale_against_manual_batch()
+        # 作业已改为建批后从原文件副本取字节（不再随作业带 data）；反向证明模拟
+        # 旧版内存作业仍带字节，否则来源读取先失败就测不到身份证这一道闸。
+        group["jobs"][0]["data"] = _fake_bytes(2)
         with mock.patch.object(ingest, "batch_claim_problem", return_value=""):
             self._run([group])
         self.assertTrue(self._pages(batch_id), "修前口径本应写穿，用来证明这条回归不是空枪")

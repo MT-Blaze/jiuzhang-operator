@@ -449,57 +449,46 @@ class WholeFallbackTest(unittest.IsolatedAsyncioTestCase):
             saved[number] = document
             return True
 
-        async def fake_call(binding, system, user, spot, semaphore):
+        async def fake_call(_binding, _system, _user, **_kwargs):
             rows = [
-                {"question_no": 1, "type": "single_choice",
-                 "stem": "AI题干一 已知 $x=1$ （ ）",
-                 "options": [{"key": "A", "content": "1"},
-                             {"key": "B", "content": "2"},
-                             {"key": "C", "content": "3"},
-                             {"key": "D", "content": "4"}],
-                 "answer": "A", "answer_keys": ["A"], "solution": "",
-                 "difficulty": "L2", "module_code": "set_logic"},
-                {"question_no": 2, "type": "single_choice",
-                 "stem": "考生注意：本地题干二 已知 $y=2$ （ ）",
-                 "options": [{"key": "A", "content": "1"},
-                             {"key": "B", "content": "2"}],
-                 "answer": "B", "answer_keys": ["B"], "solution": "",
-                 "difficulty": "L2", "module_code": "set_logic"},
+                {"content": "AI题干一 已知 $x=1$ （ ） A.1 B.2 C.3 D.4",
+                 "answer_markdown": "[EXTRACTED_ORIGINAL]【答案】A",
+                 "question_type": "single_choice", "paper_question_no": "1",
+                 "difficulty": "L2", "source": "测试卷"},
             ]
-            wanted = _parse_numbers(user) or [1, 2]
-            return _extraction_result({row["question_no"]: row
-                                       for row in rows if row["question_no"] in wanted})
+            return {"content": json.dumps({"questions": rows}, ensure_ascii=False),
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 200},
+                    "cache": {"hit_tokens": 0, "miss_tokens": 1000},
+                    "finish_reason": "stop", "model": "mock"}
 
         binding = SimpleNamespace(base_url="https://mineru.test", api_key="k",
                                   model="mineru")
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
                 mock.patch.object(ai_backfill, "mode", return_value="ai"), \
-                mock.patch.object(ai_backfill, "catalog_data",
+                mock.patch.object(mineru_whole.whole_parse, "catalog_data",
                                   return_value=dict(CATALOG, knowledge_points=[])), \
-                mock.patch.object(ai_backfill, "_resolve_binding",
+                mock.patch.object(mineru_whole.whole_parse, "_resolve_binding",
                                   return_value=_binding()), \
-                mock.patch.object(ai_backfill, "_call_model", side_effect=fake_call), \
+                mock.patch.object(mineru_whole.whole_parse, "_call_model",
+                                  side_effect=fake_call), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 mock.patch.object(mineru_whole, "region_anchors", return_value={}):
             result = await mineru_whole._run_whole(
                 "B-AI", self._items(), [0, 1], binding, route, None,
                 {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
         self.assertTrue(result["ok"])
-        self.assertEqual(result["filled"], 1, "AI 拒收的题不再用旧本地规则兜底")
+        self.assertEqual(result["filled"], 1, "模型没返回的题不再用旧本地规则兜底")
         self.assertIn("题干一", saved[1]["stem"])
         self.assertNotIn(2, saved)
         self.assertEqual(saved[1]["type"], "single_choice")
-        self.assertEqual(
-            (saved[1].get("extensions") or {}).get("org.jiuzhang.editor", {})
-            .get("module_code"), "set_logic")
-        rejected = [entry for entry in route["failures"]
-                    if entry.get("code") == "whole_ai_rejected"]
-        self.assertEqual([entry["question_no"] for entry in rejected], [2])
-        self.assertEqual(rejected[0]["severity"], "warn")
-        self.assertIn("2", route["ai_backfill"]["rejected"])
         self.assertEqual(route["persisted_questions"], 1)
         self.assertEqual(route["missing_question_nos"], [2])
+        missing = [entry for entry in route["failures"]
+                   if entry.get("code") == "whole_not_recognized"]
+        self.assertEqual([entry["question_no"] for entry in missing], [2])
+        self.assertEqual(route["ai_backfill"]["strategy"], "whole_markdown_single_call")
+        self.assertEqual(route["ai_backfill"]["accepted"], [1])
         self.assertEqual(route["stats"]["ai_usage"]["calls"], 1)
         self.assertEqual(route["stats"]["ai_backfill"]["mode"], "ai")
 
@@ -517,7 +506,7 @@ class WholeFallbackTest(unittest.IsolatedAsyncioTestCase):
             saved[number] = document
             return True
 
-        async def fake_call(_binding, _system, _user, _spot, _semaphore):
+        async def fake_call(_binding, _system, _user, **_kwargs):
             raise RuntimeError("upstream timeout")
 
         binding = SimpleNamespace(base_url="https://mineru.test", api_key="k",
@@ -525,11 +514,12 @@ class WholeFallbackTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
                 mock.patch.object(ai_backfill, "mode", return_value="ai"), \
-                mock.patch.object(ai_backfill, "catalog_data",
+                mock.patch.object(mineru_whole.whole_parse, "catalog_data",
                                   return_value=dict(CATALOG, knowledge_points=[])), \
-                mock.patch.object(ai_backfill, "_resolve_binding",
+                mock.patch.object(mineru_whole.whole_parse, "_resolve_binding",
                                   return_value=_binding()), \
-                mock.patch.object(ai_backfill, "_call_model", side_effect=fake_call), \
+                mock.patch.object(mineru_whole.whole_parse, "_call_model",
+                                  side_effect=fake_call), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 mock.patch.object(mineru_whole, "region_anchors", return_value={}):
             result = await mineru_whole._run_whole(
@@ -705,36 +695,33 @@ class WholeAnswerMergeTest(unittest.IsolatedAsyncioTestCase):
             saved[number] = document
             return True
 
-        async def fake_call(binding, system, user, spot, semaphore):
-            if spot.startswith("知识点"):
-                payload = json.loads(user.split("\n", 1)[1])
-                return _knowledge_result(payload)
-            row = {"question_no": 1, "type": "single_choice",
-                   "stem": "已知 $x+1=2$，则 $x=$ （ ）",
-                   "options": [{"key": "A", "content": "1"},
-                               {"key": "B", "content": "2"},
-                               {"key": "C", "content": "3"},
-                               {"key": "D", "content": "4"}],
-                   "answer": "", "answer_keys": [], "solution": "",
-                   "difficulty": "L2", "module_code": "set_logic"}
-            return _extraction_result({1: row})
+        async def fake_call(_binding, _system, _user, **_kwargs):
+            row = {"content": "已知 $x+1=2$，则 $x=$ （ ） A.1 B.2 C.3 D.4",
+                   "answer_markdown": "",
+                   "question_type": "single_choice", "paper_question_no": "1",
+                   "difficulty": "L2", "source": "测试卷"}
+            return {"content": json.dumps({"questions": [row]}, ensure_ascii=False),
+                    "usage": {"prompt_tokens": 800, "completion_tokens": 100},
+                    "cache": {"hit_tokens": 0, "miss_tokens": 800},
+                    "finish_reason": "stop", "model": "mock"}
 
         binding = SimpleNamespace(base_url="https://mineru.test", api_key="k",
                                   model="mineru")
         with mock.patch.object(mineru_extract, "extract_batch",
                                return_value=[{"ok": True, "markdown": markdown}]), \
                 mock.patch.object(ai_backfill, "mode", return_value="ai"), \
-                mock.patch.object(ai_backfill, "catalog_data",
+                mock.patch.object(mineru_whole.whole_parse, "catalog_data",
                                   return_value=dict(CATALOG, knowledge_points=[])), \
-                mock.patch.object(ai_backfill, "_resolve_binding",
+                mock.patch.object(mineru_whole.whole_parse, "_resolve_binding",
                                   return_value=_binding()), \
-                mock.patch.object(ai_backfill, "_call_model", side_effect=fake_call), \
+                mock.patch.object(mineru_whole.whole_parse, "_call_model",
+                                  side_effect=fake_call), \
                 mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 mock.patch.object(mineru_whole, "region_anchors", return_value={}):
             result = await mineru_whole._run_whole(
                 "B-MERGE", self._items(1), [0], binding, route, None,
                 {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["ok"], result)
         self.assertEqual(saved[1]["answer"]["final"], "A")
         own = (saved[1].get("extensions") or {}).get("org.jiuzhang.editor") or {}
         self.assertEqual(own.get("answer_from"), "original")

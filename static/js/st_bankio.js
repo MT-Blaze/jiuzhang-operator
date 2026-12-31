@@ -1,25 +1,15 @@
-/**
- * st_bankio.js —— settings.js 的「题库批量导入」小节抽出来的独立模块
- * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
- *
- * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
- */
 (function (global) {
   "use strict";
-
   function create(deps) {
     var apiCall = deps.apiCall;
     var fileToBase64 = deps.fileToBase64;
     var httpFailure = deps.httpFailure;
     var loadInstalled = deps.loadInstalled;
     var mgSet = deps.mgSet;
-
-  // ============ 题库批量导入与导出（宿主侧 .json / .zip） ============
   var bankImportBtn = document.getElementById("bankImportBtn");
   var bankImportFile = document.getElementById("bankImportFile");
   var bankExportBtn = document.getElementById("bankExportBtn");
   var bankIoStatus = document.getElementById("bankIoStatus");
-
   function bankIoBusy(on) {
     if (bankImportBtn) {
       bankImportBtn.disabled = on;
@@ -30,13 +20,11 @@
       bankExportBtn.setAttribute("aria-busy", on ? "true" : "false");
     }
   }
-
   function todayStamp() {
     var now = new Date();
     return now.getFullYear() + String(now.getMonth() + 1).padStart(2, "0")
       + String(now.getDate()).padStart(2, "0");
   }
-
   function handleBankImport(file) {
     if (!file) return;
     if (!/\.(json|zip)$/i.test(file.name || "")) {
@@ -63,7 +51,6 @@
       bankIoBusy(false);
     });
   }
-
   function exportBank() {
     mgSet(bankIoStatus, "正在打包当前题库…", "info");
     bankIoBusy(true);
@@ -73,11 +60,8 @@
           return response.text().then(function (text) {
             var parsed = null;
             try { parsed = text ? JSON.parse(text) : null; } catch (error) { parsed = null; }
-            throw httpFailure(response, text, parsed, "/api/bank/export", "GET");
-          });
-        }
-        return response.blob();
-      })
+            throw httpFailure(response, text, parsed, "/api/bank/export", "GET"); }); }
+        return response.blob(); })
       .then(function (blob) {
         var url = URL.createObjectURL(blob);
         var link = document.createElement("a");
@@ -87,16 +71,12 @@
         link.click();
         document.body.removeChild(link);
         window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
-        mgSet(bankIoStatus, "已导出 " + Math.max(1, Math.round(blob.size / 1024)) + " KB。", "ok");
-      })
+        mgSet(bankIoStatus, "已导出 " + Math.max(1, Math.round(blob.size / 1024)) + " KB。", "ok"); })
       .catch(function (error) {
-        mgSet(bankIoStatus, "导出失败：" + (error && error.message ? error.message : error), "down");
-      })
+        mgSet(bankIoStatus, "导出失败：" + (error && error.message ? error.message : error), "down"); })
       .then(function () {
-        bankIoBusy(false);
-      });
+        bankIoBusy(false); });
   }
-
   if (bankImportBtn) bankImportBtn.addEventListener("click", function () {
     if (bankImportFile) bankImportFile.click();
   });
@@ -106,9 +86,7 @@
     handleBankImport(file);
   });
   if (bankExportBtn) bankExportBtn.addEventListener("click", exportBank);
-
   loadInstalled();
-
     return {
       bankExportBtn: bankExportBtn,
       bankImportBtn: bankImportBtn,
@@ -120,6 +98,5 @@
       todayStamp: todayStamp,
     };
   }
-
   global.JzoStBankio = { create: create };
 })(window);

@@ -1,18 +1,4 @@
-"""备份子系统的一致性快照与 manifest。
-
-SQLite 一律走 backup API 生成自包含快照，绝不直接复制 .db 主文件，
-也不把 -wal / -shm 边车原样装包（边车语义已经并入快照）；manifest 描述快照里的
-全部文件，供恢复页做勾选。
-
-「逐题哈希」是这一层的核心承诺：行哈希按 PRAGMA table_info 的列序取全字段，
-JSON 键排序后求 SHA-256，任何一次复算都必须得到同一串——不依赖 SELECT * 的偶然列序。
-恢复侧靠它判定「题真的没少、也没被悄悄改过」。
-
-文件清单与路径规则见 ``package/files.py``；打包与保留见 ``package/package.py``。
-"""
-
 from __future__ import annotations
-
 from app.core import wire  # noqa: E402
 import base64
 import hashlib
@@ -22,7 +8,6 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
-
 from app.core.backup.package.files import (
     PLUGIN_ID_RE,
     SIDECAR_SUFFIXES,
@@ -33,20 +18,13 @@ from app.core.backup.package.files import (
     is_sqlite,
     now_iso,
     sha256_file,
-    workspace_dir,
-)
-
+    workspace_dir, )
 MANIFEST_VERSION = 1
-
-
 def _jsonable(value: Any) -> Any:
     if isinstance(value, bytes):
         return {"__bytes__": base64.b64encode(value).decode("ascii")}
     return value
-
-
 def sqlite_snapshot(source: Path, target: Path) -> None:
-    """用 SQLite backup API 落一份自包含快照（自动带上 WAL 里已提交的内容）。"""
     target.parent.mkdir(parents=True, exist_ok=True)
     src = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True, timeout=15.0)
     try:
@@ -58,14 +36,7 @@ def sqlite_snapshot(source: Path, target: Path) -> None:
             dst.close()
     finally:
         src.close()
-
-
 def snapshot_workspace(workspace_id: str | None = None, stage_dir: Path | None = None) -> tuple[Path, dict[str, Any]]:
-    """生成一致快照与 manifest；调用方负责 stage_dir 的生命周期。
-
-    返回 ``(stage_dir, manifest)``。manifest 的 ``package.sha256`` 此时为空，
-    由打包模块在写完成品后回填。
-    """
     ws_id = workspace_id or current_workspace_id()
     root = workspace_dir(ws_id)
     if not root.is_dir():
@@ -81,8 +52,6 @@ def snapshot_workspace(workspace_id: str | None = None, stage_dir: Path | None =
             shutil.copy2(source, target)
     manifest = build_manifest(ws_id, stage)
     return stage, manifest
-
-
 @contextmanager
 def workspace_snapshot(workspace_id: str | None = None) -> Iterator[tuple[Path, dict[str, Any]]]:
     stage, manifest = snapshot_workspace(workspace_id)
@@ -90,14 +59,10 @@ def workspace_snapshot(workspace_id: str | None = None) -> Iterator[tuple[Path, 
         yield stage, manifest
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-
-
 def select_bank_db(stage: Path) -> Path | None:
-    """挑出当前工作区的题库库：活跃 provider 优先，其次任意 banks/*.db。"""
     wanted = ""
     try:
         from app.core.plugins.backend import services
-
         wanted = services.resolve("bank.provider").get("plugin_id") or ""
     except Exception:  # noqa: BLE001 - 发现层异常不该阻断备份
         wanted = ""
@@ -113,8 +78,6 @@ def select_bank_db(stage: Path) -> Path | None:
     if host_db.is_file():
         return host_db
     return None
-
-
 def _has_questions(path: Path) -> bool:
     try:
         con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0)
@@ -129,14 +92,7 @@ def _has_questions(path: Path) -> bool:
         return False
     finally:
         con.close()
-
-
 def question_hashes(db_path: Path) -> tuple[int, dict[str, str], int]:
-    """返回 (题目数, {题目 id: 规范化行哈希}, user_version)。
-
-    行哈希按 PRAGMA table_info 的列序取全字段，JSON 键排序后求 SHA-256，
-    任何一次复算都必须得到同一串；不依赖 SELECT * 的偶然列序。
-    """
     con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=10.0)
     try:
         user_version = int(con.execute("PRAGMA user_version").fetchone()[0])
@@ -154,26 +110,15 @@ def question_hashes(db_path: Path) -> tuple[int, dict[str, str], int]:
         return len(rows), hashes, user_version
     finally:
         con.close()
-
-
 def _has_table(con: sqlite3.Connection, name: str) -> bool:
     row = con.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
     ).fetchone()
     return row is not None
-
-
 def _digest_rows(rows: list[dict[str, Any]]) -> str:
     canonical = wire.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def plugins_inventory(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """按插件目录汇总：id、文件数、字节数与目录摘要。
-
-    目录摘要是对 ``[{path, sha256}]`` 排序后再求 SHA-256——任何一个文件动过，串必变；
-    恢复时拿它复核整目录，比逐文件比对照多一道「清单没被篡改」的门禁。
-    """
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in files:
         if item.get("category") != "plugins":
@@ -191,18 +136,9 @@ def plugins_inventory(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "files": len(items),
             "bytes": sum(int(item["size"]) for item in items),
             "sha256": _digest_rows(
-                [{"path": item["path"], "sha256": item["sha256"]} for item in items]
-            ),
-        })
+                [{"path": item["path"], "sha256": item["sha256"]} for item in items] ), })
     return out
-
-
 def build_manifest(workspace_id: str, stage_dir: Path) -> dict[str, Any]:
-    """从快照目录生成 manifest（package 哈希留空，等打包后回填）。
-
-    ``manifest_version`` 仍是 1：阶段二只往 ``files`` 里**新增** ``ws/`` 条目与 ``plugins`` 汇总，
-    旧包在新底座照样能验能恢复，不需要破坏性的版本号跳变。
-    """
     stage = Path(stage_dir)
     files: list[dict[str, Any]] = []
     for path in sorted(stage.rglob("*")):
@@ -217,14 +153,11 @@ def build_manifest(workspace_id: str, stage_dir: Path) -> dict[str, Any]:
             "size": path.stat().st_size,
             "sha256": sha256_file(path),
             "category": category,
-            "required": required,
-        })
+            "required": required, })
     images = [
         {"path": item["path"], "size": item["size"], "sha256": item["sha256"]}
-        for item in files if item["category"] == "uploads"
-    ]
+        for item in files if item["category"] == "uploads" ]
     images_digest = _digest_rows(images)
-
     bank = select_bank_db(stage)
     question_count = 0
     hashes: dict[str, str] = {}
@@ -237,9 +170,7 @@ def build_manifest(workspace_id: str, stage_dir: Path) -> dict[str, Any]:
             "plugin_id": bank.name.removesuffix(".db").removesuffix(".v2"),
             "path": rel_bank,
             "sha256": sha256_file(bank),
-            "user_version": user_version,
-        }
-
+            "user_version": user_version, }
     return {
         "manifest_version": MANIFEST_VERSION,
         "workspace_id": workspace_id,
@@ -256,25 +187,14 @@ def build_manifest(workspace_id: str, stage_dir: Path) -> dict[str, Any]:
         "package": {
             "filename": "",
             "sha256": "",
-            "size": 0,
-        },
-    }
-
-
+            "size": 0, }, }
 def _host_version() -> str:
     try:
         from app import __version__
-
         return str(__version__)
     except Exception:  # noqa: BLE001 - 版本号只作附注
         return ""
-
-
 def verify_manifest_hashes(manifest: dict[str, Any], root: Path) -> list[str]:
-    """按 manifest 复核目录里的文件；返回不匹配的清单（空表示全过）。
-
-    ``root`` 是快照/解包临时区：那里 ``ws/`` 就是真子目录，不映射到本机工作区。
-    """
     problems: list[str] = []
     for item in manifest.get("files") or []:
         path = (Path(root) / str(item.get("path") or "")).resolve()
@@ -293,11 +213,7 @@ def verify_manifest_hashes(manifest: dict[str, Any], root: Path) -> list[str]:
             problems.append(f"{item.get('path')}: 哈希不符")
             continue
     return problems
-
-
 def manifest_question_hashes_ok(manifest: dict[str, Any], db_path: Path) -> bool:
-    """逐题哈希可复算：给定库重算后必须与 manifest 完全一致。"""
     count, hashes, _ = question_hashes(db_path)
     return count == int(manifest.get("question_count") or 0) and hashes == (
-        manifest.get("question_hashes") or {}
-    )
+        manifest.get("question_hashes") or {} )

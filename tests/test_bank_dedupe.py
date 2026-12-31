@@ -58,6 +58,11 @@ SOLUTION_OTHER = "**解析**：由 $a>b>0$ 取对数单调性知 $\\ln a>\\ln b$
 SOLUTION_PAIR = "求导得 $f'(x)=3x^{2}-1$，代 $x=1$ 得 $2$。"
 SOLUTION_PAIR_LOOSE = "求导得 $f' ( x )=3 x^{2}-1$ ，  代 $x=1$ 得 $2$ 。"
 
+# intake_document 的记号标准化（> → \gt、< → \lt、纯数字去数学壳）后的落库形态。
+STEM_KEEP_STORED = "若 $a\\gt b\\gt0$，则下列不等式成立的是（　　）"
+SOLUTION_KEEP_STORED = "因为 $a\\gt b\\gt0$，两边同乘 2 得 $2a\\gt2b$，故选 A。"
+SOLUTION_OTHER_STORED = "**解析**：由 $a\\gt b\\gt0$ 取对数单调性知 $\\ln a\\gt\\ln b$，故选 B。"
+
 
 def _doc(question_id: str, *, stem: str, qtype: str = "single_choice",
          options: list[dict] | None = None, answer: dict | None = None,
@@ -89,7 +94,7 @@ def _doc(question_id: str, *, stem: str, qtype: str = "single_choice",
     if solution is not None:
         document["solution"] = solution
     if taxonomy:
-        document["taxonomy"] = {"exam_point_ids": taxonomy}
+        document["taxonomy"] = {"knowledge_point_ids": taxonomy}
     if images:
         document["images"] = images
     return document
@@ -166,8 +171,9 @@ class DedupeCase(unittest.TestCase):
             subject = int(con.execute(
                 "SELECT id FROM dict_subjects ORDER BY id LIMIT 1").fetchone()[0])
             con.executemany(
-                "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO dim_knowledge_points"
+                " (id, name, code, sort_order, subject_id, parent_id)"
+                " VALUES (?, ?, ?, ?, ?, NULL)",
                 [(9001, "不等式性质", KX_A, 0, subject),
                  (9002, "对数比较", KX_B, 1, subject),
                  (9003, "平方比较", KX_C, 2, subject)],
@@ -289,12 +295,12 @@ class ScanTest(DedupeCase):
         first = next(document for document in big["documents"]
                      if document["id"] == self.q("q_dup00001"))
         self.assertEqual(first["id"], self.q("q_dup00001"))
-        self.assertEqual(first["schema_version"], "3.1")
+        self.assertEqual(first["schema_version"], "3.2")
         self.assertEqual(len(first["options"]), 4)
         self.assertEqual(first["answer"]["choice_keys"], ["A"])
         self.assertEqual(first["difficulty"], "L2")
         self.assertEqual(first["source"]["paper_title"], "2026 级高一期中")
-        self.assertEqual(first["taxonomy"]["exam_point_ids"], [KX_A])
+        self.assertEqual(first["taxonomy"]["knowledge_point_ids"], [KX_A])
         self.assertIn("org.jiuzhang.editor", first["extensions"])
 
     def test_10_differing_fields_lights_up_every_real_difference(self) -> None:
@@ -311,11 +317,11 @@ class ScanTest(DedupeCase):
     def test_11_scan_leaves_the_library_untouched(self) -> None:
         """原 #11。"""
         before = (self._live_questions(), int(self._sql(
-            "SELECT COUNT(*) AS n FROM question_exam_map")[0]["n"]))
+            "SELECT COUNT(*) AS n FROM question_knowledge_map")[0]["n"]))
         digest = self._digest()
         self._scan()
         self.assertEqual(before, (self._live_questions(), int(self._sql(
-            "SELECT COUNT(*) AS n FROM question_exam_map")[0]["n"])))
+            "SELECT COUNT(*) AS n FROM question_knowledge_map")[0]["n"])))
         self.assertEqual(digest, self._digest(), "扫描一个字都不许改")
 
     def test_12_truncation_is_reported_not_hidden(self) -> None:
@@ -353,8 +359,8 @@ class MergeTest(DedupeCase):
             with self.assertRaises(BankNotFound):
                 self._row(copy_id)
         kept = self._row(self.q("q_dup00001"))
-        self.assertEqual(kept["taxonomy"]["exam_point_ids"], [KX_A, KX_B, KX_C],
-                         "副本独有的考点要搬到保留项上，且排在原挂载之后")
+        self.assertEqual(kept["taxonomy"]["knowledge_point_ids"], [KX_A, KX_B, KX_C],
+                         "副本独有的知识点要搬到保留项上，且排在原挂载之后")
         sources = self.bank.question_sources(PLUGIN_ID, self.q("q_dup00001"))["items"]
         self.assertEqual({(item["paper_title"], item["question_no"]) for item in sources},
                          {("2026 级高一期中", "1"), ("2025 级高一期末", "7")},
@@ -369,7 +375,7 @@ class MergeTest(DedupeCase):
                          ["org.jiuzhang.core-bank.migration"])
         self.assertEqual((kept["stem"], kept["answer"]["choice_keys"],
                           kept["difficulty"], kept["type"]),
-                         (STEM_KEEP, ["A"], "L2", "single_choice"),
+                         (STEM_KEEP_STORED, ["A"], "L2", "single_choice"),
                          "题干/答案/难度/题型一律原样保留")
 
     def test_14_solutions_are_appended_once_per_distinct_method(self) -> None:
@@ -380,8 +386,8 @@ class MergeTest(DedupeCase):
                          "q_dup00003 与 q_dup00002 解法相同，不该再堆一段")
         self.assertIn("**解法二**", solution)
         self.assertNotIn("**解法三**", solution)
-        self.assertTrue(solution.startswith(SOLUTION_KEEP), "保留项原解析必须打头")
-        self.assertIn(SOLUTION_OTHER, solution)
+        self.assertTrue(solution.startswith(SOLUTION_KEEP_STORED), "保留项原解析必须打头")
+        self.assertIn(SOLUTION_OTHER_STORED, solution)
 
     def test_15_primary_without_solution_adopts_the_copy_plainly(self) -> None:
         """原 #15。"""
@@ -391,7 +397,7 @@ class MergeTest(DedupeCase):
                                   {"solution": SOLUTION_OTHER})
         report = self._merge(self.q("q_pair0001"), [self.q("q_pair0002")])
         solution = self._row(self.q("q_pair0001"))["solution"]
-        self.assertEqual(solution, SOLUTION_OTHER,
+        self.assertEqual(solution, SOLUTION_OTHER_STORED,
                          "保留项本就没有解析时，副本那段是解法一，不许顶着「解法二」")
         self.assertNotIn("解法", solution)
         self.assertEqual(report["solution_appended_from"], [self.q("q_pair0002")])
@@ -435,7 +441,7 @@ class MergeTest(DedupeCase):
         self.assertIn("回滚", str(ctx.exception))
         self.assertEqual(self._live_questions(), 6, "回滚不彻底：副本被删掉了")
         kept = self._row(self.q("q_dup00001"))
-        self.assertEqual(kept["solution"], SOLUTION_KEEP)
+        self.assertEqual(kept["solution"], SOLUTION_KEEP_STORED)
         self.assertNotIn("org.jiuzhang.core-bank.migration", kept["extensions"])
         self._sql("DROP TRIGGER boom")
         report = self._merge(self.q("q_dup00001"), [self.q("q_dup00002"), self.q("q_dup00003")])
@@ -448,7 +454,7 @@ class MergeTest(DedupeCase):
                 self._merge(self.q("q_dup00001"), [self.q("q_dup00002")])
         self.assertIn("核对", str(ctx.exception))
         self.assertEqual(self._live_questions(), 6)
-        self.assertEqual(self._row(self.q("q_dup00001"))["solution"], SOLUTION_KEEP)
+        self.assertEqual(self._row(self.q("q_dup00001"))["solution"], SOLUTION_KEEP_STORED)
 
     def test_20_search_keeps_no_ghost_of_the_copy(self) -> None:
         """原 #20 的 v15 口径：删掉的副本不许再被搜到。"""
@@ -481,7 +487,7 @@ class MergeTest(DedupeCase):
                     self._merge(*args)
                 self.assertIn(needle, str(ctx.exception))
         self.assertEqual(self._live_questions(), 6, "被拒的合并一条都不许动库")
-        self.assertEqual(self._row(self.q("q_dup00001"))["solution"], SOLUTION_KEEP)
+        self.assertEqual(self._row(self.q("q_dup00001"))["solution"], SOLUTION_KEEP_STORED)
 
 
 if __name__ == "__main__":

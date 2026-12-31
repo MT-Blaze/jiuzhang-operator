@@ -1,24 +1,12 @@
-"""题目交换契约：dataclass 是唯一事实来源。
-
-3.0 两层：题干（Stem，见 question_contract_stem.py）与问法（Question，本文件）分开；
-题源/分类/审计在 question_contract_source.py。三个同目录兄弟文件，对外仍统一从
-app.core.question_contract 导入——re-export 保持所有既有 import 路径不变。
-
-文本字段统一 Markdown + LaTeX：行内 $...$，独立公式 $$...$$。契约里没有 score。
-"""
-
 from __future__ import annotations
-
 import re
 from dataclasses import dataclass, field
 from typing import Any
-
 from app.core.contract import (
     CONTRACT_VERSION,
     DIFFICULTY_LEVELS,
     LEGACY_SCHEMA_VERSIONS,
-    normalize_difficulty,
-)
+    normalize_difficulty, )
 from app.core.contract_fields import (  # noqa: F401  契约错误类型在此再导出
     MAX_ERRORS as _MAX_ERRORS,
     ContractError,
@@ -28,14 +16,12 @@ from app.core.contract_fields import (  # noqa: F401  契约错误类型在此�
     present as _present,
     sequence as _sequence,
     text as _text,
-    unique as _unique,
-)
+    unique as _unique, )
 from app.core.question_contract_solution import (
     MAX_SOLUTIONS,
     MAX_TITLE as MAX_SOLUTION_TITLE,
     QuestionSolution,
-    resolve_solutions as _resolve_solutions,
-)
+    resolve_solutions as _resolve_solutions, )
 from app.core.question_contract_source import STATUSES, Meta, Source, Taxonomy
 from app.core.question_contract_stem import (  # noqa: F401  题干层在此再导出
     CHOICE_TYPES,
@@ -47,15 +33,10 @@ from app.core.question_contract_stem import (  # noqa: F401  题干层在此再�
     ImageLayout,
     QuestionOption,
     Stem,
-    validate_stem,
-)
-
+    validate_stem, )
 ANSWER_KINDS = ("choice", "text", "expression", "proof", "unknown")
-
 _ID_RE = re.compile(r"^q_[A-Za-z0-9_-]{8,64}$")
 _EXTENSION_KEY_RE = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
-
-
 @dataclass(frozen=True)
 class Answer:
     kind: str
@@ -81,7 +62,9 @@ class Answer:
             content = _text(mapping["content"], f"{path}.content", errors, maximum=20000)
         final = None
         if "final" in mapping:
-            final = _text(mapping["final"], f"{path}.final", errors, maximum=2000)
+            # final 与 content 同源同值（标准答案文本），上限保持同一口径；
+            # 只卡 2000 会把 2000–20000 字的长答案整题拒收。
+            final = _text(mapping["final"], f"{path}.final", errors, maximum=20000)
         if kind == "choice" and choice_keys is None:
             errors.append(f"{path}.choice_keys: kind=choice 时必填")
         if kind in ("text", "expression", "proof") and content is None:
@@ -96,17 +79,12 @@ class Answer:
             if value is not None:
                 document[key] = value
         return document
-
-
 def _legacy_stem_key(question_id: str) -> str:
-    """旧 1.0/2.0/2.1 文档没有 stem_key：按题目 id 派生稳定的单问法题干引用。"""
     suffix = question_id[2:] if question_id.startswith("q_") else question_id
     suffix = re.sub(r"[^A-Za-z0-9_-]", "", suffix)
     if len(suffix) < 8:
         suffix = (suffix + "0" * 8)[:8]
     return "s_" + suffix[:64]
-
-
 @dataclass(frozen=True)
 class Question:
     schema_version: str
@@ -118,7 +96,6 @@ class Question:
     options: tuple[QuestionOption, ...] | None = None
     answer: Answer | None = None
     solution: str | None = None
-    # 3.2 新增：一题多解。None 表示旧文档没传该字段（只有单值 solution）。
     solutions: tuple[QuestionSolution, ...] | None = None
     grade: str | None = None
     tags: tuple[str, ...] | None = None
@@ -126,7 +103,6 @@ class Question:
     source: Source | None = None
     images: tuple[Image, ...] | None = None
     extensions: dict[str, Any] = field(default_factory=dict)
-    # 3.0 新增：题干引用（s_ 前缀）、问法文字、小问序号。旧文档缺省时按单问法归一。
     stem_key: str = ""
     prompt: str = ""
     ordinal: int = 1
@@ -148,12 +124,10 @@ class Question:
         legacy = version is None or version in LEGACY_SCHEMA_VERSIONS
         if not legacy:
             _present(mapping, path, ("stem_key", "prompt"), caught)
-
         question_id = _text(mapping.get("id"), f"{path}.id", caught, pattern=_ID_RE) or ""
         qtype = _enum(mapping.get("type"), f"{path}.type", caught, QUESTION_TYPES) or "solution"
         stem = _text(mapping.get("stem"), f"{path}.stem", caught,
                      minimum=1, maximum=50000) or ""
-        # level 是 difficulty 的别名（设计稿字段名用 difficulty），两者不一致直接拒。
         if "difficulty" not in mapping and "level" not in mapping:
             caught.append(f"{path}.difficulty: 必填字段缺失")
         elif ("difficulty" in mapping and "level" in mapping
@@ -172,7 +146,6 @@ class Question:
                           maximum=50000) if "solution" in mapping else None)
         solutions, solution = _resolve_solutions(
             mapping, solution, f"{path}.solutions", caught)
-
         options = None
         if "options" in mapping:
             items = _sequence(mapping["options"], f"{path}.options", caught,
@@ -183,10 +156,7 @@ class Question:
         if qtype in CHOICE_TYPES and options is None:
             caught.append(f"{path}.options: 选择题必须提供选项")
         elif options is not None and qtype not in CHOICE_TYPES and not legacy:
-            # 旧 1.0/2.0/2.1 文档可能已把选项挂在非选择题上，归一阶段不追溯；
-            # 3.0 起选项只挂题干，问法文档根上出现选项即拒。
             caught.append(f"{path}.options: 只有选择题/多选题可以带选项")
-
         answer = (Answer.from_document(mapping["answer"], f"{path}.answer", caught)
                   if "answer" in mapping else None)
         if answer is not None:
@@ -205,7 +175,6 @@ class Question:
             elif qtype in ("solution", "proof") and answer.kind not in (
                     "text", "expression", "proof"):
                 caught.append(f"{path}.answer.kind: 解答/证明题答案只收 text/expression/proof")
-
         tags = None
         if "tags" in mapping:
             items = _sequence(mapping["tags"], f"{path}.tags", caught, maximum=32)
@@ -214,7 +183,6 @@ class Question:
                     _text(item, f"{path}.tags[{index}]", caught, minimum=1, maximum=32)
                 _unique(items, f"{path}.tags", caught)
                 tags = tuple(items)
-
         taxonomy = (Taxonomy.from_document(mapping["taxonomy"], f"{path}.taxonomy", caught)
                     if "taxonomy" in mapping else None)
         source = (Source.from_document(mapping["source"], f"{path}.source", caught)
@@ -225,7 +193,6 @@ class Question:
             if items is not None:
                 images = tuple(Image.from_document(item, f"{path}.images[{index}]", caught)
                                for index, item in enumerate(items))
-
         extensions: dict[str, Any] = {}
         if "extensions" in mapping:
             raw = mapping["extensions"]
@@ -240,10 +207,8 @@ class Question:
                     if not _EXTENSION_KEY_RE.match(key):
                         caught.append(f"{path}.extensions.{key}: 键必须是反向域名前缀")
                 extensions = dict(extension_map)
-
         meta = (Meta.from_document(mapping["meta"], f"{path}.meta", caught)
                 if "meta" in mapping else Meta("", "", 1, "draft"))
-
         if len(caught) > _MAX_ERRORS:
             del caught[_MAX_ERRORS:]
         if errors is None and caught:
@@ -251,8 +216,7 @@ class Question:
         return cls(
             CONTRACT_VERSION, question_id, qtype, stem, difficulty, meta,
             options, answer, solution, solutions, grade, tags, taxonomy, source, images,
-            extensions, stem_key or "", prompt or "", ordinal if ordinal is not None else 1,
-        )
+            extensions, stem_key or "", prompt or "", ordinal if ordinal is not None else 1, )
     def as_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {
             "schema_version": self.schema_version,
@@ -263,8 +227,7 @@ class Question:
             "ordinal": self.ordinal,
             "stem": self.stem,
             "difficulty": self.difficulty,
-            "meta": self.meta.as_document(),
-        }
+            "meta": self.meta.as_document(), }
         if self.options is not None:
             document["options"] = [item.as_document() for item in self.options]
         for key in ("answer", "solution", "grade", "taxonomy", "source"):
@@ -280,31 +243,22 @@ class Question:
         if self.extensions:
             document["extensions"] = dict(self.extensions)
         return document
-
-
 def validate(document: Any) -> Question:
-    """按契约校验并返回 dataclass；不合契约抛 ContractError。"""
     errors: list[str] = []
     question = Question.from_document(document, errors=errors)
     if errors:
         raise ContractError(errors)
     return question
-
-
 def normalize_document(document: Any) -> dict[str, Any]:
-    """旧版本（1.0/2.0/2.1）文档 → 当前 3.0 文档：版本、难度、题干引用一并归一。"""
     errors: list[str] = []
     question = Question.from_document(document, errors=errors)
     if errors:
         raise ContractError(errors)
     return question.as_document()
-
-
 __all__ = [
     "ANSWER_KINDS", "CHOICE_TYPES", "CONTRACT_VERSION", "ContractError",
     "DIFFICULTY_LEVELS", "IMAGE_ROLES", "Image", "ImageLayout",
     "LEGACY_SCHEMA_VERSIONS", "MAX_SOLUTIONS", "MAX_SOLUTION_TITLE", "Meta",
     "OPTION_KEY_RE", "QUESTION_TYPES", "Question", "QuestionOption",
     "QuestionSolution", "STATUSES", "Source", "Stem", "Taxonomy",
-    "normalize_document", "validate", "validate_stem",
-]
+    "normalize_document", "validate", "validate_stem", ]

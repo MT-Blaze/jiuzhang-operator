@@ -1,11 +1,7 @@
 (function () {
   "use strict";
-
-  // 官方索引默认填入，用户可改。地址只写在这一个常量里；底座仍不自动拉取、
-  // 不自动换源——只有用户点【拉取清单】才会对输入框里的那一个地址发起一次只读请求。
   var DEFAULT_INDEX_URL =
     "https://gh-proxy.com/https://raw.githubusercontent.com/MT-Blaze/jiuzhang-plugins/main/plugins.json";
-
   var urlInput = document.getElementById("plIndexUrl");
   var form = document.getElementById("plIndexForm");
   var fetchBtn = document.getElementById("plFetchBtn");
@@ -13,46 +9,36 @@
   var resultHost = document.getElementById("plResults");
   var rejectedHost = document.getElementById("plRejected");
   var rejectedTitle = document.getElementById("pl-rejected-title");
-
-  // 已安装插件的 id -> version，用于给卡片按钮标注「已安装/覆盖安装」
   var installedMap = {};
-
   var KIND_LABELS = {
     renderer: "渲染",
     importer: "导入",
     exporter: "导出",
     tool: "工具"
   };
-
   function setStatus(text, tone) {
     statusBox.textContent = text || "";
     statusBox.setAttribute("data-tone", tone || "info");
     statusBox.hidden = !text;
   }
-
   function setRejectedVisible(show) {
-    // 没有条目被跳过时不挂一个空标题，免得看着像出了错却没内容
     rejectedTitle.hidden = !show;
     rejectedHost.hidden = !show;
   }
-
   function makePlaceholder(text) {
     var li = document.createElement("li");
     li.className = "pl-empty";
     li.appendChild(document.createTextNode(text));
     return li;
   }
-
   function clearResults() {
     while (resultHost.firstChild) resultHost.removeChild(resultHost.firstChild);
     while (rejectedHost.firstChild) rejectedHost.removeChild(rejectedHost.firstChild);
     setRejectedVisible(false);
   }
-
   function textNode(text) {
     return document.createTextNode(String(text == null ? "" : text));
   }
-
   function makeLink(url, label) {
     var a = document.createElement("a");
     a.className = "pl-link";
@@ -62,19 +48,15 @@
     a.appendChild(textNode(label || url));
     return a;
   }
-
   function makeEntry(entry) {
     var li = document.createElement("li");
     li.className = "pl-entry";
-
     var head = document.createElement("div");
     head.className = "pl-entry-head";
-
     var title = document.createElement("h3");
     title.className = "pl-entry-title";
     title.appendChild(textNode(entry.name || entry.id));
     head.appendChild(title);
-
     var meta = document.createElement("p");
     meta.className = "pl-entry-meta";
     var bits = [];
@@ -85,49 +67,39 @@
     meta.appendChild(textNode(bits.join(" · ")));
     head.appendChild(meta);
     li.appendChild(head);
-
     if (entry.description) {
       var desc = document.createElement("p");
       desc.className = "pl-entry-desc";
       desc.appendChild(textNode(entry.description));
       li.appendChild(desc);
     }
-
     var actions = document.createElement("div");
     actions.className = "pl-entry-actions";
     actions.appendChild(makeInstallButton(entry));
-
     var zipLink = makeLink(entry.zip_url, "下载 zip 包");
     zipLink.className = "pl-link pl-link-ghost";
     actions.appendChild(zipLink);
-
     (entry.mirrors || []).forEach(function (mirror, index) {
       var link = makeLink(mirror, "镜像 " + (index + 1));
       link.className = "pl-link pl-link-ghost";
       actions.appendChild(link);
     });
-
     if (entry.homepage) {
       var home = makeLink(entry.homepage, "源码/说明页");
       home.className = "pl-link pl-link-ghost";
       actions.appendChild(home);
     }
     li.appendChild(actions);
-
     return li;
   }
-
   function renderIndex(data) {
     clearResults();
-
     (data.entries || []).forEach(function (entry) {
       resultHost.appendChild(makeEntry(entry));
     });
-
     if (!data.entries || !data.entries.length) {
       resultHost.appendChild(makePlaceholder("这份索引里没有可用条目。"));
     }
-
     (data.rejected || []).forEach(function (item) {
       var li = document.createElement("li");
       li.className = "pl-reject";
@@ -139,8 +111,6 @@
     });
     setRejectedVisible(rejectedHost.firstChild !== null);
   }
-
-  /** 失败现场统一由 http.js 拼装：URL、状态、请求体、响应全文一个不少。 */
   async function readBody(response, url, method, payload) {
     var text = "";
     try { text = await response.text(); } catch (error) { text = ""; }
@@ -149,9 +119,7 @@
     if (!response.ok) {
       if (window.JzoHttp && typeof window.JzoHttp.fromResponse === "function") {
         throw window.JzoHttp.fromResponse(response, text, data, {
-          method: method, url: url, payload: payload
-        });
-      }
+          method: method, url: url, payload: payload }); }
       var fallback = new Error("HTTP " + response.status + " " + url + "：" + String(text || "").slice(0, 300));
       fallback.status = response.status;
       fallback.body = String(text || "");
@@ -159,7 +127,6 @@
     }
     return data || {};
   }
-
   async function readToken() {
     var response = await fetch("/api/settings", { cache: "no-cache" });
     var body = await readBody(response, "/api/settings", "GET");
@@ -169,7 +136,6 @@
     }
     return token;
   }
-
   async function refreshInstalledMap() {
     try {
       var response = await fetch("/api/plugins", { cache: "no-cache" });
@@ -177,20 +143,16 @@
       var body = await response.json();
       installedMap = {};
       (body.plugins || []).forEach(function (plugin) {
-        installedMap[plugin.id] = plugin.version;
-      });
+        installedMap[plugin.id] = plugin.version; });
     } catch (error) {
-      // 已装状态只是标注用，拿不到就按「未安装」展示，不打断拉清单
     }
   }
-
   function markInstalled(btn, entry) {
     installedMap[entry.id] = entry.version;
     btn.textContent = "覆盖安装";
     btn.classList.add("pl-install-ghost");
     btn.setAttribute("data-installed", "true");
   }
-
   async function requestInstall(entry, replace) {
     var token = await readToken();
     var payload = {
@@ -205,7 +167,6 @@
     });
     return readBody(response, "/api/plugins/install-url", "POST", payload);
   }
-
   async function installEntry(entry, btn) {
     var replace = btn.getAttribute("data-installed") === "true";
     btn.disabled = true;
@@ -213,7 +174,6 @@
     var idleLabel = btn.textContent;
     btn.textContent = "下载并安装中…";
     setStatus("正在从 " + entry.id + " 的直链下载 zip 并校验安装…", "info");
-
     try {
       var data = await requestInstall(entry, replace);
       markInstalled(btn, entry);
@@ -221,12 +181,10 @@
       setStatus(
         "已安装 " + data.plugin.name + " v" + data.plugin.version + via +
         "。底座发现接口即刻生效，无需重启。",
-        "ok"
-      );
+        "ok" );
     } catch (error) {
       var message = error && error.message ? error.message : String(error);
       if (error && error.status === 409 && !replace) {
-        // 卡片状态可能过期：底座说已存在，就当场问用户要不要覆盖
         btn.textContent = idleLabel;
         btn.disabled = false;
         btn.setAttribute("aria-busy", "false");
@@ -234,10 +192,8 @@
           btn.setAttribute("data-installed", "true");
           await installEntry(entry, btn);
         } else {
-          setStatus("已取消覆盖，本机原有插件保持不变。", "info");
-        }
-        return;
-      }
+          setStatus("已取消覆盖，本机原有插件保持不变。", "info"); }
+        return; }
       btn.textContent = idleLabel;
       setStatus("在线安装失败：" + message + "（可点卡片上的 zip 直链手动下载后拖进工作台安装）", "down");
     } finally {
@@ -245,7 +201,6 @@
       btn.setAttribute("aria-busy", "false");
     }
   }
-
   function makeInstallButton(entry) {
     var btn = document.createElement("button");
     btn.type = "button";
@@ -264,7 +219,6 @@
     });
     return btn;
   }
-
   async function pullIndex(event) {
     if (event) event.preventDefault();
     var url = (urlInput.value || "").trim();
@@ -272,12 +226,10 @@
       setStatus("请先填入一个索引地址。", "warn");
       return;
     }
-
     clearResults();
     fetchBtn.disabled = true;
     fetchBtn.setAttribute("aria-busy", "true");
     setStatus("正在向该地址发起一次只读请求…", "info");
-
     try {
       await refreshInstalledMap();
       var token = await readToken();
@@ -285,17 +237,14 @@
       var response = await fetch("/api/plugins/index", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-JZO-Token": token },
-        body: JSON.stringify(payload)
-      });
+        body: JSON.stringify(payload) });
       var data;
       try {
         data = await readBody(response, "/api/plugins/index", "POST", payload);
       } catch (error) {
         setStatus("没有取到列表：" + (error && error.message ? error.message : error), "down");
         resultHost.appendChild(makePlaceholder("本次没有取到任何条目。"));
-        return;
-      }
-
+        return; }
       renderIndex(data);
       var summary =
         "来自 " +
@@ -313,25 +262,18 @@
       fetchBtn.setAttribute("aria-busy", "false");
     }
   }
-
   if (form) form.addEventListener("submit", pullIndex);
-
-  // 默认值只经 JS 注入：HTML 里不写 value，用户仍可一键改掉。
   if (urlInput && !urlInput.value) {
     urlInput.value = DEFAULT_INDEX_URL;
   }
-
   var demoBtn = document.getElementById("plDemoBtn");
   if (demoBtn) {
     demoBtn.addEventListener("click", function () {
-      // 本机自带的示例清单：同源的 http 地址，请求出不了这台机器。
       urlInput.value = window.location.origin + "/plugins/index-example";
       urlInput.focus();
       setStatus("已填入本机示例清单地址。想拉真实清单请把它换成你信任的 http(s) 地址。", "info");
     });
   }
-
-  // 首屏不留「可用条目」下面一个空白列表
   resultHost.appendChild(
     makePlaceholder("还没有拉取过任何地址。输入框已默认填入官方索引，点【拉取清单】即可列出可在线安装的插件；也可以换成你自己信任的地址。底座不自动拉取、不自动换源。")
   );

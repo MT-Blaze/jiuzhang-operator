@@ -382,7 +382,7 @@ class PendingMetaContractTest(unittest.TestCase):
         self.assertEqual(status, 200, history)
         self.assertIn("三省六校", history["history"]["body"])
         self.assertIn("黑吉辽", history["history"]["region"])
-        self.assertIn("数学", history["history"]["subject"])
+        self.assertNotIn("subject", history["history"], "学科已退出批次公共元数据历史")
         self.assertEqual(history["groups"].get("三省六校"), ["哈三中"],
                          "单校之后，主体 → 学校这份对应只剩一所")
 
@@ -497,7 +497,7 @@ class PendingMetaContractTest(unittest.TestCase):
             # 结构版本随「批次扫描标记」（v10）继续上走：
             # 本例判的还是老那条——升上去之后题一条不少、次序不乱。版本号写死在这里，
             # 是为了「升没升到位」一眼可见（原断言是 6，S3 之后不成立，非判据变更）。
-            self.assertEqual(int(con.execute("PRAGMA user_version").fetchone()[0]), 14)
+            self.assertEqual(int(con.execute("PRAGMA user_version").fetchone()[0]), 19)
             columns = {str(row[1]) for row in con.execute("PRAGMA table_info(pending_questions)")}
             self.assertIn("seq", columns, "结构 v4 必须有次序号这一列")
             tag_columns = {str(row[1]) for row in con.execute("PRAGMA table_info(exam_types)")}

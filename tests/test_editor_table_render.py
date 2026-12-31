@@ -155,12 +155,18 @@ class EditorTableRenderTest(unittest.TestCase):
         self.assertIn("12", row["text"])
         self.assertNotIn("| ---", row["text"])
 
-    def test_03_line_merged_tabular_still_renders(self) -> None:
-        """识别链路的折行合并会把 tabular 并成一行：这种形状也得画成表。"""
-        merged = question_text.clean_recognized_text(
-            tables.convert_tables(TABLE_HTML), "", "题干")["text"]
-        self.assertNotIn("\n\\hline", merged, "样本必须先真的被合并过，否则用例无效")
-        row = self.render(merged)
+    def test_03_table_lines_survive_clean_and_folded_tabular_still_renders(self) -> None:
+        """折行合并不许再吞掉表格行；历史数据里已折成一行的 tabular 仍要能画成表。"""
+        converted = tables.convert_tables(TABLE_HTML)
+        kept = question_text.clean_recognized_text(converted, "", "题干")["text"]
+        self.assertIn("\n\\hline", kept, "表格行不许被折行合并并成一行")
+        row = self.render(kept)
+        self.assertEqual(row["tables"], 1)
+        self.assertEqual(row["rows"], 2)
+        self.assertEqual(len(row["math"]), 2)
+        folded = converted.replace("\n", "")
+        self.assertNotIn("\n\\hline", folded, "样本必须是旧版折成一行的形状")
+        row = self.render(folded)
         self.assertEqual(row["tables"], 1)
         self.assertEqual(row["rows"], 2)
         self.assertEqual(len(row["math"]), 2)
@@ -196,6 +202,58 @@ class EditorTableRenderTest(unittest.TestCase):
         self.assertNotIn("tabular", row["text"])
         self.assertGreaterEqual(row["cellMath"], 1, "单元格公式仍要进 .ed-math")
         self.assertEqual(row["cellMath"], 2, "两个单元格公式都要渲染出来")
+
+    def render_answer(self, answer: str) -> dict:
+        """答案块走真实 JzoAnswerBlocks + appendRich，核对跨行表格/块公式不露源码。"""
+        page = self._browser.new_page()
+        try:
+            page.set_content('<!doctype html><meta charset="utf-8"><body></body>')
+            page.add_script_tag(path=str(DIST / "core_rich.js"))
+            page.add_script_tag(path=str(DIST / "ui_answer_blocks.js"))
+            return page.evaluate(
+                """(answer) => {
+                  const rich = window.JzoEditorRich.create({});
+                  const blocks = window.JzoAnswerBlocks.create(
+                    {el: rich.el, appendBody: rich.appendBody, appendRich: rich.appendRich});
+                  const host = document.createElement('div');
+                  document.body.appendChild(host);
+                  blocks.append(host, {answer: answer, analysis: ''}, {});
+                  const value = host.querySelector('.ed-q-answer-value') || host;
+                  const out = {
+                    tables: value.querySelectorAll('table.ed-table').length,
+                    rows: value.querySelectorAll('table.ed-table tr').length,
+                    cells: value.querySelectorAll('table.ed-table td').length,
+                    math: value.querySelectorAll('.ed-math').length,
+                    displayBlocks: value.querySelectorAll('.ed-math-block').length,
+                    text: value.innerText,
+                    innerHTML: host.innerHTML,
+                  };
+                  host.remove();
+                  return out;
+                }""", answer)
+        finally:
+            page.close()
+
+    def test_07_answer_multiline_tabular_renders_as_table(self) -> None:
+        """答案字段里跨行的 tabular 必须整段当表画（B-191 第 18 题病根）。"""
+        tabular = tables.convert_tables(TABLE_HTML)
+        answer = "（Ⅰ）\n" + tabular + "\n依据小概率值可得结论。\n（Ⅱ）当 k=20 时取得最大值。"
+        row = self.render_answer(answer)
+        self.assertEqual(row["tables"], 1, "答案里的 tabular 必须画成表格")
+        self.assertEqual(row["rows"], 2, "两行数据都要在")
+        self.assertEqual(row["cells"], 4)
+        self.assertEqual(row["math"], 2, "单元格公式仍要渲染")
+        self.assertIn("依据小概率值", row["text"])
+        self.assertIn("当 k=20", row["text"])
+        self.assertNotIn("tabular", row["text"], "tabular 源码不许露出来")
+        self.assertNotIn("hline", row["text"], "hline 源码不许露出来")
+
+    def test_08_answer_multiline_display_math_stays_one_token(self) -> None:
+        answer = "计算如下：\n$$\na+b=c\n$$\n得证。"
+        row = self.render_answer(answer)
+        self.assertEqual(row["math"], 1, "跨行块公式要整段当一个公式节点（不许被换行切碎）")
+        self.assertIn("a+b=c", row["text"])
+        self.assertIn("得证", row["text"])
 
     def test_06_merged_cells_render_as_td_spans_and_center(self) -> None:
         """rowspan/colspan 保留为真合并单元格，且居中（含合并格）。"""

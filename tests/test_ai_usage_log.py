@@ -371,8 +371,9 @@ class CallSiteCoverageTest(unittest.TestCase):
         return (root / "org.jiuzhang.editor" / "backend" / rel).read_text(encoding="utf-8")
 
     def test_01_every_chat_call_site_passes_a_task(self) -> None:
+        # api/agents.py 已改为确定性规则清洗（不调模型），不再要求 task=。
         for rel in ("ai/recognition/recognize.py", "pending/meta/dictionary.py",
-                    "ingest/intake/media.py", "ingest/layout/cloud.py", "api/agents.py"):
+                    "ingest/intake/media.py", "ingest/layout/cloud.py"):
             self.assertIn("task=", self._source(rel), rel)
 
     def test_02_mineru_paths_record_a_line(self) -> None:

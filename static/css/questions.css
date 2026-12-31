@@ -1,106 +1,17 @@
-.topnav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.topnav-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0 13px;
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 0.8rem;
-  transition: background 180ms ease, color 180ms ease;
-}
-
-.topnav-link:hover,
-.topnav-link:focus-visible {
-  background: var(--card);
-  color: var(--ink);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.topnav-link.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.q-field {
-  display: flex;
-  flex: 1 1 220px;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 180px;
-}
-
-.q-field span {
-  color: var(--faint);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-}
-
-.q-field input,
-.q-field select {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.86rem;
-}
-
-.q-field input:focus-visible,
-.q-field select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.q-button {
-  min-height: 44px;
-  padding: 0 18px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.84rem;
-  cursor: pointer;
-  transition: background 180ms ease, border-color 180ms ease, transform 180ms ease;
-}
-
-.q-button:hover:not(:disabled) {
-  background: var(--card-hover);
-  border-color: var(--accent);
-}
-
-.q-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.q-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
+.topnav { display: flex; flex-wrap: wrap; gap: 6px; }
+.topnav-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0 13px; border-radius: 10px; color: var(--muted); font-size: 0.8rem; transition: background 180ms ease, color 180ms ease; }
+.topnav-link:hover, .topnav-link:focus-visible { background: var(--card); color: var(--ink); outline: 2px solid var(--accent); outline-offset: 1px; }
+.topnav-link.is-active { background: var(--accent-soft); color: var(--accent); }
+.q-field { display: flex; flex: 1 1 220px; flex-direction: column; gap: 6px; min-width: 180px; }
+.q-field span { color: var(--faint); font-size: 0.7rem; letter-spacing: 0.08em; }
+.q-field input, .q-field select { min-height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 0.86rem; }
+.q-field input:focus-visible, .q-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-button { min-height: 44px; padding: 0 18px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: 0.84rem; cursor: pointer; transition: background 180ms ease, border-color 180ms ease, transform 180ms ease; }
+.q-button:hover:not(:disabled) { background: var(--card-hover); border-color: var(--accent); }
+.q-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-button:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (max-width: 600px) {
-  .topbar {
-    align-items: center;
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .q-field {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-
-  .q-button {
-    flex: 1 1 auto;
-  }
+  .topbar { align-items: center; flex-direction: row; flex-wrap: wrap; }
+  .q-field { flex: 1 1 100%; min-width: 0; }
+  .q-button { flex: 1 1 auto; }
 }

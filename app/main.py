@@ -1,21 +1,16 @@
-"""九章算子底座入口。
-
-底座只负责装配：健康检查、静态资源、只读契约入口。
-业务能力一律由插件提供，见 docs/PLUGIN_SPEC.md。
-"""
-
 from __future__ import annotations
-
+import hashlib
 import logging
+import mimetypes
+import re
 import threading
+import time
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from pathlib import Path, PurePosixPath
-
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-
 from app import __version__
 from app.api.ai import router as ai_router
 from app.api.health import router as health_router
@@ -33,22 +28,14 @@ from app.core.plugins.backend import load_backends
 from app.core.plugins.lifecycle import update as plugin_update
 from app.core.plugins.registry import discover_plugins
 from app.core.security import local_write_token
-
-
 def _serve_local_asset(root: Path, asset_path: str) -> FileResponse:
-    """按当前工作区的资源根读一张本地图片，越界一律 404。
-
-    uploads/（题目正式配图）与 pending_assets/（中转站暂存配图）共用这一套
-    边界：拒绝绝对路径、``..``、隐藏段与符号链接，扩展名只认图片。
-    """
     resolved = root.resolve()
     relative = PurePosixPath(asset_path.replace("\\", "/"))
     if (
         not relative.parts
         or relative.is_absolute()
         or ".." in relative.parts
-        or relative.parts[0].startswith(".")
-    ):
+        or relative.parts[0].startswith(".") ):
         raise HTTPException(status_code=404, detail="资源路径非法")
     target = resolved.joinpath(*relative.parts)
     if target.is_symlink():
@@ -63,8 +50,7 @@ def _serve_local_asset(root: Path, asset_path: str) -> FileResponse:
         ".png": "image/png",
         ".webp": "image/webp",
         ".svg": "image/svg+xml",
-        ".gif": "image/gif",
-    }
+        ".gif": "image/gif", }
     media_type = media_types.get(target.suffix.lower())
     if media_type is None or not target.is_file():
         raise HTTPException(status_code=404, detail="资源不存在")
@@ -73,49 +59,99 @@ def _serve_local_asset(root: Path, asset_path: str) -> FileResponse:
         media_type=media_type,
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "public, max-age=86400",
-        },
-    )
-
-
-# 宿主壳（HTML/JS/CSS）一律禁止落缓存。只写 no-cache 不够：Chrome 的软刷新
-# （F5）会把 no-cache 的响应从内存缓存里直接复用，旧 stage.js 就会让页签关闭叉
-# 消失，只有 Ctrl+F5 才恢复；no-store + must-revalidate 才能保证每次刷新都取最新代码。
+            "Cache-Control": "public, max-age=86400", }, )
 NO_CACHE_HEADERS = {
     "Cache-Control": "no-cache, no-store, must-revalidate",
     "Pragma": "no-cache",
-    "Expires": "0",
-}
-
-
+    "Expires": "0", }
+_IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+_REVALIDATE_HEADERS = {"Cache-Control": "no-cache, must-revalidate"}
+_ASSET_CACHE: dict[str, tuple[int, int, bytes, str, str]] = {}
+_PAGE_CACHE: dict[str, tuple[int, int, bytes, list, float, bytes]] = {}
+_RENDER_TTL_SECONDS = 0.75
+_ASSET_LOCK = threading.Lock()
+_STATIC_REF_RE = re.compile(
+    r"(/static/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:js|css))(?:\?[^\"'\s>]*)?")
+def _asset_entry(path: Path) -> tuple[bytes, str, str]:
+    key = str(path)
+    stat = path.stat()
+    with _ASSET_LOCK:
+        hit = _ASSET_CACHE.get(key)
+        if hit and hit[0] == stat.st_mtime_ns and hit[1] == stat.st_size:
+            return hit[2], hit[3], hit[4]
+    data = path.read_bytes()
+    digest = hashlib.sha1(data).hexdigest()[:12]
+    media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if media.startswith("text/") or media in ("application/javascript", "application/json"):
+        media += "; charset=utf-8"
+    with _ASSET_LOCK:
+        _ASSET_CACHE[key] = (stat.st_mtime_ns, stat.st_size, data, digest, media)
+    return data, digest, media
+def _render_page(name: str) -> bytes:
+    page = settings.static_dir / name
+    stat = page.stat()
+    now = time.monotonic()
+    with _ASSET_LOCK:
+        hit = _PAGE_CACHE.get(name)
+    if hit and hit[0] == stat.st_mtime_ns and hit[1] == stat.st_size:
+        if now < hit[4]:
+            return hit[5]
+        raw, refs = hit[2], hit[3]
+    else:
+        raw = page.read_bytes()
+        refs = sorted(set(_STATIC_REF_RE.findall(raw.decode("utf-8"))))
+    versions: dict[str, str] = {}
+    for ref in refs:
+        candidate = settings.static_dir / ref[len("/static/"):]
+        if candidate.is_file():
+            versions[ref] = _asset_entry(candidate)[1]
+    text = raw.decode("utf-8")
+    text = _STATIC_REF_RE.sub(
+        lambda m: m.group(1) + ("?v=" + versions[m.group(1)] if m.group(1) in versions else ""),
+        text, )
+    rendered = text.encode("utf-8")
+    with _ASSET_LOCK:
+        _PAGE_CACHE[name] = (stat.st_mtime_ns, stat.st_size, raw, refs,
+                             now + _RENDER_TTL_SECONDS, rendered)
+    return rendered
+def _page_response(name: str) -> Response:
+    return Response(_render_page(name), media_type="text/html; charset=utf-8",
+                    headers=NO_CACHE_HEADERS)
 class RevalidatingStaticFiles(StaticFiles):
-    """静态资源一律禁止浏览器缓存（no-store + must-revalidate）。
-
-    Starlette 的 StaticFiles 默认不带 Cache-Control，浏览器按 Last-Modified
-    猜一个启发式保鲜期，旧版脚本会在缓存里活很久；加 no-cache 后普通刷新仍可能
-    命中内存缓存。本站是 127.0.0.1 本地服务，每次都回源的成本可以忽略，
-    换来「刷新即最新」，也杜绝「F5 丢功能、Ctrl+F5 才正常」这类假 bug。
-    """
-
     async def get_response(self, path, scope):
-        response = await super().get_response(path, scope)
-        if response.status_code in (200, 304):
-            for name, value in NO_CACHE_HEADERS.items():
-                response.headers[name] = value
-        return response
-
-# 走 uvicorn 自己的 logger：应用自建 logger 在没有 handler 时，INFO 记录会被
-# logging.lastResort 直接丢掉（它只兜 WARNING+），更新记录就真的「静默」不见了。
+        if scope.get("method") not in ("GET", "HEAD"):
+            return await super().get_response(path, scope)
+        full, stat_result = self.lookup_path(path)
+        if not full or stat_result is None or not Path(full).is_file():
+            return await super().get_response(path, scope)
+        target = Path(full)
+        data, digest, media = _asset_entry(target)
+        query = scope.get("query_string", b"").decode("latin-1")
+        match = re.search(r"(?:^|&)v=([^&]*)", query)
+        version = match.group(1) if match else ""
+        etag = '"' + digest + '"'
+        headers = {"ETag": etag, "X-Content-Type-Options": "nosniff"}
+        incoming = b""
+        for key, value in scope.get("headers") or []:
+            if key.lower() == b"if-none-match":
+                incoming = value
+                break
+        match_etag = bool(incoming) and etag.encode("latin-1") in [
+            item.strip() for item in incoming.split(b",")]
+        if version == digest:
+            headers.update(_IMMUTABLE_HEADERS)
+            if match_etag:
+                return Response(status_code=304, headers=headers)
+        elif version:
+            headers.update(NO_CACHE_HEADERS)
+        else:
+            headers.update(_REVALIDATE_HEADERS)
+            if match_etag:
+                return Response(status_code=304, headers=headers)
+        body = b"" if scope.get("method") == "HEAD" else data
+        return Response(content=body, media_type=media, headers=headers)
 logger = logging.getLogger("uvicorn.error")
-
-
 def _resume_plugin_updates() -> None:
-    """重启续更：把上一轮用户亲手点选、因底座重启没更完的插件补齐。
-
-    **只消费 ``data/update_state.toml`` 与本机已下载的包，不出网**（AGENTS §2
-    出网铁律的续更例外）。放在守护线程里跑：补齐失败绝不能挡住启动，
-    用户打开设置页还能再点一次。
-    """
     try:
         outcome = plugin_update.resume_pending()
     except Exception:  # noqa: BLE001 - 续更是增强能力，任何异常都不许拖垮底座
@@ -128,14 +164,7 @@ def _resume_plugin_updates() -> None:
                     row.get("from") or "?", row.get("to"), len(row.get("preserved") or []))
     for row in outcome.get("failed") or []:
         logger.warning("续更失败：%s（%s）", row.get("id"), row.get("reason"))
-
-
 def _log_plugin_dependency_problems() -> None:
-    """启动时点名缺依赖的插件（PLUGIN_SPEC §1.8）。
-
-    发现流程已把它们置为 enabled=false，这里只是让老师在控制台也看得见原因；
-    自检失败只记日志，绝不因为一个坏插件拖垮底座启动。
-    """
     try:
         report = discover_plugins()
     except Exception:  # noqa: BLE001 - 自检是增强能力，不允许挡住启动
@@ -143,18 +172,12 @@ def _log_plugin_dependency_problems() -> None:
         return
     for row in report.get("dependency_blocked") or []:
         logger.warning("插件依赖不满足：%s", row.get("reason") or row.get("id"))
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # 军令 #34：先装载工作区指针、生成工作区数据目录（banks/ 与状态文件，
-    # 不建 plugins/）；插件代码全局一份，路径由 config.plugins_dir() 统一解析。
     workspace_bootstrap.bootstrap()
     init_db()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     _log_plugin_dependency_problems()
-    # v0.8.0：不再首启自动安装示例题库插件（demo-bank 属历史包袱）；
-    # 插件一律由用户在「设置 → 插件管理与控制」里亲手装。
     threading.Thread(target=_resume_plugin_updates, name="jzo-update-resume", daemon=True).start()
     runtime = getattr(app.state, "backend_runtime", None)
     if runtime is not None:
@@ -163,13 +186,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if runtime is not None:
-            # 插件后端自行收口（本地 MinerU 子进程归录题插件停）。
             await runtime.stop_all()
-
-
 def create_app() -> FastAPI:
-    # 插件后端上下文要按当前工作区解析数据目录；bootstrap 晚于 create_app 执行，
-    # 这里先装载一次指针（幂等，bootstrap 会再读一遍）。
     load_current_workspace()
     app = FastAPI(
         title="Jiuzhang Operator",
@@ -178,9 +196,7 @@ def create_app() -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
-        lifespan=lifespan,
-    )
-
+        lifespan=lifespan, )
     app.include_router(health_router)
     app.include_router(plugins_router)
     app.include_router(workspaces_router)
@@ -189,135 +205,66 @@ def create_app() -> FastAPI:
     app.include_router(host_router)
     app.include_router(ai_router)
     app.include_router(lecture_sessions_router)
-
-    # 通用后端插件：按清单装载并立即挂路由；真正建库/起服务在 lifespan.start_all。
     app.state.backend_runtime = load_backends(app)
-
     @app.get("/static/uploads/{asset_path:path}", include_in_schema=False)
     async def read_upload(asset_path: str) -> FileResponse:
-        """题目配图：只读当前工作区 uploads/，拒绝穿越、符号链接与非图片扩展名。
-
-        不能直接 mount 一个固定目录：工作区切换后上传根会变，路由必须按请求
-        当时的 ``settings.uploads_dir`` 解析（见 PLUGIN_SPEC §3.1）。
-        """
         return _serve_local_asset(settings.uploads_dir, asset_path)
-
     @app.get("/static/pending/{asset_path:path}", include_in_schema=False)
     async def read_pending_asset(asset_path: str) -> FileResponse:
-        """中转站配图：只读当前工作区 pending_assets/，边界与 uploads 那条一模一样。
-
-        池子里的题配图不进 uploads/，这条路由就是它在审核界面的唯一出口。
-        """
         return _serve_local_asset(settings.pending_assets_dir, asset_path)
-
     @app.get("/static/pool/{asset_path:path}", include_in_schema=False)
     async def read_pool_asset(asset_path: str) -> FileResponse:
-        """重题池成品图：只读当前工作区 pool_assets/，边界与 pending 那条一模一样。
-
-        池里这条的图是抽走时复制出来的**独立一份**，批次消失、原文件副本被清掉
-        都跟它无关（军令 #32 · 判据 4.2/4.7）。
-        """
         return _serve_local_asset(settings.pool_assets_dir, asset_path)
-
     app.mount("/static", RevalidatingStaticFiles(directory=settings.static_dir), name="static")
-
     @app.get("/sw.js", include_in_schema=False)
     async def read_service_worker() -> FileResponse:
-        """根作用域 Service Worker，供浏览器识别「安装为应用」。
-
-        只做网络透传、不缓存，避免旧页面被 SW 锁死；放在根路径是为了让
-        scope 覆盖整站，而不是被 /static/ 限制住。
-        """
         return FileResponse(
             settings.static_dir / "sw.js",
             media_type="application/javascript; charset=utf-8",
             headers={
                 **NO_CACHE_HEADERS,
-                "Service-Worker-Allowed": "/",
-            },
-        )
-
+                "Service-Worker-Allowed": "/", }, )
     @app.get(pwa.MANIFEST_PATH, include_in_schema=False)
     async def read_web_manifest() -> JSONResponse:
-        """PWA 清单：Web 标准强制 JSON，内容由 dataclass 生成，磁盘上不留 .json 文件。"""
         return JSONResponse(
             content=pwa.MANIFEST.as_dict(),
             media_type=pwa.MANIFEST_MEDIA_TYPE,
-            headers=NO_CACHE_HEADERS,
-        )
-
+            headers=NO_CACHE_HEADERS, )
     @app.get("/", include_in_schema=False)
-    async def read_root() -> FileResponse:
-        """根路径直达工作台（10.24 军令任务 1）：用户打开浏览器就该看到能干活的地方，
-        底座介绍页移挂 /about，不丢失。"""
-        return FileResponse(settings.static_dir / "workspace.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_root() -> Response:
+        return _page_response("workspace.html")
     @app.get("/workspace", include_in_schema=False)
-    async def read_workspace_page() -> FileResponse:
-        return FileResponse(settings.static_dir / "workspace.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_workspace_page() -> Response:
+        return _page_response("workspace.html")
     @app.get("/e", include_in_schema=False)
-    async def read_workbench_entry() -> FileResponse:
-        """教师唯一标准入口：``/e`` 直达工作台主页面（与 ``/`` 同页）。"""
-        return FileResponse(settings.static_dir / "workspace.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_workbench_entry() -> Response:
+        return _page_response("workspace.html")
     @app.get("/about", include_in_schema=False)
-    async def read_about_page() -> FileResponse:
-        return FileResponse(settings.static_dir / "index.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_about_page() -> Response:
+        return _page_response("index.html")
     @app.get("/api/settings", summary="获取系统设置与令牌")
     async def get_settings() -> dict[str, str]:
-        """返回当前有效的写操作令牌（一次性，用后即焚）与当前工作区 id。
-
-        ``workspace_id`` 给宿主壳的草稿箱分箱用：草稿按区分槽位，
-        切库重启后 A 区没录完的题不会串进 B 区（插件拿不到令牌，也拿不到这个 id 的写权）。
-        """
         return {"local_token": local_write_token(), "workspace_id": current_workspace_id()}
-
     @app.get("/plugins", include_in_schema=False)
-    async def read_plugins_page() -> FileResponse:
-        return FileResponse(settings.static_dir / "plugins.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_plugins_page() -> Response:
+        return _page_response("plugins.html")
     @app.get("/settings", include_in_schema=False)
-    async def read_settings_page() -> FileResponse:
-        """低频操作统一收口：在线索引、手动安装 zip、底座信息。
-
-        工作台左栏只留入口与已装插件，齿轮入口直达这里（v0.5.4）。
-        """
-        return FileResponse(settings.static_dir / "settings.html",
-                            headers=NO_CACHE_HEADERS)
-
+    async def read_settings_page() -> Response:
+        return _page_response("settings.html")
     @app.get("/plugins/index-example", include_in_schema=False)
     async def read_example_index() -> FileResponse:
-        """本机自带的示例索引，供「先试一次」按钮用同源地址走通流程。
-
-        它不是内置插件市场：底座不会自动读它，也只有用户点了按钮才会访问。
-        """
         return FileResponse(
             settings.project_root / "examples" / "plugins-index.example.toml",
-            media_type="application/toml; charset=utf-8",
-        )
-
+            media_type="application/toml; charset=utf-8", )
     @app.get("/spec/question", include_in_schema=False)
     async def read_question_contract() -> FileResponse:
         return FileResponse(
             settings.docs_dir / "QUESTION_CONTRACT.md",
-            media_type="text/markdown; charset=utf-8",
-        )
-
+            media_type="text/markdown; charset=utf-8", )
     @app.get("/spec/plugin", include_in_schema=False)
     async def read_plugin_spec() -> FileResponse:
         return FileResponse(
             settings.docs_dir / "PLUGIN_SPEC.md",
-            media_type="text/markdown; charset=utf-8",
-        )
-
+            media_type="text/markdown; charset=utf-8", )
     return app
-
-
 app = create_app()

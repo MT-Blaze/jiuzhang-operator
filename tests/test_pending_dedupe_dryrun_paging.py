@@ -132,7 +132,7 @@ class DryRunPagingTest(unittest.TestCase):
                    for index in range(1, 15)])
         saved = self.service.save_draft([{"question": document} for document in pool])
         batch_id = saved["batch_id"]
-        self._wait_scan(batch_id)
+        # 2026-12-15 起录题阶段已取消后台初查线程，这里没有初查要等，直接验 dry-run 分页。
 
         calls: list[tuple[str, int]] = []
         real_page = dedupe.bankscan.bank_row_page

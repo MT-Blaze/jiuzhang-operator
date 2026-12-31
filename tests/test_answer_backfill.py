@@ -95,7 +95,8 @@ class DetailedBlockTest(unittest.TestCase):
 
     def test_block_without_markers_has_no_solution(self) -> None:
         entry = solutions.parse("1．只有题干")[1]
-        self.assertEqual(entry.answer, "")
+        # 速查表先扫：单行「1．文字」按填空答案收（answer_only），不会冒充解析。
+        self.assertEqual(entry.answer, "只有题干")
         self.assertEqual(entry.solution, "")
 
     def test_fraction_fragment_stays_inside_its_question(self) -> None:
@@ -109,6 +110,27 @@ class DetailedBlockTest(unittest.TestCase):
     def test_multiselect_prefix_is_a_block_head(self) -> None:
         entry = solutions.parse("（多选）9．（5 分）题干\n【答案】BCD\n【分析】x")[9]
         self.assertEqual(entry.answer, "BCD")
+
+    def test_numbered_answer_head_blocks_are_parsed(self) -> None:
+        """B-225：学科网/PDF 答案页「【N 题答案】」+ 下一行【答案】须按题号归位。"""
+        text = (
+            "【1 题答案】\n【答案】B\n"
+            "【2 题答案】\n【答案】C\n"
+            "二、多选题\n"
+            "【3 题答案】\n【答案】AB\n"
+            "【4 题答案】\n【解析】因为 x=1\n【答案】D\n"
+            "四、解答题\n"
+            "【5 题答案】\n【答案】（1）过程一\n（2）过程二. 【6 题答案】\n"
+            "【答案】证明见解析\n")
+        entries = solutions.parse(text)
+        self.assertEqual(entries[1].answer, "B")
+        self.assertEqual(entries[2].answer, "C")
+        self.assertEqual(entries[3].answer, "AB")
+        self.assertEqual(entries[4].answer, "D")
+        self.assertIn("因为 x=1", entries[4].solution)
+        self.assertIn("过程一", entries[5].answer)
+        self.assertIn("过程二", entries[5].answer)
+        self.assertEqual(entries[6].answer, "证明见解析")
 
     def test_block_answer_beats_quick_table_with_conflict(self) -> None:
         conflicts: list[str] = []
@@ -197,7 +219,9 @@ class ChineseBetweenDisplaysTest(unittest.TestCase):
         self.assertIn("时取等号", solution)
         self.assertIn("$a = b$", solution)
         self.assertNotIn("$$a = b$$", solution)
-        self.assertEqual(solution.count("$$"), 2, solution)
+        # 块级 $$ 统一收敛为行内 $，不再外露双美元定界符。
+        self.assertNotIn("$$", solution)
+        self.assertIn("(a - b) ^ {2} (a + b)", solution)
 
 
 class ApplyEntryTest(unittest.TestCase):
@@ -355,6 +379,23 @@ class BuildDocumentsTest(unittest.TestCase):
         self.assertTrue(any("第 4 题" in note and "没有对应题目" in note
                             for note in warnings))
 
+
+class HtmlTableSolutionTest(unittest.TestCase):
+    """B-232 第 18 题回归：HTML 表格解析先转 tabular 再过清洗/门禁，不能丢解析。"""
+
+    def test_html_table_solution_is_kept_as_tabular(self) -> None:
+        document = {"type": "solution", "stem": "题干", "answer": None, "solution": ""}
+        table = ("<table><tr><td>X</td><td>0</td><td>1</td></tr>"
+                 "<tr><td>P</td><td> $\\frac{1}{2}$ </td><td> $\\frac{1}{2}$ </td></tr></table>")
+        entry = solutions.AnswerEntry(
+            18, "见解析", "所以分布列为：\n\n" + table + "\n\n所以 $E(X)=1$。", "solution", True)
+        warnings: list[str] = []
+        intake_text.apply_entry(document, entry, warnings)
+        solution = str(document.get("solution") or "")
+        self.assertIn("\\begin{tabular}", solution, warnings)
+        self.assertIn("\\end{tabular}", solution)
+        self.assertNotIn("<table", solution)
+        self.assertFalse(any("未回填" in note for note in warnings), warnings)
 
 class SplitWithTailTest(unittest.TestCase):
     """split_with_tail：tail 完整，blocks 与旧 split_markdown 逐字节一致。"""

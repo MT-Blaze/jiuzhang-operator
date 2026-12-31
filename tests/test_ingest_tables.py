@@ -225,6 +225,32 @@ class MarkdownTableTest(unittest.TestCase):
         once = tables.convert_markdown_tables(MARKDOWN)
         self.assertEqual(tables.convert_markdown_tables(once), once)
 
+    def test_collapsed_single_line_table_becomes_tabular(self) -> None:
+        # B-191 第 18 题「附：临界值表」形状：三行被并成一行，行间只剩 ||。
+        collapsed = MARKDOWN.replace("\n", "")
+        self.assertIn("||", collapsed)
+        out = tables.convert_markdown_tables(collapsed)
+        self.assertNotIn("| ---", out)
+        self.assertIn(r"\begin{tabular}{|c|c|}", out)
+        self.assertIn("分组 & 频数 $f_i$", out)
+        self.assertIn("$[0,10)$ & 12", out)
+        self.assertIn("合计 & 30", out)
+        self.assertEqual(out.count(r"\\ \hline"), 3)
+
+    def test_b191_alpha_table_collapsed_becomes_tabular(self) -> None:
+        text = ("附：\n\n| $\\alpha$ | 0.10 | 0.05 | 0.010 | 0.005 | 0.001 |"
+                "| --- | --- | --- | --- | --- | --- |"
+                "| $x_\\alpha$ | 2.706 | 3.841 | 6.635 | 7.879 | 10.828 |")
+        out = tables.convert_markdown_tables(text)
+        self.assertIn(r"\begin{tabular}{|c|c|c|c|c|c|}", out)
+        self.assertIn("$\\alpha$ & 0.10", out)
+        self.assertIn("$x_\\alpha$ & 2.706", out)
+        self.assertNotIn("| ---", out)
+
+    def test_double_pipe_without_separator_is_not_a_table(self) -> None:
+        text = "| a || b |"
+        self.assertEqual(tables.convert_markdown_tables(text), text)
+
     def test_pipe_inside_math_cell_is_not_a_separator(self) -> None:
         out = tables.convert_markdown_tables(
             "| $|x|$ | $y$ |\n| --- | --- |\n| 1 | 2 |")

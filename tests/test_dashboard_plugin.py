@@ -80,7 +80,8 @@ class HostWiringTest(unittest.TestCase):
         self.assertIn('"pending.batch_list"', STAGE)
         self.assertIn('fetchJson("/api/bank/dashboard/stats")', STAGE)
         self.assertIn('fetchJson("/api/bank/dashboard/heatmap")', STAGE)
-        self.assertIn('fetchJson("/api/pending/batches")', STAGE)
+        self.assertIn('"/api/pending/batches"', STAGE)
+        self.assertIn('light=1', STAGE)
 
     def test_02_dedupe_entry_wired_to_host_relay(self) -> None:
         self.assertIn('"bank.dedupe_groups"', STAGE)
@@ -155,6 +156,11 @@ class DashboardUiContractTest(unittest.TestCase):
         self.assertIn("system.question_updated", PLUGIN_JS)
         self.assertIn("question.updated", PLUGIN_JS)
         self.assertIn("REFRESH_DEBOUNCE_MS", PLUGIN_JS)
+        refresh = PLUGIN_JS[PLUGIN_JS.index("function scheduleRefresh()"):
+                            PLUGIN_JS.index("var COMMAND_GRADES")]
+        self.assertNotIn("uiDedupe.refresh", refresh,
+                         "事件广播不得自动重扫全库查重；只在用户点【开始查重/重新查重】时扫")
+        self.assertIn("loadAll(false)", refresh)
 
     def test_05_assets_are_cache_busted(self) -> None:
         """index.html 引用一律带 ?v=：浏览器旧缓存不得留下旧右栏。"""
@@ -166,7 +172,7 @@ class DashboardUiContractTest(unittest.TestCase):
 
     def test_06_pending_card_reads_live_pending_pool(self) -> None:
         """待审核卡取中转站实时待审数（pending.batch_list），不再读题库旧迁移标记。"""
-        self.assertIn('call("pending.batch_list")', PLUGIN_JS)
+        self.assertIn('call("pending.batch_list", { light: true, summary: true })', PLUGIN_JS)
         self.assertIn("pending_count", PLUGIN_JS)
         self.assertIn("system.pending_updated", PLUGIN_JS)
         self.assertIn("system.pending_updated", PLUGIN_TOML)
@@ -193,7 +199,7 @@ class HeatmapRangeSwitchTest(unittest.TestCase):
         self.assertIn("appendYearGrid", PLUGIN_JS)
         self.assertIn("db-heatmap--week", PLUGIN_CSS)
         self.assertIn("db-heatmap--month", PLUGIN_CSS)
-        self.assertIn("repeat(7, minmax(0, 1fr))", PLUGIN_CSS)
+        self.assertRegex(PLUGIN_CSS, r"repeat\(7,\s*minmax\(0,\s*1fr\)\)")
         self.assertIn(".db-cell-weekday", PLUGIN_CSS)
 
     def test_03_switch_slices_locally_without_refetch(self) -> None:

@@ -7,10 +7,32 @@ Third-party / reference-project reuse
 Per the 2026-12-24 owner decision recorded in docs/AGENTS.md §1, this repository
 allows adapting code and styles from JudgePeach/math-question-bank (AGPL-3.0-only)
 with attribution. The reuse in this release is concentrated in the sibling plugin
-repository's org.jiuzhang.paper-gen plugin; see:
+repository's org.jiuzhang.paper-gen and org.jiuzhang.editor plugins; see:
 
   ../jiuzhang-plugins/NOTICE
   docs/reference/paper-gen-adaptation.md
+  docs/reference/ingest-adaptation.md
+  docs/reference/mcp-assistant-adaptation.md
+
+The MCP assistant reuse (2026-12-30) adapts the reference project's stdio
+JSON-RPC transport, tool registry/tests, local client config writer and
+workspace/preview-commit ideas into scripts/jiuzhang_mcp.py plus the sibling
+plugin org.jiuzhang.editor/backend/assistant_mcp/*.py (AGPL-3.0-only, modified);
+see docs/reference/mcp-assistant-adaptation.md.
+
+The org.jiuzhang.editor ingestion reuse (2026-12-26) covers the cloud AI whole-paper
+recognition chain (import_prompts.py EXAM_SYSTEM/DISCIPLINE_RULES -> vision_prompts.py)
+and the MinerU whole-markdown parse/post-process chain (prompts.py, parsing_pipeline.py,
+figure_repair.py -> ingest/reference/{pdf_prompts,parsing_pipeline,parsing_structures,
+figure_common,figure_layout,figure_geo,figure_repair,output_fidelity,
+image_references,answer_layer,pdf_review_plan,pdf_transcript_alignment,
+pdf_table_evidence}.py, whole_parse.py); shared content rules
+(fraction_style/latex_preflight/latex_rules/latex_diagnostics, and stage-3
+math_markdown/latex_normalize storage entry) live in jzo_plugin_sdk/content and
+app/core/content. Stage 3 (2026-12-27) also ports the normalize_for_storage entry
+order and math_markdown.normalize_fillin_macro from the reference project
+(AGPL-3.0-only, modified); see docs/reference/gate-convergence.md. Each adapted
+file carries the header "源自 JudgePeach/math-question-bank，AGPL-3.0-only，已修改".
 
 The operator host itself adds only small generic glue for that plugin:
   - static/js/stage_relay_paper.js (paper.* relay / host-side download)

@@ -604,7 +604,7 @@ class RouterWholeTest(unittest.IsolatedAsyncioTestCase):
 
 
 class PdfTextFallbackTest(unittest.TestCase):
-    """PDF 文本层兜底：带前缀版面文件名、父级 bbox 继承、缺题/缺选项补回源文。"""
+    """PDF 文本层兜底：带前缀版面文件名、父级 bbox 继承、缺题/缺选项/缺答案补回源文。"""
 
     def test_prefixed_layout_files_are_recognized(self) -> None:
         self.assertTrue(mineru_download._is_layout_file("out/abc_content_list.json"))
@@ -672,6 +672,30 @@ class PdfTextFallbackTest(unittest.TestCase):
         q10 = next(text for number, text, _kind in parsed2 if number == 10)
         self.assertIn("用简单随机抽样", q10)
 
+    def test_b225_answer_section_is_read_from_pdf_text_layer(self) -> None:
+        """B-225：MinerU 漏掉答案页前几题时，从 PDF 文本层答案区按题号补答案。"""
+        fake_pages = [
+            {"lines": [{"text": "1. 题干一 A.1 B.2 C.3 D.4", "top": 800, "left": 100}]},
+            {"lines": [
+                {"text": "第 2 页 共 2 页", "top": 900, "left": 100},
+                {"text": "【1 题答案】", "top": 800, "left": 100},
+                {"text": "【答案】B", "top": 780, "left": 100},
+                {"text": "【2 题答案】", "top": 760, "left": 100},
+                {"text": "【答案】C", "top": 740, "left": 100},
+            ]},
+        ]
+        data = b"%PDF" + b"0" * 2048
+        with mock.patch.object(pdf_question_text.page_pdf, "pdf_page_lines",
+                               return_value=fake_pages):
+            section = pdf_question_text.answer_section_from_pdf(data)
+        self.assertEqual(section.splitlines(), [
+            "【1 题答案】", "【答案】B", "【2 题答案】", "【答案】C"])
+        markdown = "1. 题干一\n2. 题干二\n【1 题答案】\n【答案】B\n"
+        parsed, tail = mineru_whole.split_with_tail_kinds(markdown)
+        self.assertEqual([number for number, _text, _kind in parsed], [1, 2])
+        self.assertTrue(tail.strip().startswith("【1 题答案】"))
+        self.assertNotIn("题干二", tail)
+
     def test_b105_q2_options_are_appended_from_pdf_text(self) -> None:
         markdown = (
             "## 一、选择题\n\n"
@@ -713,25 +737,23 @@ class WholeUpsertTest(unittest.IsolatedAsyncioTestCase):
             saved.append((item, document))
             return True
 
-        async def fake_call(binding, system, user, spot, semaphore):
-            if spot.startswith("知识点"):
-                import json as _json
-                payload = _json.loads(user.split("\n", 1)[1])
-                return _extraction_result({}, _json.dumps({"questions": []}))
+        async def fake_call(_binding, _system, _user, **_kwargs):
+            import json as _json
             rows = []
             for number in (1, 2, 3):
                 rows.append({
-                    "question_no": number, "type": "single_choice",
-                    "stem": "题干%s 已知 $x=%d$ （ ）" % (["一", "二", "三"][number - 1], number),
-                    "options": [{"key": "A", "content": "1"},
-                                {"key": "B", "content": "2"},
-                                {"key": "C", "content": "3"},
-                                {"key": "D", "content": "4"}],
-                    "answer": "A", "answer_keys": ["A"], "solution": "",
-                    "difficulty": "L2", "module_code": "set_logic"})
-            wanted = _parse_numbers(user) or [1, 2, 3]
-            return _extraction_result({row["question_no"]: row
-                                       for row in rows if row["question_no"] in wanted})
+                    "content": ("题干%s 已知 $x=%d$ （ ） "
+                                "A.1 B.2 C.3 D.4" % (["一", "二", "三"][number - 1], number)),
+                    "answer_markdown": "[EXTRACTED_ORIGINAL]【答案】A",
+                    "question_type": "single_choice",
+                    "paper_question_no": str(number),
+                    "difficulty": "L2", "source": "测试卷",
+                    "referenced_images": [],
+                })
+            return {"content": _json.dumps({"questions": rows}, ensure_ascii=False),
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+                    "cache": {"hit_tokens": 0, "miss_tokens": 1000},
+                    "finish_reason": "stop", "model": "mock"}
 
         from unittest import mock as _mock
 
@@ -740,21 +762,21 @@ class WholeUpsertTest(unittest.IsolatedAsyncioTestCase):
         with _mock.patch.object(mineru_extract, "extract_batch",
                                 return_value=[{"ok": True, "markdown": markdown}]), \
                 _mock.patch.object(mineru_whole.ai_backfill, "mode", return_value="ai"), \
-                _mock.patch.object(mineru_whole.ai_backfill, "catalog_data",
-                                   return_value={"modules": [], "knowledge_points": []}), \
-                _mock.patch.object(mineru_whole.ai_backfill, "_resolve_binding",
+                _mock.patch.object(mineru_whole.whole_parse, "catalog_data",
+                                   return_value={"modules": [], "difficulties": []}), \
+                _mock.patch.object(mineru_whole.whole_parse, "_resolve_binding",
                                    return_value=SimpleNamespace(api_key="k", base_url="https://ai.test/v1",
                                                                 model="mock", name="Mock",
                                                                 reasoning_effort="", task="solve",
                                                                 is_configured=True)), \
-                _mock.patch.object(mineru_whole.ai_backfill, "_call_model", side_effect=fake_call), \
+                _mock.patch.object(mineru_whole.whole_parse, "_call_model", side_effect=fake_call), \
                 _mock.patch.object(recognize_shared, "save_back", side_effect=save), \
                 _mock.patch.object(mineru_whole, "region_anchors", return_value={}), \
                 _mock.patch.object(batches, "resequence_by_question_no", return_value=[]):
             result = await mineru_whole._run_whole(
                 "B-UP", items, [0, 1], binding, route, None,
                 {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
-        self.assertTrue(result["ok"])
+        self.assertTrue(result["ok"], result)
         self.assertEqual(result["persisted"], 3)
         self.assertEqual(route["persisted_questions"], 3)
         self.assertEqual(route["mineru_questions"], 3)
@@ -766,6 +788,159 @@ class WholeUpsertTest(unittest.IsolatedAsyncioTestCase):
                      if str((doc.get("source") or {}).get("question_no")) == "3")
         self.assertNotIn("id", third, "库里没有第 3 题：按新行补建")
         self.assertEqual(third["page_no"], 1)
+
+    async def test_pdf_answer_section_fills_ai_empty_answers(self) -> None:
+        """B-225：AI 整卷答案为空时，用 PDF 文本层答案区兜底补齐，且记失败账前已回填。"""
+        route: dict = {}
+        items = [_item(1), _item(2)]
+        markdown = (
+            "## 一、选择题\n\n"
+            "1. 题干一 已知 $x=1$ （ ）A.1 B.2 C.3 D.4\n\n"
+            "2. 题干二 已知 $x=2$ （ ）A.1 B.2 C.3 D.4\n")
+        saved: list[dict] = []
+
+        def save(item, document, _batch_id, _origin, _failure=None, **_kwargs):
+            saved.append(document)
+            return True
+
+        async def fake_call(_binding, _system, _user, **_kwargs):
+            import json as _json
+            rows = []
+            for number in (1, 2):
+                rows.append({
+                    "content": ("题干%s 已知 $x=%d$ （ ） "
+                                "A.1 B.2 C.3 D.4" % (
+                                    ["一", "二"][number - 1], number)),
+                    "answer_markdown": "",
+                    "question_type": "single_choice",
+                    "paper_question_no": str(number),
+                    "difficulty": "L2", "source": "测试卷",
+                    "referenced_images": [],
+                })
+            return {"content": _json.dumps({"questions": rows}, ensure_ascii=False),
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+                    "cache": {"hit_tokens": 0, "miss_tokens": 1000},
+                    "finish_reason": "stop", "model": "mock"}
+
+        binding = SimpleNamespace(base_url="https://mineru.test", api_key="k",
+                                  model="mineru")
+        pdf_answers = "【1 题答案】\n【答案】B\n【2 题答案】\n【答案】C\n"
+        with mock.patch.object(mineru_extract, "extract_batch",
+                               return_value=[{"ok": True, "markdown": markdown}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode", return_value="ai"), \
+                mock.patch.object(pdf_question_text, "answer_section_from_pdf",
+                                  return_value=pdf_answers), \
+                mock.patch.object(mineru_whole.whole_parse, "catalog_data",
+                                  return_value={"modules": [], "difficulties": []}), \
+                mock.patch.object(mineru_whole.whole_parse, "_resolve_binding",
+                                  return_value=SimpleNamespace(
+                                      api_key="k", base_url="https://ai.test/v1",
+                                      model="mock", name="Mock", reasoning_effort="",
+                                      task="solve", is_configured=True)), \
+                mock.patch.object(mineru_whole.whole_parse, "_call_model",
+                                  side_effect=fake_call), \
+                mock.patch.object(recognize_shared, "save_back", side_effect=save), \
+                mock.patch.object(mineru_whole, "region_anchors", return_value={}), \
+                mock.patch.object(batches, "resequence_by_question_no", return_value=[]):
+            result = await mineru_whole._run_whole(
+                "B-PDF", items, [0, 1], binding, route, None,
+                {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(route.get("pdf_text_answers"), [1, 2])
+        by_no = {str((doc.get("source") or {}).get("question_no")): doc
+                 for doc in saved}
+        self.assertEqual((by_no["1"].get("answer") or {}).get("choice_keys"), ["B"])
+        self.assertEqual((by_no["2"].get("answer") or {}).get("choice_keys"), ["C"])
+        self.assertFalse([
+            item for item in (route.get("failures") or [])
+            if item.get("code") == "whole_answer_missing"])
+
+
+class WholePageVerifyTest(unittest.IsolatedAsyncioTestCase):
+    """MinerU 整卷回填落池前对照原页整页图做视觉复核：回执先于落池写入。"""
+
+    MARKDOWN = "1. 求 $x+1=2$ 的解。\n"
+
+    def _doc(self, block: str, number: int, _section: str = "", **_kwargs):
+        return ({
+            "type": "solution", "stem": block,
+            "extensions": {"org.jiuzhang.editor": {"source_evidence": {
+                "source_page": 1, "source_start": 0, "source_end": 16}}},
+        }, {}, {})
+
+    async def _run(self, replies, *, configured: bool = True):
+        from app.core.ingest.recognize import page_verify
+
+        route: dict = {}
+        saved: list[dict] = []
+
+        def save(_item, document, _batch_id, _origin, _failure=None, **_kwargs):
+            saved.append(document)
+            return True
+
+        class FakeProvider:
+            def __init__(self):
+                self.calls = []
+
+            async def chat_completion(self, **kwargs):
+                self.calls.append(kwargs)
+                reply = replies.pop(0) if replies else {"verdict": "uncertain"}
+                return {"content": __import__("json").dumps(reply, ensure_ascii=False)}
+
+        fake = FakeProvider()
+        binding = SimpleNamespace(is_configured=configured, api_key="k",
+                                  base_url="http://x", model="m", name="测试")
+        with mock.patch.object(mineru_extract, "extract_batch",
+                               return_value=[{"ok": True, "markdown": self.MARKDOWN}]), \
+                mock.patch.object(mineru_whole.ai_backfill, "mode", return_value="rule"), \
+                mock.patch.object(mineru_whole, "document_of_with_images",
+                                  side_effect=self._doc), \
+                mock.patch.object(mineru_whole, "region_anchors", return_value={}), \
+                mock.patch.object(mineru_whole, "_page_entries_for_verify",
+                                  return_value=[{"page": 1, "name": "p1.png",
+                                                 "uri": "/static/pending/p1.png"}]), \
+                mock.patch.object(mineru_whole, "_ocr_binding", return_value=binding), \
+                mock.patch.object(page_verify, "_page_data_url",
+                                  return_value="data:image/png;base64,AA=="), \
+                mock.patch.object(page_verify, "OpenAICompatibleProvider",
+                                  return_value=fake), \
+                mock.patch.object(recognize_shared, "save_back", side_effect=save):
+            result = await mineru_whole._run_whole(
+                "B-PV", [_item(1)], [0], _binding(), route, None,
+                {"ok": True, "name": "原卷.pdf", "data": b"%PDF", "pages": 1})
+        return result, route, saved, fake
+
+    async def test_verify_pass_writes_vision_receipt(self) -> None:
+        result, route, saved, fake = await self._run(
+            [{"verdict": "pass", "reason": "与原页一致"}])
+        self.assertTrue(result["ok"])
+        self.assertEqual(route["vision_verify"]["pass"], 1)
+        self.assertEqual(len(fake.calls), 1)
+        evidence = saved[0]["extensions"]["org.jiuzhang.editor"]["source_evidence"]
+        self.assertEqual(evidence["verified_by"], "vision")
+        self.assertEqual(evidence["source_page"], 1)
+        self.assertFalse(evidence["stale"])
+        self.assertEqual(evidence["vision_review"]["verdict"], "pass")
+
+    async def test_verify_mismatch_corrected_needs_second_confirm(self) -> None:
+        result, route, saved, fake = await self._run([
+            {"verdict": "mismatch", "reason": "题干漏字",
+             "issues": [{"field": "stem", "corrected": "1. 求 $x+1=3$ 的解。"}]},
+            {"verdict": "pass", "reason": "修正与原页一致"},
+        ])
+        self.assertTrue(result["ok"])
+        self.assertEqual(route["vision_verify"]["corrected"], 1)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertEqual(saved[0]["stem"], "1. 求 $x+1=3$ 的解。")
+        evidence = saved[0]["extensions"]["org.jiuzhang.editor"]["source_evidence"]
+        self.assertEqual(evidence["verified_by"], "vision")
+
+    async def test_unconfigured_ocr_skips_verify_without_blocking_save(self) -> None:
+        result, route, saved, fake = await self._run([], configured=False)
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(len(fake.calls), 0)
+        self.assertNotIn("vision_verify", route)
 
 
 if __name__ == "__main__":

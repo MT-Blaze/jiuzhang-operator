@@ -1,27 +1,11 @@
-"""备份子系统的本机配置：开关、本地目录、WebDAV 凭据。
-
-三条铁律写死在这里：
-- 凭据只落 ``data/workspaces/<id>/backup.toml``，**绝不进备份包**（包里没有钥匙）；
-- 给前端的视图里密码只报「有没有」，绝不回明文；
-- 网盘备份依赖本地备份：用户亲手关掉本地时，网盘必须一起关，绝不允许
-  「无本地文件可传」的空转开关。
-
-路径口径与「哪些文件不许进包」见 ``package/files.py``。
-"""
-
 from __future__ import annotations
-
 from typing import Any
-
 from app.core import state_store
 from app.core.backup.package.files import (
     backup_settings_path,
     current_workspace_id,
     default_local_dir,
-    validate_local_dir,
-)
-
-
+    validate_local_dir, )
 def default_backup_settings(workspace_id: str | None = None) -> dict[str, Any]:
     ws_id = workspace_id or current_workspace_id()
     return {
@@ -32,10 +16,7 @@ def default_backup_settings(workspace_id: str | None = None) -> dict[str, Any]:
         "username": "",
         "password": "",
         "remote_dir": "jiuzhang-backups",
-        "last_upload": {},
-    }
-
-
+        "last_upload": {}, }
 def load_backup_settings(workspace_id: str | None = None) -> dict[str, Any]:
     ws_id = workspace_id or current_workspace_id()
     defaults = default_backup_settings(ws_id)
@@ -50,8 +31,6 @@ def load_backup_settings(workspace_id: str | None = None) -> dict[str, Any]:
     if not defaults["local_dir"]:
         defaults["local_dir"] = str(default_local_dir(ws_id))
     return defaults
-
-
 def save_backup_settings(values: dict[str, Any], workspace_id: str | None = None) -> dict[str, Any]:
     ws_id = workspace_id or current_workspace_id()
     current = load_backup_settings(ws_id)
@@ -70,28 +49,20 @@ def save_backup_settings(values: dict[str, Any], workspace_id: str | None = None
     if "webdav_enabled" in values:
         current["webdav_enabled"] = bool(values["webdav_enabled"])
     if local_off:
-        # 用户亲手关掉本地备份：网盘一起关，绝不允许「无本地文件可传」的空转开关。
         current["webdav_enabled"] = False
     else:
         current = normalize_toggles(current)
     _write_settings(current, ws_id)
     return current
-
-
 def record_upload_result(result: dict[str, Any], workspace_id: str | None = None) -> dict[str, Any]:
     ws_id = workspace_id or current_workspace_id()
     current = load_backup_settings(ws_id)
     current["last_upload"] = dict(result)
     _write_settings(current, ws_id)
     return current
-
-
 def _write_settings(values: dict[str, Any], ws_id: str) -> None:
     state_store.save(backup_settings_path(ws_id), values)
-
-
 def normalize_toggles(values: dict[str, Any]) -> dict[str, Any]:
-    """网盘备份依赖本地备份；关掉本地时网盘必须一起关。"""
     result = dict(values)
     result["local_enabled"] = bool(result.get("local_enabled"))
     result["webdav_enabled"] = bool(result.get("webdav_enabled"))
@@ -100,10 +71,7 @@ def normalize_toggles(values: dict[str, Any]) -> dict[str, Any]:
     if not result["local_enabled"]:
         result["webdav_enabled"] = False
     return result
-
-
 def public_backup_settings(values: dict[str, Any]) -> dict[str, Any]:
-    """给前端的视图：密码只报「有没有」，绝不回明文。"""
     out = dict(values)
     password = str(out.pop("password", "") or "")
     out["password_set"] = bool(password)

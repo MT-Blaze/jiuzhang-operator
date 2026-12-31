@@ -489,6 +489,14 @@ class SolutionImageTest(unittest.TestCase):
         self.assertIn("由函数的奇偶性", document["solution"])
         self.assertEqual(document["images"], [])
 
+    def test_02b_missing_bytes_report_explicit_warning(self) -> None:
+        document = self._document()
+        warnings: list[str] = []
+        whole_anchor.attach_solution_images(document, {}, warnings=warnings)
+        self.assertTrue(any("解析配图" in note and self.REF in note
+                            for note in warnings), warnings)
+        self.assertNotIn(self.REF, document["solution"])
+
     def test_03_already_addressed_refs_are_not_rewritten(self) -> None:
         document = {"solution": "![](/static/pending/pimg_1.png)与"
                                 "![](asset://img_sol_4_0)",

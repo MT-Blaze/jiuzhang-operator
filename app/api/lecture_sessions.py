@@ -1,30 +1,12 @@
-"""讲题台会话与批注存储（org.jiuzhang.lecture）。
-
-讲题清单、最近会话与手写批注都是当前工作区的配置数据，落在
-``data/workspaces/<id>/lecture_sessions.toml``（底座可写范围只到
-``data/workspaces/<id>/*.toml``）。读接口不带写令牌；写接口是老师在讲题台
-当场落盘，走本机一次性写令牌，形状不合格直接 400。
-
-TOML 写侧不支持「表数组里再嵌表数组」，所以落盘用四张平铺的数组表：
-``[[sessions]]`` / ``[[items]]`` / ``[[annotations]]`` / ``[[strokes]]``，
-每行靠 ``session_key`` / ``annotation_key`` 关联；读接口再装配回前端友好的
-嵌套文档 ``{version, active_key, sessions:[{..., items:[...]}], annotations:[{..., strokes:[...]}]}``。
-"""
-
 from __future__ import annotations
-
 import math
 import re
 from typing import Any
-
 from fastapi import APIRouter, Body, Depends, HTTPException
-
 from app.core import toml_io
 from app.core.config import current_workspace_id, workspace_storage_dir
 from app.core.security import require_write_token
-
 router = APIRouter(tags=["lecture"])
-
 FILENAME = "lecture_sessions.toml"
 MAX_SESSIONS = 20
 MAX_ITEMS = 200
@@ -43,23 +25,17 @@ MAX_NOTE = 500
 MAX_POINT_ID = 80
 MAX_UPDATED_AT = 40
 MAX_COLOR = 16
-
 SOURCES = ("paper", "handout", "bank", "pending", "demo")
 KINDS = ("question", "knowledge")
 QID_RE = re.compile(r"^q_[A-Za-z0-9_-]{1,78}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
-
 SESSION_KEYS = {"key", "title", "source", "source_id", "updated_at", "items"}
 ITEM_KEYS = {"kind", "question_id", "number", "section", "score", "note",
              "point_id", "title", "example_ids"}
 ANNOTATION_KEYS = {"key", "source", "source_id", "item_key", "strokes"}
 STROKE_KEYS = {"color", "width", "erase", "points"}
-
-
 def _path():
     return workspace_storage_dir(current_workspace_id()) / FILENAME
-
-
 def _text(value: Any, limit: int, label: str, *, required: bool = False) -> str:
     if value is None:
         value = ""
@@ -73,8 +49,6 @@ def _text(value: Any, limit: int, label: str, *, required: bool = False) -> str:
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
         raise ValueError(f"{label} 不能包含控制字符")
     return text
-
-
 def _number(value: Any, minimum: float, maximum: float, label: str) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{label} 必须是数字")
@@ -85,22 +59,16 @@ def _number(value: Any, minimum: float, maximum: float, label: str) -> int | flo
     if isinstance(value, int) or float(value).is_integer():
         return int(value)
     return float(value)
-
-
 def _integer(value: Any, minimum: int, maximum: int, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{label} 必须是整数")
     if value < minimum or value > maximum:
         raise ValueError(f"{label} 超出范围 {minimum}–{maximum}")
     return value
-
-
 def _unknown(raw: dict[str, Any], allowed: set[str], label: str) -> None:
     extra = sorted(key for key in raw if key not in allowed)
     if extra:
         raise ValueError(f"{label} 含未知字段：" + "、".join(extra[:6]))
-
-
 def _clean_item(raw: Any, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"第 {index + 1} 个清单项必须是对象")
@@ -125,8 +93,7 @@ def _clean_item(raw: Any, index: int) -> dict[str, Any]:
             "number": _integer(number, 1, 999, f"第 {index + 1} 项 number"),
             "section": section,
             "score": _number(score, 0, 999, f"第 {index + 1} 项 score"),
-            "note": note,
-        }
+            "note": note, }
     title = _text(raw.get("title"), MAX_KNOWLEDGE_TITLE, f"第 {index + 1} 项 title",
                   required=True)
     point_id = _text(raw.get("point_id"), MAX_POINT_ID, f"第 {index + 1} 项 point_id")
@@ -149,10 +116,7 @@ def _clean_item(raw: Any, index: int) -> dict[str, Any]:
         "point_id": point_id,
         "title": title,
         "example_ids": example_ids,
-        "note": note,
-    }
-
-
+        "note": note, }
 def _clean_session(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("会话必须是对象")
@@ -174,10 +138,7 @@ def _clean_session(raw: Any) -> dict[str, Any]:
         "source": source,
         "source_id": source_id,
         "updated_at": updated_at,
-        "items": items,
-    }
-
-
+        "items": items, }
 def _clean_stroke(raw: Any, path: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"{path} 必须是对象")
@@ -204,8 +165,6 @@ def _clean_stroke(raw: Any, path: str) -> dict[str, Any]:
         y = min(1.0, max(0.0, float(point[1])))
         points.append([round(x, 4), round(y, 4)])
     return {"color": color, "width": width, "erase": erase, "points": points}
-
-
 def _clean_annotation(raw: Any, index: int) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"第 {index + 1} 条批注必须是对象")
@@ -233,10 +192,7 @@ def _clean_annotation(raw: Any, index: int) -> dict[str, Any]:
         "source": source,
         "source_id": source_id,
         "item_key": item_key,
-        "strokes": strokes,
-    }
-
-
+        "strokes": strokes, }
 def _clean_document(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("请求体必须是对象")
@@ -269,10 +225,7 @@ def _clean_document(payload: Any) -> dict[str, Any]:
         "version": 1,
         "active_key": active_key,
         "sessions": sessions,
-        "annotations": annotations,
-    }
-
-
+        "annotations": annotations, }
 def _group(rows: Any, field: str) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     if not isinstance(rows, list):
@@ -284,13 +237,10 @@ def _group(rows: Any, field: str) -> dict[str, list[dict[str, Any]]]:
         if isinstance(key, str) and key:
             grouped.setdefault(key, []).append(row)
     return grouped
-
-
 def _load_document() -> dict[str, Any]:
     raw = toml_io.load(_path(), {})
     items_by_session = _group(raw.get("items"), "session_key")
     strokes_by_annotation = _group(raw.get("strokes"), "annotation_key")
-
     sessions: list[dict[str, Any]] = []
     seen_sessions: set[str] = set()
     for row in raw.get("sessions") if isinstance(raw.get("sessions"), list) else []:
@@ -309,13 +259,11 @@ def _load_document() -> dict[str, Any]:
                 "source": row.get("source"),
                 "source_id": row.get("source_id", ""),
                 "updated_at": row.get("updated_at", ""),
-                "items": raw_items,
-            })
+                "items": raw_items, })
         except ValueError:
             continue
         seen_sessions.add(key)
         sessions.append(session)
-
     annotations: list[dict[str, Any]] = []
     seen_annotations: set[str] = set()
     for row in raw.get("annotations") if isinstance(raw.get("annotations"), list) else []:
@@ -339,16 +287,12 @@ def _load_document() -> dict[str, Any]:
             continue
         seen_annotations.add(annotation["key"])
         annotations.append(annotation)
-
     active_key = raw.get("active_key") if isinstance(raw.get("active_key"), str) else ""
     return {
         "version": 1,
         "active_key": active_key[:MAX_SESSION_KEY],
         "sessions": sessions,
-        "annotations": annotations,
-    }
-
-
+        "annotations": annotations, }
 def _flatten(document: dict[str, Any]) -> dict[str, Any]:
     session_rows: list[dict[str, Any]] = []
     item_rows: list[dict[str, Any]] = []
@@ -358,13 +302,11 @@ def _flatten(document: dict[str, Any]) -> dict[str, Any]:
             "title": session["title"],
             "source": session["source"],
             "source_id": session["source_id"],
-            "updated_at": session["updated_at"],
-        })
+            "updated_at": session["updated_at"], })
         for item in session["items"]:
             row = {"session_key": session["key"]}
             row.update(item)
             item_rows.append(row)
-
     annotation_rows: list[dict[str, Any]] = []
     stroke_rows: list[dict[str, Any]] = []
     for annotation in document["annotations"]:
@@ -372,34 +314,26 @@ def _flatten(document: dict[str, Any]) -> dict[str, Any]:
             "key": annotation["key"],
             "source": annotation["source"],
             "source_id": annotation["source_id"],
-            "item_key": annotation["item_key"],
-        })
+            "item_key": annotation["item_key"], })
         for stroke in annotation["strokes"]:
             row = {"annotation_key": annotation["key"]}
             row.update(stroke)
             stroke_rows.append(row)
-
     flat: dict[str, Any] = {
         "version": 1,
         "active_key": document["active_key"],
         "sessions": session_rows,
         "items": item_rows,
         "annotations": annotation_rows,
-        "strokes": stroke_rows,
-    }
+        "strokes": stroke_rows, }
     return flat
-
-
 @router.get("/api/lecture-sessions", summary="读取当前工作区的讲题会话与批注")
 async def read_lecture_sessions() -> dict[str, Any]:
     return _load_document()
-
-
 @router.put(
     "/api/lecture-sessions",
     summary="保存当前工作区的讲题会话与批注（写令牌）",
-    dependencies=[Depends(require_write_token)],
-)
+    dependencies=[Depends(require_write_token)], )
 def write_lecture_sessions(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     try:
         document = _clean_document(payload)

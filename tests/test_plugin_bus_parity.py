@@ -93,9 +93,14 @@ def official_plugins() -> list[Path]:
     return out
 
 
+# 宿主定向通知（notify）不是总线订阅：portal 收摊与 Esc 由 stage_portal 直投，
+# 插件在同一 message 监听里按 event 分支处理，不应要求写进 bus.subscribe。
+NOTIFY_ONLY = {"stage.portal.stage", "stage.portal.off", "stage.escape"}
+
+
 def handled_topics(plugin_dir: Path) -> set[str]:
     """入口页（dist/ 或 webui/）加载的全部本地脚本，按页面次序拼接后扫描。"""
-    return set(HANDLED.findall(plugin_bundle(plugin_dir.name)))
+    return set(HANDLED.findall(plugin_bundle(plugin_dir.name))) - NOTIFY_ONLY
 
 
 def declared_topics(plugin_dir: Path) -> set[str]:

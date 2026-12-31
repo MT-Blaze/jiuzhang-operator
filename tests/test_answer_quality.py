@@ -16,6 +16,7 @@ except ModuleNotFoundError:  # 直接按脚本路径运行时补一次仓库根
 import unittest
 
 from app.core.ingest.intake import answer_quality
+from app.core.ingest.intake import math_format
 from app.core.ingest.intake import solutions
 from app.core.ingest.intake import text as intake_text
 
@@ -38,6 +39,49 @@ class RepairTest(unittest.TestCase):
         repaired, _fixed = answer_quality.repair_text(r"f(x)=9x+1", document)
         self.assertIn(r"9^{x}", repaired)
         self.assertIn("$f(x)=9^{x}+1$", repaired)
+
+
+class TextCommandWrapTest(unittest.TestCase):
+    """B-234 回归：公式外 \\textbf{}/\\text{} 不能被裸公式补定界拆开包进 $...$。"""
+
+    def test_textbf_comment_outside_math_passes_gate_unchanged(self) -> None:
+        solution = (r"\textbf{点评：}本题考查函数的单调性，故 $f(1)=2$。"
+                    r"\textbf{点评：}注意定义域。")
+        document = {"type": "solution", "stem": r"$f(x)=x^{2}$"}
+        repaired, fixed = answer_quality.repair_text(solution, document)
+        self.assertEqual(repaired, solution)
+        self.assertEqual(fixed, [])
+        verdict = answer_quality.check_solution(solution, document, 1)
+        self.assertTrue(verdict.ok, verdict.reasons)
+        self.assertEqual(verdict.text, solution)
+
+    def test_text_outside_math_keeps_commands_and_wraps_formula_only(self) -> None:
+        text = r"由 \text{当 } 2^{x}>0 \text{ 时}，可得 $y=2x$。"
+        repaired, _fixed = answer_quality.repair_text(text, {"type": "solution", "stem": "题干"})
+        self.assertIn(r"\text{当 }", repaired)
+        self.assertIn(r"\text{ 时}", repaired)
+        self.assertIn(r"$2^{x}>0$", repaired)
+        self.assertNotIn(r"$\text", repaired)
+        reasons = math_format.math_format_reasons(repaired)
+        self.assertNotIn("公式花括号不配对", reasons)
+
+    def test_text_command_with_embedded_math_is_not_split(self) -> None:
+        text = r"\textbf{由 $x=1$ 得} $y^{2}=3$，\text{答案 } A。"
+        repaired, _fixed = answer_quality.repair_text(text, {"type": "solution", "stem": "题干"})
+        self.assertEqual(repaired, text)
+        self.assertTrue(answer_quality.check_solution(text, {"type": "solution", "stem": ""}, 1).ok)
+
+    def test_solution_with_text_commands_is_applied_not_rejected(self) -> None:
+        document = {"type": "solution", "stem": "题干", "answer": None, "solution": ""}
+        entry = solutions.AnswerEntry(
+            1, "见解析",
+            r"\textbf{点评：}由 \text{当 } 2^{x}>0 \text{ 时}，得 $y=2x$。",
+            "solution", True)
+        warnings: list[str] = []
+        intake_text.apply_entry(document, entry, warnings)
+        self.assertIn(r"\textbf{点评：}", str(document.get("solution") or ""))
+        self.assertIn(r"$2^{x}>0$", str(document.get("solution") or ""))
+        self.assertFalse(any("未回填" in note or "可疑" in note for note in warnings), warnings)
 
 
 class GateTest(unittest.TestCase):
@@ -90,6 +134,39 @@ class GateTest(unittest.TestCase):
         self.assertFalse(verdict.ok)
         self.assertIn("答案对不上选项", verdict.reasons)
 
+
+    def test_tabular_table_is_not_mangled_and_passes_gate(self) -> None:
+        """B-232 第 18 题回归：解析里的表格不能被公式定界/补 $ 破坏。"""
+        document = {"type": "solution", "stem": "题干"}
+        solution = (
+            r"所以 $X$ 的分布列为：" "\n\n"
+            r"\begin{tabular}{|c|c|c|c|c|}" "\n" r"\hline" "\n"
+            r"X & 0 & 1 & 2 & 3 \\ \hline" "\n"
+            r"P & $\dfrac{12}{65}$ & $\dfrac{216}{455}$ & $\dfrac{27}{91}$ & $\dfrac{4}{91}$ \\ \hline" "\n"
+            r"\end{tabular}" "\n\n"
+            r"所以 $E(X)=\dfrac{6}{5}$。")
+        verdict = answer_quality.check_solution(solution, document, 18)
+        self.assertTrue(verdict.ok, verdict.reasons)
+        self.assertIn(r"\begin{tabular}{|c|c|c|c|c|}", verdict.text)
+        self.assertNotIn("$\\hline$", verdict.text)
+
+    def test_plain_subtraction_is_not_lost_script(self) -> None:
+        """B-232 第 19 题回归：题干有 e^{mx} 时，解析里的 1-x 不能被误判上下标丢失。"""
+        document = {"type": "solution", "stem": r"$y=\mathrm{e}^{mx}$，$h'(x)=\dfrac{1-x}{x}$"}
+        verdict = answer_quality.check_solution(
+            r"当 $x\gt0$ 时 $h'(x)=\dfrac{1-x}{x}\gt0$ 得 $0\lt x\lt1$。",
+            document, 19)
+        self.assertTrue(verdict.ok, verdict.reasons)
+
+    def test_table_row_number_is_not_a_merged_question_head(self) -> None:
+        """B-239 第 8 题回归：表格行 ``1 & (1,1) ...`` 不能被当成第 1 题题头拒收。"""
+        from app.core.ingest.intake import ownership
+        text = ("【解析】\n\n"
+                "\\begin{tabular}{|c|c|c|}\n\\hline\n"
+                "1 & (1,1) & (1,2) \\\\ \\hline\n"
+                "2 & (2,1) & (2,2) \\\\ \\hline\n"
+                "\\end{tabular}\n\n故选：C。")
+        self.assertEqual(ownership.merged_problem(text, 8, strict=True), "")
 
 class MathFormatGateTest(unittest.TestCase):
     """公式格式门禁：坏定界/不配对/纯文本写法一律拒收，规范 LaTeX 放行。"""
@@ -161,7 +238,8 @@ class ApplyGateTest(unittest.TestCase):
                                   kind="solution", from_section=True),
             warnings, replace_suspicious=True)
         self.assertTrue(gate["answer"].ok)
-        self.assertIn(r"\frac{1}{2}", document["answer"]["final"])
+        # 规范化后 \frac 收敛为 \dfrac（2026-12-02 统一大号分数写法）。
+        self.assertIn(r"\dfrac{1}{2}", document["answer"]["final"])
         self.assertTrue(any("替换" in note for note in warnings), warnings)
 
     def test_existing_good_answer_is_still_kept(self) -> None:

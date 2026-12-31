@@ -1,53 +1,27 @@
-# -*- coding: utf-8 -*-
-"""core-bank v0.8.2 结构迁移的命令行入口（升级实现只在 ``app.core.bank.engine.schema`` 一处）。
-
-user_version 1 → 2：考点改成各教材版本的**并集**（topics 里 tp_kx 不绑版本），
-版本身份另立 textbooks，跨版本归属走 node_topic_map「版本目录节点 → 考点」。
-现网只有人教A版，本脚本把它登记为默认版本，并让映射表能独立还原当前这棵树。
-
-用法：
-    .venv/Scripts/python.exe tools/migrate_bank_v082.py --check      # 只体检（默认，不改库）
-    .venv/Scripts/python.exe tools/migrate_bank_v082.py --apply      # 升级（自动落 .pre-v082.bak）
-    .venv/Scripts/python.exe tools/migrate_bank_v082.py --path X.db  # 只处理指定文件
-
-底座首启也会对落后的库调用同一个 ``bank.upgrade_structure``；本脚本是给
-「交付前离线洗库」和排障用的，两者共用一套 DDL 与自检，不存在第二份实现。
-"""
-
 from __future__ import annotations
-
 import argparse
 import sqlite3
 import sys
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-
 from app.core.config import plugin_source_root  # noqa: E402
-
 PLUGIN_SOURCE_DIR = plugin_source_root() or (ROOT / "plugins")
 from app.core.bank import service as bank  # noqa: E402  结构与升级的唯一实现
-
 PLUGIN_ID = "org.jiuzhang.bank-engine"
 BASE_TABLES = ("schools", "topics", "questions", "topic_notes", "sources",
                "question_topics", "question_sources", "bank_meta")
-
-
 def inspect(path: Path) -> dict:
-    """只读体检：结构版本、新表是否到位、并集不变量、映射能否还原树。"""
     con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     try:
         names = {row[0] for row in con.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )}
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'" )}
         info: dict = {
             "user_version": int(con.execute("PRAGMA user_version").fetchone()[0]),
             "missing_base": [t for t in BASE_TABLES if t not in names],
             "has_new_tables": all(t in names for t in bank.V082_NEW_TABLES),
             "questions": con.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
-            if "questions" in names else -1,
-        }
+            if "questions" in names else -1, }
         if "topics" in names:
             columns = {row[1] for row in con.execute("PRAGMA table_info(topics)")}
             info["topics"] = con.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
@@ -77,16 +51,11 @@ def inspect(path: Path) -> dict:
         return info
     finally:
         con.close()
-
-
 def default_targets() -> list[Path]:
     targets = [
         ROOT / "data/banks/org.jiuzhang.core-bank.db",
-        PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine/bank/bank.db",
-    ]
+        PLUGIN_SOURCE_DIR / "org.jiuzhang.bank-engine/bank/bank.db", ]
     return [path for path in targets if path.is_file()]
-
-
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -98,7 +67,6 @@ def main() -> int:
     group.add_argument("--apply", action="store_true", help="升级到 user_version=2，先落备份")
     parser.add_argument("--path", help="只处理指定 .db（默认处理现网库与本地种子库）")
     args = parser.parse_args()
-
     paths = [Path(args.path)] if args.path else default_targets()
     if not paths:
         print("没有找到待处理的库文件。")
@@ -132,7 +100,5 @@ def main() -> int:
               f"被绑版本的考点={report.get('bound_taxonomy')} · "
               f"无版本归属的目录节点={report.get('unowned_outline')}")
     return 1 if failures else 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

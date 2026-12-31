@@ -264,6 +264,17 @@ class MergeWrappedLinesTest(unittest.TestCase):
         self.assertEqual(len(out["warnings"]), 1)
         self.assertIn("碎片", out["warnings"][0])
 
+    def test_markdown_table_rows_are_not_merged(self) -> None:
+        text = "附：\n\n| $\\alpha$ | 0.10 |\n| --- | --- |\n| $x_\\alpha$ | 2.706 |\n\n后文。"
+        self.assertEqual(question_text.merge_wrapped_lines(text, "题干")["text"], text)
+        self.assertEqual(question_text.clean_recognized_text(text, "", "题干")["text"], text)
+
+    def test_tabular_and_html_table_lines_are_not_merged(self) -> None:
+        tabular = "\\begin{tabular}{|c|c|}\n\\hline\na & b \\\\ \\hline\n\\end{tabular}"
+        self.assertEqual(question_text.merge_wrapped_lines(tabular)["text"], tabular)
+        html = "<table>\n<tr><td>a</td></tr>\n</table>"
+        self.assertEqual(question_text.merge_wrapped_lines(html)["text"], html)
+
 
 class NormalizeMathSymbolsTest(unittest.TestCase):
     def test_delta_word_becomes_triangle(self) -> None:
@@ -498,16 +509,25 @@ class RomanSubLabelTest(unittest.TestCase):
 
     def test_standard_and_ocr_variants(self) -> None:
         cases = {
-            "(I)": "（Ⅰ）", "(II)": "（Ⅱ）", "(III)": "（Ⅲ）",
-            "(IV)": "（Ⅳ）", "(V)": "（Ⅴ）", "(VI)": "（Ⅵ）", "(X)": "（Ⅹ）",
-            "（Ⅰ)": "（Ⅰ）", "(Ⅱ）": "（Ⅱ）", "（Ⅱ）": "（Ⅱ）",
-            "(L)": "（Ⅰ）", "(IL)": "（Ⅱ）", "(LI)": "（Ⅱ）",
-            "(LL)": "（Ⅱ）", "(LLL)": "（Ⅲ）",
-            "($I$)": "（Ⅰ）", "($II$)": "（Ⅱ）",
-            "$(I)$": "（Ⅰ）", "$(II)$": "（Ⅱ）", "$(III)$": "（Ⅲ）",
-            "$（Ⅰ）$": "（Ⅰ）", "$(\\mathrm{I})$": "（Ⅰ）",
-            "$(\\text{I})$": "（Ⅰ）", "$\\left(I\\right)$": "（Ⅰ）",
-            "$(II) 6$": "（Ⅱ） 6",
+            "(I)": "$(\\mathrm{I})$", "(II)": "$(\\mathrm{II})$",
+            "(III)": "$(\\mathrm{III})$", "(IV)": "$(\\mathrm{IV})$",
+            "(V)": "$(\\mathrm{V})$", "(VI)": "$(\\mathrm{VI})$",
+            "(X)": "$(\\mathrm{X})$",
+            "（Ⅰ)": "$(\\mathrm{I})$", "(Ⅱ）": "$(\\mathrm{II})$",
+            "（Ⅱ）": "$(\\mathrm{II})$",
+            "(L)": "$(\\mathrm{I})$", "(IL)": "$(\\mathrm{II})$",
+            "(LI)": "$(\\mathrm{II})$", "(LL)": "$(\\mathrm{II})$",
+            "(LLL)": "$(\\mathrm{III})$",
+            "($I$)": "$(\\mathrm{I})$", "($II$)": "$(\\mathrm{II})$",
+            "$(I)$": "$(\\mathrm{I})$", "$(II)$": "$(\\mathrm{II})$",
+            "$(III)$": "$(\\mathrm{III})$", "$（Ⅰ）$": "$(\\mathrm{I})$",
+            "$(\\mathrm{I})$": "$(\\mathrm{I})$",
+            "$(\\text{I})$": "$(\\mathrm{I})$",
+            "$\\left(I\\right)$": "$(\\mathrm{I})$",
+            "$(II) 6$": "$(\\mathrm{II})$ 6",
+            "(i)": "$(i)$", "(ii)": "$(ii)$", "（iii）": "$(iii)$",
+            "($i$)": "$(i)$", "$(i)$": "$(i)$", "$(iv)$": "$(iv)$",
+            "$(\\mathrm{i})$": "$(i)$", "$(x)$": "$(x)$",
         }
         for source, expected in cases.items():
             with self.subTest(source=source):
@@ -519,13 +539,13 @@ class RomanSubLabelTest(unittest.TestCase):
 
     def test_split_labels_out_of_formula_and_keep_other_math(self) -> None:
         cases = {
-            "($II$)若 $a = 2$": "（Ⅱ）若 $a = 2$",
+            "($II$)若 $a = 2$": "$(\\mathrm{II})$若 $a = 2$",
             "$(I)$ $\\dfrac{4}{5}$ $(II)$ $\\dfrac{2\\sqrt{5}-\\sqrt{15}}{10}$":
-                "（Ⅰ） $\\dfrac{4}{5}$ （Ⅱ） $\\dfrac{2\\sqrt{5}-\\sqrt{15}}{10}$",
+                "$(\\mathrm{I})$ $\\dfrac{4}{5}$ $(\\mathrm{II})$ $\\dfrac{2\\sqrt{5}-\\sqrt{15}}{10}$",
             "$(I) 5 (II)$ $\\left(k + \\dfrac{1}{12}\\right)$":
-                "（Ⅰ） 5 （Ⅱ） $\\left(k + \\dfrac{1}{12}\\right)$",
-            "$(I)x^2+1$": "（Ⅰ）$x^2+1$",
-            "$(I) \\dfrac{1}{2}$": "（Ⅰ） $\\dfrac{1}{2}$",
+                "$(\\mathrm{I})$ 5 $(\\mathrm{II})$ $\\left(k + \\dfrac{1}{12}\\right)$",
+            "$(I)x^2+1$": "$(\\mathrm{I})$ $x^2+1$",
+            "$(I) \\dfrac{1}{2}$": "$(\\mathrm{I})$ $\\dfrac{1}{2}$",
         }
         for source, expected in cases.items():
             with self.subTest(source=source):
@@ -537,8 +557,9 @@ class RomanSubLabelTest(unittest.TestCase):
                 self.assertFalse(again["changed"])
 
     def test_lookalikes_are_not_touched(self) -> None:
-        for text in ("(1)", "(2)", "(i)", "(ii)", "(iii)", "(I+1)",
-                     "(1,2)", "(N - V)", "$f(I)$", "$1(I)$"):
+        for text in ("(1)", "(2)", "(I+1)", "(1,2)", "(N - V)",
+                     "$f(I)$", "$1(I)$", "由（Ⅰ）可知", "由 $(I)$ 可得",
+                     "由(i)可知", "$f(x)$", "E(X)", "D （Ⅹ） = 1"):
             with self.subTest(text=text):
                 out = question_text.normalize_question_notation(text)
                 self.assertEqual(out["text"], text)
@@ -586,13 +607,14 @@ class SlotOutsideMathTest(unittest.TestCase):
         self.assertEqual(
             document["stem"],
             "在 $\\triangle ABC$ 中，若 $B =$ \\fillin，则 $x=$ \\paren")
-        self.assertEqual(document["solution"], "（Ⅰ）由 （Ⅱ） 得 $y=$ \\fillin")
+        self.assertEqual(document["solution"],
+                         "$(\\mathrm{I})$由 $(\\mathrm{II})$ 得 $y=$ \\fillin.")
         self.assertEqual(document["options"][0]["content"],
                          "$A \\cap B =$ \\paren")
         self.assertEqual(document["answer"]["content"],
-                         "（Ⅰ） $B =$ \\fillin")
+                         "$(\\mathrm{I})$ $B =$ \\fillin.")
         self.assertEqual(document["answer"]["final"], "$x =$ \\paren")
-        self.assertEqual(document["prompt"], "$p =$ \\fillin")
+        self.assertEqual(document["prompt"], "$p =$ \\fillin.")
         snapshot = repr(document)
         question_text.finalize_answer_slots(document)
         self.assertEqual(repr(document), snapshot)
@@ -602,7 +624,8 @@ class SlotOutsideMathTest(unittest.TestCase):
             "($II$)若 $B = \\fillin$，且 $x=\\paren$；$\\fillin$.$",
             "fill_blank", "题干")
         self.assertEqual(
-            out["text"], "（Ⅱ）若 $B =$ \\fillin，且 $x=$ \\paren；\\fillin.")
+            out["text"],
+            "$(\\mathrm{II})$若 $B =$ \\fillin，且 $x=$ \\paren；\\fillin.")
         self.assertEqual(out["text"].count("$") % 2, 0)
         again = question_text.clean_recognized_text(out["text"], "fill_blank", "题干")
         self.assertFalse(again["changed"])
@@ -641,6 +664,14 @@ class VectorNotationTest(unittest.TestCase):
             "$DG\\bot BC$": "$DG\\perp BC$",
             "$\\left|\\vec{a}\\right|$": "$|\\vec{a}|$",
             "$| \\vec{a}|$": "$|\\vec{a}|$",
+            # 单个字母的向量统一 \vec（2026-12-29）
+            "$\\overrightarrow{a}=\\overrightarrow{b}$": "$\\vec{a}=\\vec{b}$",
+            "$|\\overrightarrow{a}|^{2}$": "$|\\vec{a}|^{2}$",
+            "$\\overrightarrow {m}\\perp\\overrightarrow {n}$": "$\\vec{m}\\perp\\vec{n}$",
+            "$\\overrightarrow{a}^{2}\\ne\\overrightarrow{b}^{2}$": "$\\vec{a}^{2}\\ne\\vec{b}^{2}$",
+            # 零向量/两点向量保留 \overrightarrow
+            "$\\overrightarrow{0}$": "$\\overrightarrow{0}$",
+            "$\\overrightarrow{AB}=\\vec{a}$": "$\\overrightarrow{AB}=\\vec{a}$",
         }
         for source, expected in cases.items():
             with self.subTest(source=source):
@@ -662,6 +693,27 @@ class VectorNotationTest(unittest.TestCase):
                 out = question_text.normalize_question_notation(text)
                 self.assertEqual(out["text"], text)
                 self.assertFalse(out["changed"])
+
+
+class CircledNumberTest(unittest.TestCase):
+    def test_textcircled_becomes_unicode(self) -> None:
+        cases = {
+            "$\\textcircled{1}$ 与 $\\textcircled{2}$": "$①$ 与 $②$",
+            "① $y = { \\dfrac{ 5 }{ 4 } } x ; \\ \\textcircled { 2 } y = 2 ^ { x }$":
+                "① $y = { \\dfrac{ 5 }{ 4 } } x ; \\ ② y = 2 ^ { x }$",
+            "\\textcircled 3、\\textcircled{ 4 }": "③、④",
+            "$\\textcircled{\\mathrm{1}}$": "$①$",
+            "\\textcircled{10}": "⑩",
+            "\\textcircled{A}、\\textcircled{b}": "Ⓐ、ⓑ",
+            "$\\textcircled{\\cdot}$": "$\\textcircled{\\cdot}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(expected)
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
 
 
 class EventComplementTest(unittest.TestCase):
@@ -692,19 +744,29 @@ class EventComplementTest(unittest.TestCase):
                 self.assertEqual(again["text"], expected)
                 self.assertFalse(again["changed"])
 
-    def test_mean_conjugate_and_non_probability_bar_stay(self) -> None:
-        for text in (
-            "平均数为 $\\bar{x}$ ，方差为 $s^{2}$",
-            "则 $\\bar{x}_{4} = 36$ ， $\\bar{z} = \\dfrac{4\\bar{x}_{4}}{6}$",
-            "复数 $z$ 的共轭 $\\bar{z}$ ， $\\bar{z_{2}} = c - d\\mathrm{i}$",
-            "复向量 $\\vec{\\alpha} \\cdot \\vec{\\beta} = z_{1}\\bar { z _ { 3 } } + z_{2}\\bar { z _ { 4 } }$",
-            "若 $A$、$B$、$C$ 三点共线，则 $\\bar{AB} = k\\bar{BC}$",
-            "已知复数 $z$ ，则 $\\bar{z} = 1 + \\mathrm{i}$",
-        ):
-            with self.subTest(text=text):
-                out = question_text.normalize_question_notation(text)
-                self.assertEqual(out["text"], text)
-                self.assertFalse(out["changed"])
+    def test_non_probability_bar_also_becomes_overline(self) -> None:
+        # 2026-12-27 新规：上划线统一 \overline，不再只限概率语境
+        cases = {
+            "平均数为 $\\bar{x}$ ，方差为 $s^{2}$":
+                "平均数为 $\\overline{x}$ ，方差为 $s^{2}$",
+            "则 $\\bar{x}_{4} = 36$ ， $\\bar{z} = \\dfrac{4\\bar{x}_{4}}{6}$":
+                "则 $\\overline{x}_{4} = 36$ ， $\\overline{z} = \\dfrac{4\\overline{x}_{4}}{6}$",
+            "复数 $z$ 的共轭 $\\bar{z}$ ， $\\bar{z_{2}} = c - d\\mathrm{i}$":
+                "复数 $z$ 的共轭 $\\overline{z}$ ， $\\overline{z_{2}} = c - d\\mathrm{i}$",
+            "复向量 $\\vec{\\alpha} \\cdot \\vec{\\beta} = z_{1}\\bar { z _ { 3 } } + z_{2}\\bar { z _ { 4 } }$":
+                "复向量 $\\vec{\\alpha} \\cdot \\vec{\\beta} = z_{1}\\overline{ z _ { 3 } } + z_{2}\\overline{ z _ { 4 } }$",
+            "若 $A$、$B$、$C$ 三点共线，则 $\\bar{AB} = k\\bar{BC}$":
+                "若 $A$、$B$、$C$ 三点共线，则 $\\overline{AB} = k\\overline{BC}$",
+            "已知复数 $z$ ，则 $\\bar{z} = 1 + \\mathrm{i}$":
+                "已知复数 $z$ ，则 $\\overline{z} = 1 + \\mathrm{i}$",
+        }
+        for source, expected in cases.items():
+            with self.subTest(text=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(expected)
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
 
     def test_finalize_and_clean_cover_solution_fields(self) -> None:
         sol = "$P(M \\cup N)=1-P(\\bar{M \\cup N})=1-P(\\bar{M} \\cap \\bar{N})$"
@@ -717,6 +779,55 @@ class EventComplementTest(unittest.TestCase):
         before = json.dumps(document, ensure_ascii=False)
         question_text.finalize_answer_slots(document)
         self.assertEqual(json.dumps(document, ensure_ascii=False), before)
+
+
+class TextCommandTest(unittest.TestCase):
+    def test_textbf_label_becomes_markdown_bold(self) -> None:
+        cases = {
+            "\\textbf{分析：}利用不等式性质即可判断。\n\n"
+            "\\textbf{详解：}由 $a = 1$，故选：D。":
+                "**分析：**利用不等式性质即可判断。\n\n"
+                "**详解：**由 $a = 1$，故选：D。",
+            "\\textbf{分析}：由图可知":
+                "**分析**：由图可知",
+            "\\textbf{小问 1 详解：}因为 $x = 1$":
+                "**小问 1 详解：**因为 $x = 1$",
+            # OCR 把 $ 吃进花括号：把定界符挪回加粗标签之后
+            "\\textbf{详解：$}A$选项，$a \\gt 0$":
+                "**详解：**$A$选项，$a \\gt 0$",
+            "\\textbf{分析：$}ABD$ 选项":
+                "**分析：**$ABD$ 选项",
+            # 数学段内的 \textbf 是加粗符号，保持不动；正文里的照改
+            "若 $\\gamma \\textbf { I } \\alpha = m$，则 \\textbf{分析：}正确":
+                "若 $\\gamma \\textbf { I } \\alpha = m$，则 **分析：**正确",
+            "\\textit{提示：}见 $\\textbf{a}$":
+                "提示：见 $\\textbf{a}$",
+            # 花括号内夹公式、或 OCR 丢右花括号
+            "\\textbf{详解：①$k-5=0$时，$k=5$，原不等式可化为$5\\gt0$，成立；":
+                "**详解：**①$k-5=0$时，$k=5$，原不等式可化为$5\\gt0$，成立；",
+            "\\textbf{分析：$AB$选项正确。}":
+                "**分析：$AB$选项正确。**",
+            # 数学段外的 \text{文本} 退成纯文本；数学段内保持给 MathJax
+            "正文 \\text{文本} 结尾": "正文 文本 结尾",
+            "$\\text{文本}$ 与 \\text{甲}": "$\\text{文本}$ 与 甲",
+        }
+        for source, expected in cases.items():
+            with self.subTest(text=source):
+                out = question_text.normalize_question_notation(source)
+                self.assertEqual(out["text"], expected)
+                again = question_text.normalize_question_notation(expected)
+                self.assertEqual(again["text"], expected)
+                self.assertFalse(again["changed"])
+
+    def test_clean_recognized_and_finalize_cover_textbf(self) -> None:
+        source = "\\textbf{分析：}由题意可得。\n\n\\textbf{点睛：}本题考查集合。"
+        cleaned = question_text.clean_recognized_text(source, "", "解析")["text"]
+        self.assertNotIn("\\textbf", cleaned)
+        self.assertTrue(cleaned.startswith("**分析：**"))
+        document = {"stem": "已知 $x=1$", "type": "solution", "solution": source}
+        question_text.finalize_answer_slots(document)
+        self.assertNotIn("\\textbf", document["solution"])
+        self.assertIn("**点睛：**", document["solution"])
 
 
 if __name__ == "__main__":

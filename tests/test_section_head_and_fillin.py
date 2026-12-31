@@ -145,11 +145,13 @@ class FillBlankSlotTest(unittest.TestCase):
         self.assertEqual(
             stem,
             "13. 若关于 $x$ 的不等式 $ax^{2}+bx+c\\gt0$ 的解集是 $(-2,3)$，"
-            "则关于 $x$ 的不等式 $cx^{2}+bx+a\\gt0$ 的解集是\\fillin")
+            "则关于 $x$ 的不等式 $cx^{2}+bx+a\\gt0$ 的解集是\\fillin.")
         self.assertNotIn("填空题：本题共", stem)
 
     def test_02_pool_q12_bare_formula_gets_a_fillin(self) -> None:
-        self.assertEqual(_finalized(POOL_Q12), POOL_Q12 + " \\fillin")
+        # 2026-12-27 口径：指数幂里的分式统一写 \frac（主级次 \dfrac 只在普通位置）。
+        expected = POOL_Q12.replace("^{-\\dfrac{1}{3}}", "^{-\\frac{1}{3}}")
+        self.assertEqual(_finalized(POOL_Q12), expected + " \\fillin.")
 
     def test_03_q12_keeps_its_own_blank(self) -> None:
         stem = _finalized(REPORTED_Q12)
@@ -158,14 +160,16 @@ class FillBlankSlotTest(unittest.TestCase):
         self.assertNotIn("填空题：本题共", stem)
 
     def test_04_existing_slot_is_never_doubled(self) -> None:
-        for stem in ("方程的解是\\fillin",
-                     # 粘着正文的 \\fillinA：识别器不认它，但不能再补第二根
-                     "则下列说法正确的是\\fillinA. 函数 $f(x)$ 无最大值",
-                     "则 $m$ 的值是\\paren",
-                     "方程 $x+1=$ ___ ，求 $x$",
-                     "函数 $y=\\underline{\\quad}$ 的图象"):
+        for stem, expected in (
+                ("方程的解是\\fillin", "方程的解是\\fillin."),
+                # 粘着正文的 \\fillinA：识别器不认它，但不能再补第二根
+                ("则下列说法正确的是\\fillinA. 函数 $f(x)$ 无最大值",
+                 "则下列说法正确的是\\fillinA. 函数 $f(x)$ 无最大值"),
+                ("则 $m$ 的值是\\paren", "则 $m$ 的值是\\paren"),
+                ("方程 $x+1=$ ___ ，求 $x$", "方程 $x+1=$ ___ ，求 $x$"),
+                ("函数 $y=\\underline{\\quad}$ 的图象", "函数 $y=\\underline{\\quad}$ 的图象")):
             with self.subTest(stem=stem):
-                self.assertEqual(_finalized(stem), stem)
+                self.assertEqual(_finalized(stem), expected)
 
     def test_05_solution_and_proof_are_left_alone(self) -> None:
         for kind in ("solution", "proof"):
@@ -191,7 +195,7 @@ class FillBlankSlotTest(unittest.TestCase):
         document = {"stem": "三、填空题：本题共 2 小题，每小题 5 分，共 10 分.\n12. 答案"}
         question_text.finalize_answer_slots(document)
         self.assertEqual(document["type"], "fill_blank")
-        self.assertEqual(document["stem"], "12. 答案\\fillin")
+        self.assertEqual(document["stem"], "12. 答案\\fillin.")
 
     def test_09_solution_explicit_blanks_become_fillin(self) -> None:
         """B-006 Q19：解答题题干里 MinerU 转义的 \\_\\_\\_\\_ 也是空位，落成 \\fillin。"""

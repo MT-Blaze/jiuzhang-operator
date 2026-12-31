@@ -6,12 +6,13 @@
 ``metaLoading`` 就永远停在 true：``setMetaLoading`` 把公共元数据整段 ``hidden``，
 ``applyMetaSync`` / ``applyNameSync`` 的守卫又见它就一个字节都不发，而且全程不报错。
 
-真实踩法（列表选中）：A 批的 loadBatchMeta 已经在飞 → 老师点列表里另一行 B，
-``ui_panel.applyListSelection`` 不经过 loadBatchMeta，直接把 B 的卡片与 meta 摆上，
-再 ``claimBatchMeta`` 认领；在飞的 A 回执回来时 ``panel.batchId`` 已是 B，早退且不复位，
-面板从此整段 hidden，B 的自动同步全部静默停摆。
+真实踩法（切到另一批）：A 批的 loadBatchMeta 已经在飞 → 面板已经凭 B 的卡片与 meta
+切到 B（review 切批时预置好 panel.batchId=B 并 ``claimBatchMeta`` 认领；批次列表态自
+2026-12-29 方案 B 起改为 ``resetBatchMeta`` 归零，不再认领任何批次）；在飞的 A 回执
+回来时 ``panel.batchId`` 已是 B，早退且不复位，面板从此整段 hidden，B 的自动同步全部
+静默停摆。
 
-本模块用**真实插件 JS** 在 Node 里跑（不是读源码字符串），四条路径：
+本模块用**真实插件 JS** 在 Node 里跑（不是读源码字符串），六条路径：
 
 1. 拿不到卡片 → ``metaLoading`` 回 false、面板可见（``hidden`` 去掉、``aria-busy`` 摘掉）；
 2. 回执回来已换批（列表选中那条路）→ ``metaLoading`` 回 false、面板可见，且 B 的
@@ -19,7 +20,10 @@
    B 的自动同步当场发得出去；
 3. 后一批的 loading 正在飞时旧响应先回 → 旧响应**不许**替新批复位（loading 仍是 true），
    新批自己的回执落地才放开——复位权只归点亮它的那次请求；
-4. 对照组：正常落到这一批 → 复位后照常重画（年份真的写进输入框）。
+4. 对照组：正常落到这一批 → 复位后照常重画（年份真的写进输入框）；
+5. 方案 B：列表态 resetBatchMeta 归零 → 卡片 / meta / 批次号 / 字段全空，加载态收干净，
+   applyMetaSync / queueMetaSync 一个字节都不发；
+6. 方案 B：loadBatchMeta 在飞时回到列表 resetBatchMeta → 晚到的旧响应不许回灌旧批。
 
 **反证**（人工做过一次，见回传单）：把 ``try/finally`` 里的 ``endMetaLoading`` 摘掉，
 第 1、2 条当场变红（``metaLoading=True``、``hidden=True``），第 3、4 条仍绿——
@@ -243,7 +247,7 @@ async function noCard() {
 async function switched() {
   const ctx = boot();
   const pending = ctx.std.loadBatchMeta("B-001");
-  // 等 A 的回执时，老师点列表里另一行 B：ui_panel.applyListSelection 的等价动作。
+  // 等 A 的回执时，面板已经切到 B（review 切批）：预置 B 的卡片与 meta 再认领。
   ctx.panel.batchId = "B-002";
   ctx.panel.batchCard = { batch_id: "B-002", meta: { display_name: "B 卷", year: 2023 } };
   ctx.panel.batchMeta = { display_name: "B 卷", year: 2023 };
@@ -323,7 +327,76 @@ async function normal() {
   };
 }
 
-const scenarios = { noCard: noCard, switched: switched, newerInFlight: newerInFlight, normal: normal };
+// ---- 5. 方案 B：列表态归零，字段全空且不再自动同步 ----
+async function listReset() {
+  const ctx = boot();
+  const pending = ctx.std.loadBatchMeta("B-001");
+  ctx.take("pending.batch_list").resolve({
+    batches: [{ batch_id: "B-001", meta: { display_name: "A 卷", year: 2024, region_id: 66 } }],
+  });
+  await pending;
+  const loaded = {
+    batchId: ctx.panel.batchId,
+    nameValue: ctx.nodes.epSrcName.value,
+    yearValue: ctx.nodes.epMetaYear.value,
+  };
+  ctx.std.resetBatchMeta();
+  const reset = {
+    batchId: ctx.panel.batchId,
+    batchCard: ctx.panel.batchCard,
+    batchMeta: ctx.panel.batchMeta,
+    schools: ctx.panel.schools.length,
+    yearValue: ctx.nodes.epMetaYear.value,
+    nameValue: ctx.nodes.epSrcName.value,
+    state: panelState(ctx),
+  };
+  ctx.state.calls.length = 0;
+  const silentSync = ctx.std.applyMetaSync({ silent: true });
+  const loudSync = ctx.std.applyMetaSync({ silent: false });
+  ctx.std.queueMetaSync();
+  await new Promise(function (resolve) { setTimeout(resolve, 500); });
+  await Promise.all([silentSync, loudSync]);
+  return {
+    loaded: loaded,
+    reset: reset,
+    callsAfter: ctx.state.calls.map(function (call) { return call.method; }),
+    waiters: ctx.state.waiters.map(function (waiter) { return waiter.method; }),
+  };
+}
+
+// ---- 6. 方案 B：加载在飞时回到列表，旧响应不许回灌 ----
+async function listResetLate() {
+  const ctx = boot();
+  const pending = ctx.std.loadBatchMeta("B-001");
+  const during = panelState(ctx);
+  ctx.std.resetBatchMeta();
+  const afterReset = {
+    batchId: ctx.panel.batchId,
+    yearValue: ctx.nodes.epMetaYear.value,
+    state: panelState(ctx),
+  };
+  ctx.take("pending.batch_list").resolve({
+    batches: [{ batch_id: "B-001", meta: { display_name: "A 卷", year: 2024, region_id: 66 } }],
+  });
+  const card = await pending;
+  return {
+    during: during,
+    afterReset: afterReset,
+    card: card,
+    after: {
+      batchId: ctx.panel.batchId,
+      batchCard: ctx.panel.batchCard,
+      batchMeta: ctx.panel.batchMeta,
+      schools: ctx.panel.schools.length,
+      yearValue: ctx.nodes.epMetaYear.value,
+      nameValue: ctx.nodes.epSrcName.value,
+      state: panelState(ctx),
+    },
+    calls: ctx.state.calls.map(function (call) { return call.method; }),
+  };
+}
+
+const scenarios = { noCard: noCard, switched: switched, newerInFlight: newerInFlight, normal: normal, listReset: listReset, listResetLate: listResetLate };
 const run = scenarios[SCENARIO];
 if (!run) {
   process.stderr.write("DRIVER_ERROR:未知场景 " + SCENARIO + "\n");
@@ -360,7 +433,7 @@ class MetaLoadingResetTest(unittest.TestCase):
     @unittest.skipUnless(NODE, "本机没有 node：跑不了真实插件 JS")
     def test_load_batch_meta_resets_loading_when_batch_switched(self) -> None:
         result = self._run("switched")
-        self.assertTrue(result["claimed"], "列表选中 B 之后 claimBatchMeta(B) 应当成功")
+        self.assertTrue(result["claimed"], "切到 B 之后 claimBatchMeta(B) 应当成功")
         self.assertIsNone(result["card"], "已换批的旧回执丢弃，返回值仍是 null")
         state = result["state"]
         self.assertFalse(state["metaLoading"], "已换批也必须复位，否则 B 的自动同步全停摆")
@@ -404,6 +477,44 @@ class MetaLoadingResetTest(unittest.TestCase):
         self.assertEqual(result["batchMeta"]["display_name"], "B 卷")
         self.assertEqual(result["yearValue"], "2024", "复位必须先于重画：年份要真的落进输入框")
         self.assertEqual(result["nameValue"], "B 卷", "卷名照旧从 meta 画出来")
+
+    @unittest.skipUnless(NODE, "本机没有 node：跑不了真实插件 JS")
+    def test_list_reset_empties_fields_and_stops_auto_sync(self) -> None:
+        result = self._run("listReset")
+        self.assertEqual(result["loaded"]["batchId"], "B-001", "前置：先真的进过一批")
+        self.assertEqual(result["loaded"]["yearValue"], "2024", "前置：面板上确实摆着旧批的值")
+        reset = result["reset"]
+        self.assertEqual(reset["batchId"], "", "列表态不许认领任何批次")
+        self.assertIsNone(reset["batchCard"], "列表态不许残留旧批次卡片")
+        self.assertEqual(reset["batchMeta"], {}, "列表态 meta 必须为空")
+        self.assertEqual(reset["schools"], 0, "列表态学校名单必须清空")
+        self.assertEqual(reset["yearValue"], "", "年份输入框必须清空")
+        self.assertEqual(reset["nameValue"], "", "卷名输入框必须清空")
+        state = reset["state"]
+        self.assertFalse(state["metaLoading"], "列表态不许卡在加载态")
+        self.assertFalse(state["hidden"], "列表态面板必须可见（显示为空，不是整块藏掉）")
+        self.assertEqual(state["ariaBusy"], "")
+        self.assertEqual(state["dataLoading"], "")
+        self.assertEqual(result["callsAfter"], [], "列表空态下自动同步 / 改名不许发任何请求")
+        self.assertEqual(result["waiters"], [], "不许留下 pending.set_meta 在飞")
+
+    @unittest.skipUnless(NODE, "本机没有 node：跑不了真实插件 JS")
+    def test_list_reset_discards_a_late_batch_response(self) -> None:
+        result = self._run("listResetLate")
+        self.assertTrue(result["during"]["metaLoading"], "前置：A 的加载确实在飞")
+        self.assertEqual(result["afterReset"]["batchId"], "", "回到列表立刻归零")
+        self.assertFalse(result["afterReset"]["state"]["metaLoading"], "归零时加载态必须收干净")
+        after = result["after"]
+        self.assertEqual(result["card"], None, "回到列表后旧卡片响应一律丢弃")
+        self.assertEqual(after["batchId"], "", "旧响应不许把批号认领回来")
+        self.assertIsNone(after["batchCard"], "旧响应不许把卡片摆回面板")
+        self.assertEqual(after["batchMeta"], {}, "旧响应不许把 meta 灌回列表")
+        self.assertEqual(after["schools"], 0)
+        self.assertEqual(after["yearValue"], "", "列表态年份必须保持为空")
+        self.assertEqual(after["nameValue"], "", "列表态卷名必须保持为空")
+        self.assertFalse(after["state"]["metaLoading"])
+        self.assertFalse(after["state"]["hidden"])
+        self.assertEqual(result["calls"], ["pending.batch_list"], "旧响应之后也不许补发同步")
 
     def _run(self, scenario: str) -> dict:
         if not DIST.is_dir():

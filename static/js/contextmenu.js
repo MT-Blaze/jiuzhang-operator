@@ -1,17 +1,6 @@
-/**
- * 宿主右键菜单（军令 #16 模块一）。
- *
- * 规矩：
- * - 只在底座自己的区域开菜单（左栏插件行、文件夹行、底栏输出区）；
- *   中间画布的右键交给插件自己决定，底座一律不拦。
- * - 菜单是原生 DOM + textContent 拼的，不拼 innerHTML（AGENTS §5）。
- * - 键盘可达：Esc 关、↑↓ 走、Enter/Space 执行、焦点关闭后还给发起元素（AGENTS §6）。
- */
 (function () {
   "use strict";
-
   var openMenu = null;
-
   function closeMenu(restoreFocus) {
     if (!openMenu) return;
     var owner = openMenu;
@@ -24,7 +13,6 @@
       owner.anchor.focus();
     }
   }
-
   function onKeydown(event) {
     if (!openMenu) return;
     if (event.key === "Escape") {
@@ -49,15 +37,12 @@
       if (buttons.length) buttons[0].focus();
     }
   }
-
   function onBlur() {
     closeMenu(false);
   }
-
   function onOutside(event) {
     if (openMenu && !openMenu.el.contains(event.target)) closeMenu(false);
   }
-
   function place(el, x, y) {
     el.style.left = "0px";
     el.style.top = "0px";
@@ -67,17 +52,11 @@
     el.style.left = Math.min(Math.max(8, x), maxX) + "px";
     el.style.top = Math.min(Math.max(8, y), maxY) + "px";
   }
-
-  /**
-   * 打开一个菜单。
-   * @param {Object} spec {x, y, anchor, items:[{label, run, disabled, checked}]}
-   */
   function open(spec) {
     var options = spec || {};
     var items = Array.isArray(options.items) ? options.items : [];
     closeMenu(false);
     if (!items.length) return;
-
     var menu = document.createElement("div");
     menu.className = "ws-menu";
     menu.setAttribute("role", "menu");
@@ -89,8 +68,7 @@
         line.className = "ws-menu-sep";
         line.setAttribute("role", "separator");
         menu.appendChild(line);
-        return;
-      }
+        return; }
       var button = document.createElement("button");
       button.type = "button";
       button.className = "ws-menu-item";
@@ -100,22 +78,18 @@
         button.disabled = true;
         button.setAttribute("aria-disabled", "true");
       } else {
-        buttons.push(button);
-      }
+        buttons.push(button); }
       if (typeof item.hint === "string" && item.hint) {
         var hint = document.createElement("span");
         hint.className = "ws-menu-hint";
         hint.textContent = item.hint;
-        button.appendChild(hint);
-      }
+        button.appendChild(hint); }
       button.addEventListener("click", function () {
         var run = item.run;
         closeMenu();
-        if (typeof run === "function") run();
-      });
+        if (typeof run === "function") run(); });
       menu.appendChild(button);
     });
-
     document.body.appendChild(menu);
     place(menu, Number(options.x) || 0, Number(options.y) || 0);
     openMenu = { el: menu, buttons: buttons, anchor: options.anchor || null };
@@ -125,10 +99,8 @@
     if (buttons.length) buttons[0].focus();
     else menu.focus && menu.focus();
   }
-
   function isOpen() {
     return !!openMenu;
   }
-
   window.JzoMenu = { open: open, close: function () { closeMenu(); }, isOpen: isOpen };
 })();

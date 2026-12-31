@@ -198,6 +198,16 @@ class QuestionContractTest(unittest.TestCase):
                 with self.assertRaises(question_contract.ContractError):
                     question_contract.validate(document)
 
+    def test_15_long_text_answer_final_matches_content_limit(self) -> None:
+        long_text = "答" * 3000
+        document = _document(
+            type="fill_blank",
+            answer={"kind": "text", "content": long_text, "final": long_text},
+        )
+        document.pop("options")
+        question = question_contract.validate(document)
+        self.assertEqual(question.answer.final, long_text)
+
 
 if __name__ == "__main__":
     unittest.main()

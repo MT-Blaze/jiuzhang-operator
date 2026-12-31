@@ -1,406 +1,57 @@
-/* 右栏插件面板样式由入住插件自带（如数据看板插件），底座不写死业务面板。 */
-
-/* ============ 拖拽手柄：视觉隐形，命中区比 gutter 宽 ============ */
-.ws-resizer {
-  position: relative;
-  z-index: 30;
-  background: transparent;
-  /* 触摸设备与拖拽脚本都要独占手势，不许浏览器拿去滚动 */
-  touch-action: none;
-}
-
-/* 发丝线：默认透明，悬停/聚焦/拖拽中才显色——「隐形手柄」不等于看不见反馈 */
-.ws-resizer::before {
-  content: "";
-  position: absolute;
-  background: transparent;
-  transition: background 150ms ease;
-}
-
-/* 命中区向两侧各扩 3px：gutter 只有 5px，纯 5px 的热区鼠标很难抓稳 */
-.ws-resizer::after {
-  content: "";
-  position: absolute;
-}
-
+.ws-resizer { position: relative; z-index: 30; background: transparent; touch-action: none; }
+.ws-resizer::before { content: ""; position: absolute; background: transparent; transition: background 150ms ease; }
+.ws-resizer::after { content: ""; position: absolute; }
 .ws-resizer-v { cursor: col-resize; }
 .ws-resizer-v::before { top: 0; bottom: 0; left: 50%; width: 1px; margin-left: -0.5px; }
 .ws-resizer-v::after { top: 0; bottom: 0; left: -3px; right: -3px; }
-
 .ws-resizer-h { cursor: row-resize; }
 .ws-resizer-h::before { left: 0; right: 0; top: 50%; height: 1px; margin-top: -0.5px; }
 .ws-resizer-h::after { left: 0; right: 0; top: -3px; bottom: -3px; }
-
-.ws-resizer:hover::before,
-.ws-resizer:focus-visible::before,
-.ws-page[data-resizing] .ws-resizer::before {
-  background: var(--accent);
-}
-
-.ws-resizer:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-/* 拖拽进行中：iframe 必须让出指针事件。
-   否则鼠标一旦滑进插件文档，事件就被 iframe 吞掉、不再冒泡到宿主，
-   mousemove 断流，手柄当场「卡死」在半路——纯原生拖拽最经典的暗坑。 */
-.ws-page[data-resizing] iframe {
-  pointer-events: none;
-}
-
-.ws-page[data-resizing] {
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.ws-page[data-resizing="side"],
-.ws-page[data-resizing="context"] { cursor: col-resize; }
+.ws-resizer:hover::before, .ws-resizer:focus-visible::before, .ws-page[data-resizing] .ws-resizer::before { background: var(--accent); }
+.ws-resizer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-page[data-resizing] iframe { pointer-events: none; }
+.ws-page[data-resizing] { user-select: none; -webkit-user-select: none; }
+.ws-page[data-resizing="side"], .ws-page[data-resizing="context"] { cursor: col-resize; }
 .ws-page[data-resizing="dock"] { cursor: row-resize; }
-
-/* 拖拽全程光标统一：否则鼠标滑过按钮/文本时会闪成 pointer 与 I 形，
-   看着像「手柄掉了」。!important 只在拖拽这几百毫秒里生效。 */
 html.ws-dragging { cursor: col-resize; }
 html.ws-dragging.ws-drag-y { cursor: row-resize; }
-html.ws-dragging * {
-  cursor: inherit !important;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-/* ============ 中栏画布：Tabs + 面板 ============ */
-.ws-canvas {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-/* 页签栏贴顶：两端各钉一枚侧栏开关，页签吃掉中间的剩余宽度并自行横滚，
-   开关永远贴边不被挤走，也不会跟着页签一起滚出视口。 */
-.ws-tabs-wrap {
-  display: flex;
-  align-items: flex-end;
-  gap: 0;
-  flex: none;
-  padding-left: 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
-}
-
-/* 页签栏上下收窄（2026-12-13 布局压缩）：两端开关跟着页签一起变矮。
-   只在本条页签栏里收，基础 .ws-rail-toggle 的 44px 触控规格原样保留。 */
-.ws-tabs-wrap .ws-rail-toggle {
-  width: 30px;
-  height: 28px;
-  border-radius: 6px;
-}
-
-.ws-tabs {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  /* 中间整段交给页签，右端开关才会被推到最右；页签自身从左边排起 */
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 2px 0 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
-}
-
-.ws-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  min-height: 26px;
-  padding: 2px 8px 2px 10px;
-  border: 1px solid var(--line);
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  background: var(--paper-deep);
-  color: var(--faint);
-  font-family: inherit;
-  font-size: 0.76rem;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ws-tab[aria-selected="true"] {
-  color: var(--ink);
-  background: var(--paper);
-  border-color: var(--line-strong);
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-
-/* 固定 120px 时标题必须省略号收尾，不许把关闭钮挤出框外 */
-.ws-tab-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ws-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.ws-tab-state {
-  font-size: 0.66rem;
-  color: var(--faint);
-}
-
-.ws-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--faint);
-  font-size: 0.9rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.ws-tab-close:hover,
-.ws-tab-close:focus-visible {
-  background: var(--accent-soft);
-  color: var(--ink);
-  outline: none;
-}
-
-/* ===== 页签分组合并（军令 #16 模块三第 2 条） =====
-   同组（同一文件夹，或都没进组）的页签收成一个「组名页签」，单击摊开子页签。
-   摊开的列表用 fixed 定位：#wsTabs 为横滚必须裁剪溢出，列表留在里面会「点开看不见」。 */
-.ws-tab-group {
-  display: flex;
-  align-items: flex-end;
-  flex: 0 0 auto;
-}
-
-.ws-tab-group-chip .ws-tab-caret {
-  font-size: 0.7rem;
-  color: var(--faint);
-}
-
-.ws-tab-group-chip.is-active {
-  color: var(--ink);
-  background: var(--paper);
-  border-color: var(--line-strong);
-}
-
-.ws-tab-count {
-  font-size: 0.7rem;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(31, 28, 24, 0.08);
-  color: var(--muted);
-}
-
-.ws-tab-group-list {
-  position: fixed;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 320px;
-  overflow: auto;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--card);
-  box-shadow: 0 12px 28px rgba(31, 28, 24, 0.18);
-  scrollbar-width: thin;
-}
-
-.ws-tab-group-list[hidden] {
-  display: none;
-}
-
-/* 下拉里的子页签占满一行，120px 固定宽只管页签栏那一条，不管摊开的列表 */
-.ws-tab-group-list .ws-tab,
-.ws-page.ws-tabs-many .ws-tab-group-list .ws-tab {
-  flex: 0 0 auto;
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.ws-canvas-body {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-}
-
-/* 面板叠放：非活动页留在 DOM 里但隐身，保住对话滚动位置与 iframe 会话 */
-.ws-tab-panel {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-
-.ws-tab-panel[hidden] {
-  display: none;
-}
-
-.ws-plugin-frame {
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 0;
-  border: 0;
-  display: block;
-  background: var(--paper);
-}
-
-/* 插件自己要求的临时全屏：悬浮切题画板的遮罩必须盖住整个工作区，
-   而不是只盖中间那栏；关闭画板即摘掉这个类，其它布局一概不动。 */
-.ws-tab-panel.ws-plugin-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9000;
-  background: var(--paper);
-}
-
-/* 顶层 portal（不接管整页）：面板铺满视口但底色透明，clip-path 只露出
-   「原舞台 ＋ 插件浮层」两块轮廓，轮廓之外的左/右/下三区照常可见可点。
-   裁切轮廓由 stage_portal.js 按原舞台与浮层的实时矩形写成内联样式。 */
-.ws-tab-panel.ws-plugin-portal {
-  position: fixed;
-  inset: 0;
-  z-index: 9000;
-  background: transparent;
-}
-
-.ws-tab-panel.ws-plugin-portal > .ws-plugin-frame {
-  background: transparent;
-}
-
-.ws-frame-note {
-  flex: none;
-  margin: 0;
-  padding: 6px 14px;
-  border-top: 1px solid var(--line);
-  background: var(--card);
-  color: var(--faint);
-  font-size: 0.75rem;
-}
-
-.ws-frame-error {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  color: var(--down);
-  font-size: 0.86rem;
-  text-align: center;
-}
-
-/* ============ 底栏：底座托管的输出/事件区 ============ */
-.ws-dock {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  border-top: 1px solid var(--line);
-  background: var(--card);
-}
-
-.ws-dock-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex: none;
-  /* 极简行高（2026-12-04）：标签栏只当一条"抽屉把手"用，不许占两行字的气派。
-     上下各 1px + 20px 控件 + 1px 分隔线 = 23px，加 .ws-dock 的 1px 上边线共 24px。
-     高度全靠数值钉死：不靠内容撑，字体换了也不会长胖。 */
-  padding: 1px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.ws-dock-head h2 {
-  margin: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.ws-dock-tabs {
-  display: flex;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-.ws-dock-tab {
-  flex: none;
-  /* 20px 是"点得着"的底线（且满足 ≥20px 命中区），字号 12px + line-height 1，
-     上下各 2px padding，1px 透明边框：换字号也不会把这条栏撑高。 */
-  min-height: 20px;
-  padding: 2px 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--faint);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ws-dock-tab:hover,
-.ws-dock-tab:focus-visible {
-  color: var(--ink);
-  background: var(--accent-soft);
-  outline: none;
-}
-
-.ws-dock-tab[aria-selected="true"] {
-  color: var(--ink);
-  border-color: var(--line-strong);
-  background: var(--paper);
-  font-weight: 600;
-}
-
-.ws-dock-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-
-/* 同排的「清空 / 折叠」跟着收：只压底栏这一处，不动全局 .ws-btn-sm
-   （对话框、设置页的按钮照旧）。窄屏那套 44px 触控热区归 overlay 的窄屏断点，
-   这里只用 min-width 限定桌面段，绝不压过它。 */
+html.ws-dragging * { cursor: inherit !important; user-select: none; -webkit-user-select: none; }
+.ws-canvas { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.ws-tabs-wrap { display: flex; align-items: flex-end; gap: 0; flex: none; padding-left: 8px; border-bottom: 1px solid var(--line); background: var(--card); }
+.ws-tabs-wrap .ws-rail-toggle { width: 30px; height: 28px; border-radius: 6px; }
+.ws-tabs { display: flex; align-items: flex-end; gap: 4px; flex: 1 1 auto; min-width: 0; padding: 2px 0 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.ws-tab { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 26px; padding: 2px 8px 2px 10px; border: 1px solid var(--line); border-bottom: none; border-radius: 6px 6px 0 0; background: var(--paper-deep); color: var(--faint); font-family: inherit; font-size: 0.76rem; white-space: nowrap; cursor: pointer; }
+.ws-tab[aria-selected="true"] { color: var(--ink); background: var(--paper); border-color: var(--line-strong); box-shadow: inset 0 2px 0 var(--accent); }
+.ws-tab-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-tab-state { font-size: 0.66rem; color: var(--faint); }
+.ws-tab-close { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: none; border-radius: 4px; background: transparent; color: var(--faint); font-size: 0.9rem; line-height: 1; cursor: pointer; }
+.ws-tab-close:hover, .ws-tab-close:focus-visible { background: var(--accent-soft); color: var(--ink); outline: none; }
+.ws-tab-group { display: flex; align-items: flex-end; flex: 0 0 auto; }
+.ws-tab-group-chip .ws-tab-caret { font-size: 0.7rem; color: var(--faint); }
+.ws-tab-group-chip.is-active { color: var(--ink); background: var(--paper); border-color: var(--line-strong); }
+.ws-tab-count { font-size: 0.7rem; padding: 1px 7px; border-radius: 999px; background: rgba(31, 28, 24, 0.08); color: var(--muted); }
+.ws-tab-group-list { position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); box-shadow: 0 12px 28px rgba(31, 28, 24, 0.18); scrollbar-width: thin; }
+.ws-tab-group-list[hidden] { display: none; }
+.ws-tab-group-list .ws-tab, .ws-page.ws-tabs-many .ws-tab-group-list .ws-tab { flex: 0 0 auto; width: 100%; justify-content: flex-start; }
+.ws-canvas-body { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.ws-tab-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ws-tab-panel[hidden] { display: none; }
+.ws-plugin-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; display: block; background: var(--paper); }
+.ws-tab-panel.ws-plugin-overlay { position: fixed; inset: 0; z-index: 9000; background: var(--paper); }
+.ws-tab-panel.ws-plugin-portal { position: fixed; inset: 0; z-index: 9000; background: transparent; }
+.ws-tab-panel.ws-plugin-portal > .ws-plugin-frame { background: transparent; }
+.ws-frame-note { flex: none; margin: 0; padding: 6px 14px; border-top: 1px solid var(--line); background: var(--card); color: var(--faint); font-size: 0.75rem; }
+.ws-frame-error { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 24px; color: var(--down); font-size: 0.86rem; text-align: center; }
+.ws-dock { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border-top: 1px solid var(--line); background: var(--card); }
+.ws-dock-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex: none; padding: 1px 12px; border-bottom: 1px solid var(--line); }
+.ws-dock-head h2 { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.ws-dock-tabs { display: flex; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.ws-dock-tab { flex: none; min-height: 20px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--faint); font-family: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.ws-dock-tab:hover, .ws-dock-tab:focus-visible { color: var(--ink); background: var(--accent-soft); outline: none; }
+.ws-dock-tab[aria-selected="true"] { color: var(--ink); border-color: var(--line-strong); background: var(--paper); font-weight: 600; }
+.ws-dock-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 @media (min-width: 769px) {
-  .ws-dock-tools .ws-btn-sm {
-    min-height: 20px;
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 11px;
-    line-height: 1;
-  }
+  .ws-dock-tools .ws-btn-sm { min-height: 20px; padding: 2px 8px; border-radius: 6px; font-size: 11px; line-height: 1; }
 }
-
-.ws-dock-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  /* 展开后正文与标签栏之间原来 9px（1px 分隔线 + 8px 内边距），收到 7px */
-  padding: 6px 14px 10px;
-  scrollbar-gutter: stable;
-}
-
+.ws-dock-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 14px 10px; scrollbar-gutter: stable; }

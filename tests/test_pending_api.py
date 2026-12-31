@@ -484,6 +484,54 @@ class PendingApiContractTest(unittest.TestCase):
         self.assertFalse(pending_assets[0].exists(), "搬走就是搬走，池子里不留副本")
         self.assertTrue(result["question"]["images"][0]["uri"].startswith("/static/uploads/"))
 
+    def test_10b_unregistered_pending_image_is_collected_on_approve(self) -> None:
+        """历史修复脚本只写 doc_json 没登记 assets_json：入库时按文档引用补搬并改写 URI。"""
+        status, body = self._save([{
+            "question": _question(182, images=[{
+                "id": "img_pending_orphan", "role": "stem",
+                "uri": "/static/uploads/img_pending_orphan.png", "alt": "题图",
+            }]),
+            "assets": [{
+                "id": "img_pending_orphan",
+                "data_url": "data:image/png;base64," + base64.b64encode(PNG).decode(),
+            }],
+        }])
+        self.assertEqual(status, 201, body)
+        pending_id = body["saved_ids"][0]
+        status, listing = self._request(f"/api/pending/batches/{body['batch_id']}/questions")
+        self.assertEqual(status, 200, listing)
+        item = next(one for one in listing["items"] if one["id"] == pending_id)
+        uri = item["question"]["images"][0]["uri"]
+        self.assertTrue(uri.startswith("/static/pending/"), uri)
+        pending_file = self.data_dir / "pending_assets" / uri.rsplit("/", 1)[-1]
+        self.assertTrue(pending_file.is_file())
+        con = sqlite3.connect(str(self.data_dir / "pending.db"))
+        try:
+            con.execute("UPDATE pending_questions SET assets_json = '[]' WHERE id = ?",
+                        (pending_id,))
+            con.commit()
+        finally:
+            con.close()
+
+        status, result = self._request(
+            f"/api/pending/items/{pending_id}/approve", "POST", {})
+        self.assertEqual(status, 200, result)
+        moved = self.data_dir / "uploads" / ("img_" + pending_file.name[len("pimg_"):])
+        self.assertTrue(moved.is_file(), "漏登记的待审图入库时照样搬进 uploads/")
+        self.assertFalse(pending_file.exists(), "搬走就是搬走，池子里不留副本")
+        self.assertTrue(result["question"]["images"][0]["uri"].startswith("/static/uploads/"))
+
+    def test_10c_empty_solution_is_treated_as_absent(self) -> None:
+        """空字符串 solution 按「没有解析」处理，不因契约 min=1 把整题拒收。"""
+        question = _question(183)
+        question["solution"] = ""
+        status, body = self._save([{"question": question}])
+        self.assertEqual(status, 201, body)
+        status, result = self._request(
+            f"/api/pending/items/{body['saved_ids'][0]}/approve", "POST", {})
+        self.assertEqual(status, 200, result)
+        self.assertNotIn("solution", result["question"])
+
     def test_11_pending_db_is_a_file_of_its_own(self) -> None:
         self.assertTrue((self.data_dir / "pending.db").is_file())
         bank_db = self.data_dir / "banks" / f"{PLUGIN_ID}.v2.db"

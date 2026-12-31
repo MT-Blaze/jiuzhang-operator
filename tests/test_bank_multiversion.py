@@ -86,26 +86,32 @@ class MultiversionSchemaTest(unittest.TestCase):
     def test_01_schema_declares_versions_books_chapters_and_union_exam_points(self) -> None:
         """原 #01：并集与版本归属由结构声明，考点不带 textbook_id。"""
         for table in ("dim_textbook_versions", "dim_textbooks",
-                      "dim_textbook_chapters", "dim_exam_points",
+                      "dim_textbook_chapters", "dim_knowledge_points",
                       "legacy_textbook_map"):
             self.assertIn(f"CREATE TABLE {table}", self.schema)
-        exam_points = self.schema.split("CREATE TABLE dim_exam_points", 1)[1]
-        exam_points = exam_points.split(";", 1)[0]
-        self.assertNotIn("textbook_id", exam_points, "考点是并集，不许绑版本")
+        # v26 考点链路四表已删；知识点不带 textbook_id，跨版本共享。
+        for dropped in ("dim_exam_points", "knowledge_exam_map",
+                        "question_exam_map", "exam_focus_nodes"):
+            self.assertNotIn(f"CREATE TABLE {dropped}", self.schema)
+        knowledge = self.schema.split("CREATE TABLE dim_knowledge_points", 1)[1]
+        knowledge = knowledge.split(";", 1)[0]
+        self.assertNotIn("textbook_id", knowledge, "知识点是并集，不许绑版本")
 
     def test_02_engine_layer_knows_the_v18_tables(self) -> None:
         """原 #02：结构守卫和版本号认 v18 新表（含两层题目模型与四类新对象）。"""
         paths = self.modules["paths"]
         builder = self.modules["builder"]
-        self.assertEqual(paths.SCHEMA_VERSION, 27)
+        self.assertEqual(paths.SCHEMA_VERSION, 30)
         for table in ("dim_textbook_versions", "dim_textbooks", "dim_textbook_chapters",
-                      "dim_exam_points", "legacy_textbook_map",
+                      "dim_knowledge_points", "legacy_textbook_map",
                       "stems", "stem_options", "stem_exams", "dim_modules",
                       "question_usage", "question_tag_states"):
             self.assertIn(table, builder.BASE_TABLES,
                           f"结构守卫没把 {table} 当必需表，缺表库会被静默打开")
-        for table in ("question_options", "question_exams", "question_statistics"):
-            self.assertNotIn(table, builder.BASE_TABLES, f"v18 已删除 {table}")
+        for table in ("question_options", "question_exams", "question_statistics",
+                      "dim_exam_points", "knowledge_exam_map",
+                      "question_exam_map", "exam_focus_nodes"):
+            self.assertNotIn(table, builder.BASE_TABLES, f"已删除 {table}")
 
     def test_03_constraints_reject_real_violations(self) -> None:
         """原 #03：真插违规记录必须被拒，CHECK/UNIQUE 不是摆设。"""
@@ -140,14 +146,16 @@ class MultiversionSchemaTest(unittest.TestCase):
                     con.execute(
                         "INSERT INTO legacy_textbook_map (legacy_id, textbook_id)"
                         " VALUES ('tb_bbbbbbbb', 19101)")
-                # 考点编码全局唯一
+                # 知识点编码全局唯一
                 con.execute(
-                    "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
-                    " VALUES (19301, '共享考点', 'tp_kx00019301', 0, ?)", (subject,))
+                    "INSERT INTO dim_knowledge_points"
+                    " (id, name, code, sort_order, subject_id, parent_id)"
+                    " VALUES (19301, '共享知识点', 'kp_00019301', 0, ?, NULL)", (subject,))
                 with self.assertRaises(sqlite3.IntegrityError):
                     con.execute(
-                        "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
-                        " VALUES (19302, '重复考点', 'tp_kx00019301', 1, ?)", (subject,))
+                        "INSERT INTO dim_knowledge_points"
+                        " (id, name, code, sort_order, subject_id, parent_id)"
+                        " VALUES (19302, '重复知识点', 'kp_00019301', 1, ?, NULL)", (subject,))
                 con.rollback()
             finally:
                 con.close()
@@ -175,8 +183,8 @@ class UpgradeStructureTest(unittest.TestCase):
         finally:
             con.close()
 
-    def test_04_upgrade_backfills_v15_objects_without_losing_rows(self) -> None:
-        """原 #04：升级不丢题，补齐扩展表与旧 ID 映射，版本最后才写。"""
+    def test_04_legacy_v14_is_backed_up_and_rebuilt(self) -> None:
+        """原 v14→v15 历史迁移层已退役：老库先整库备份，再按当前结构重建，绝不静默覆盖。"""
         path = self._fresh()
         con = sqlite3.connect(path)
         try:
@@ -199,12 +207,20 @@ class UpgradeStructureTest(unittest.TestCase):
             con.execute("DROP TABLE bank_meta")
             con.execute("PRAGMA user_version = 14")
             con.commit()
-            before = int(con.execute("SELECT COUNT(*) FROM questions").fetchone()[0])
         finally:
             con.close()
 
         report = self.builder.build_engine(db_path=path)
-        self.assertFalse(report.created, "合法 v14 库应原地升级，不该重建")
+        self.assertTrue(report.created, "v14 历史兼容层已退役，按备份后重建处理")
+        backups = list(self.dir.glob(path.name + ".invalid-*.bak"))
+        self.assertEqual(1, len(backups), "重建前必须先留 .invalid-*.bak")
+        saved = sqlite3.connect(backups[0])
+        try:
+            self.assertEqual(1, int(saved.execute(
+                "SELECT COUNT(*) FROM questions WHERE id = 'q_v14keep0001'"
+            ).fetchone()[0]), "备份里必须保留原题")
+        finally:
+            saved.close()
         con = sqlite3.connect(path)
         try:
             self.assertEqual(self.modules["paths"].SCHEMA_VERSION,
@@ -213,14 +229,10 @@ class UpgradeStructureTest(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
             for table in ("question_extensions", "legacy_textbook_map", "bank_meta",
                           "stems", "stem_options", "stem_exams"):
-                self.assertIn(table, names, f"升级后缺表 {table}")
-            columns = {row[1] for row in con.execute("PRAGMA table_info(questions)")}
-            for column in ("status", "revision", "author", "schema_version"):
-                self.assertIn(column, columns)
-            self.assertEqual(before, int(con.execute(
-                "SELECT COUNT(*) FROM questions").fetchone()[0]), "升级改变了题目行数")
+                self.assertIn(table, names, f"重建后缺表 {table}")
             books = int(con.execute("SELECT COUNT(*) FROM dim_textbooks").fetchone()[0])
-            mapped = int(con.execute("SELECT COUNT(*) FROM legacy_textbook_map").fetchone()[0])
+            mapped = int(con.execute(
+                "SELECT COUNT(*) FROM legacy_textbook_map").fetchone()[0])
             self.assertEqual(books, mapped, "每册教材都必须有旧 ID 映射")
             self.assertEqual([], con.execute("PRAGMA foreign_key_check").fetchall())
             self.assertEqual("ok", con.execute("PRAGMA integrity_check").fetchone()[0])
@@ -276,8 +288,8 @@ class UpgradeStructureTest(unittest.TestCase):
                 con_migrated.close()
             self.assertEqual(expected, actual, f"{table} 迁移后与新建库结构不一致")
 
-    def test_07_second_textbook_reuses_the_same_exam_points(self) -> None:
-        """原 #07：新版本接入只加自己的目录与映射，考点零复制。"""
+    def test_07_second_textbook_reuses_the_same_knowledge_points(self) -> None:
+        """原 #07：新版本接入只加自己的目录与映射，知识点按学科共享、不复制。"""
         path = self._fresh()
         con = sqlite3.connect(path)
         con.execute("PRAGMA foreign_keys = ON")
@@ -299,14 +311,16 @@ class UpgradeStructureTest(unittest.TestCase):
                 "INSERT INTO dim_textbook_chapters (id, name, code, sort_order,"
                 " textbook_id, parent_id) VALUES (19202, 'B章', 'test_b_ch1', 0, 19102, NULL)")
             con.execute(
-                "INSERT INTO dim_exam_points (id, name, code, sort_order, subject_id)"
-                " VALUES (19302, '共享考点乙', 'tp_kx00019302', 0, ?)", (subject,))
+                "INSERT INTO dim_knowledge_points"
+                " (id, name, code, sort_order, subject_id, parent_id)"
+                " VALUES (19302, '共享知识点乙', 'kp_00019302', 0, ?, NULL)", (subject,))
             con.commit()
-            self.assertEqual(19302, con.execute(
-                "SELECT MAX(id) FROM dim_exam_points").fetchone()[0])
-            # 考点总数由两本教材共享，不随版本增加而复制
+            columns = {row[1] for row in con.execute(
+                "PRAGMA table_info(dim_knowledge_points)")}
+            self.assertNotIn("textbook_id", columns, "知识点是学科并集，不许绑教材版本")
+            # 知识点不随第二册教材复制：仍是同一行共享。
             self.assertEqual(1, con.execute(
-                "SELECT COUNT(*) FROM dim_exam_points WHERE code LIKE 'tp_kx000193%'"
+                "SELECT COUNT(*) FROM dim_knowledge_points WHERE code = 'kp_00019302'"
             ).fetchone()[0])
             self.assertEqual([], con.execute("PRAGMA foreign_key_check").fetchall())
         finally:

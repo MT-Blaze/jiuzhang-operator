@@ -98,6 +98,51 @@ class CompleteCallTest(unittest.TestCase):
         paths = {route.path for route in ai_api.router.routes}
         self.assertIn("/api/ai/complete", paths)
 
+    def test_04_disables_thinking_for_known_providers(self) -> None:
+        cases = [
+            (ai_api.AiBinding("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "k", "deepseek-v4.1-flash-1214", "阿里百炼"),
+             {"enable_thinking": False}),
+            (ai_api.AiBinding("https://api.deepseek.com/v1", "k", "deepseek-v4", "DeepSeek"),
+             {"thinking": {"type": "disabled"}}),
+            (ai_api.AiBinding("https://dash.test/v1", "k", "qwen3-max", "通义"),
+             {"enable_thinking": False}),
+        ]
+        for binding, expected in cases:
+            response = FakeResponse({"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]})
+            with mock.patch.object(ai_api.urllib.request, "urlopen", return_value=response) as mocked:
+                ai_api._complete(binding, "sys", "prompt", temperature=0.2, max_tokens=500)
+            sent = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+            for key, value in expected.items():
+                self.assertEqual(sent.get(key), value, (binding.model, sent))
+            self.assertNotIn("reasoning_effort", sent)
+        unknown = ai_api.AiBinding("https://api.example.test/v1", "k", "model-x", "未知")
+        response = FakeResponse({"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]})
+        with mock.patch.object(ai_api.urllib.request, "urlopen", return_value=response) as mocked:
+            ai_api._complete(unknown, "sys", "prompt", temperature=0.2, max_tokens=500)
+        sent = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertNotIn("enable_thinking", sent)
+        self.assertNotIn("thinking", sent)
+
+    def test_05_disabled_thinking_can_be_opted_out(self) -> None:
+        binding = ai_api.AiBinding("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "k", "deepseek-v4.1-flash-1214", "阿里百炼")
+        response = FakeResponse({"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]})
+        with mock.patch.object(ai_api.urllib.request, "urlopen", return_value=response) as mocked:
+            ai_api._complete(binding, "sys", "prompt", temperature=0.2, max_tokens=500,
+                             disable_thinking=False)
+        sent = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+        self.assertNotIn("enable_thinking", sent)
+
+    def test_06_empty_content_from_reasoning_truncation_is_explained(self) -> None:
+        binding = ai_api.AiBinding("https://api.example.test/v1", "k", "m", "a")
+        response = FakeResponse({"choices": [{"finish_reason": "length", "message": {
+            "content": "", "reasoning_content": "思考过程占满了全部输出预算"}}]})
+        with mock.patch.object(ai_api.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(ai_api.AiUnavailable) as caught:
+                ai_api._complete(binding, "s", "p", temperature=0.2, max_tokens=1600)
+        message = str(caught.exception)
+        self.assertIn("finish_reason=length", message)
+        self.assertIn("max_tokens", message)
+
 
 if __name__ == "__main__":
     unittest.main()

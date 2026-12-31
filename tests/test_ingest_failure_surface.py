@@ -213,8 +213,8 @@ class AutoSplitDisabledSurfaceTest(_Isolated):
         self.assertEqual(route.get("failures") or [], [])
         self.assertTrue(route.get("done"))
         texts = [str(row.get("text") or "") for row in route.get("progress") or []]
-        self.assertTrue(any("自动切题已关闭" in text for text in texts))
-        self.assertTrue(any("框选切题" in text for text in texts))
+        self.assertTrue(any("没有可用的云端整卷识别模型" in text for text in texts))
+        self.assertTrue(any("手动新增切题" in text for text in texts))
         kept_pages = service.list_batch_questions(batch_id)["page_images"]
         self.assertEqual(len(kept_pages), 1, "原卷页图必须保存供左栏浏览与手动框选")
         self.assertEqual(kept_pages[0]["name"], "pimg_0123456789abcdef.png")

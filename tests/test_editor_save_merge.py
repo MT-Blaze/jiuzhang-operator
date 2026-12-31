@@ -245,8 +245,9 @@ const approveItem = {
   batchId: "B-001",
   status: "pending",
   source: "source-text",
-  // 辅助栏只拿得到选区的稀疏快照：tags / meta / taxonomy 名称都不在这里。
-  question: { id: "", images: [], extensions: {}, source: null },
+  // 池内底档（后端 approve_engine 对稀疏选区也会以池内文档兜底合并）；
+  // 这里给全底验证前端 mergeDoc 不覆盖非受管字段。
+  question: JSON.parse(JSON.stringify(poolDoc)),
 };
 
 const approveMeta = Object.assign({}, saveMeta, { module_code: "M01", stem_key: "s_pmerge01" });

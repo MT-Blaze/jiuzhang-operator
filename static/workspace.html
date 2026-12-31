@@ -69,16 +69,13 @@
         </div>
       </footer>
     </aside>
-
     <!-- 左栏与中栏之间的拖拽手柄：隐形，命中区比视觉轨道宽 -->
     <div class="ws-resizer ws-resizer-v" id="wsResizerSide" data-resize="side" role="separator"
       aria-orientation="vertical" tabindex="0" aria-label="拖动调整左栏宽度"></div>
-
     <!-- 中栏：通用画布。Tabs 承载原生控制台与 iframe 插件，底座只负责渲染舞台 -->
     <main class="ws-center" role="main" aria-label="画布与当前任务舞台">
       <!-- 画布不再有独立舞台头：页签栏紧贴顶边，当前任务名只留给读屏（aria-live）。 -->
       <h1 class="sr-only" id="wsStageTitle" aria-live="polite">工作台</h1>
-
       <div class="ws-canvas" id="wsCanvas">
         <div class="ws-tabs-wrap">
           <!-- 左右侧栏开关（2026-11-14）：图标钉在页签栏两端，常驻可见，
@@ -117,11 +114,9 @@
         </div>
       </div>
     </main>
-
     <!-- 中栏与右栏之间的拖拽手柄 -->
     <div class="ws-resizer ws-resizer-v" id="wsResizerCtx" data-resize="context" role="separator"
       aria-orientation="vertical" tabindex="0" aria-label="拖动调整右栏宽度"></div>
-
     <!-- 右栏：辅助栏。视图/元数据/AI 帮改/审核动作由入住插件自己决定；
          栏本身归底座，开合统一走页签栏右端的图标开关。 -->
     <aside class="ws-context" id="wsContext" role="complementary" aria-label="辅助栏">
@@ -146,11 +141,9 @@
         </section>
       </div>
     </aside>
-
     <!-- 中栏与底栏之间的拖拽手柄 -->
     <div class="ws-resizer ws-resizer-h" id="wsResizerDock" data-resize="dock" role="separator"
       aria-orientation="horizontal" tabindex="0" aria-label="拖动调整输出日志区高度"></div>
-
     <!-- 输出日志区（Output）：底座托管的事件/日志落点，插件只能经 EventBus 投递，不许直接写 DOM。
          术语铁律（军令 v0.8.2）：这一区叫【输出日志区】，"控制台"三个字专属于画布页签「设置与控制台」。 -->
     <section class="ws-dock" id="wsDock" aria-label="输出日志区">
@@ -175,7 +168,6 @@
         </ul>
       </div>
     </section>
-
     <!-- 拖拽安装遮罩 -->
     <div class="ws-drop-overlay" id="wsDropOverlay" hidden aria-hidden="true">
       <div class="ws-drop-card">
@@ -183,7 +175,6 @@
         <p class="ws-drop-hint">只收标准 .zip 包；先过 plugin.json 契约校验，再落地 plugins/</p>
       </div>
     </div>
-
     <!-- 拖入文件的录入遮罩：拖的是卷子，不是插件包，说的话自然不一样 -->
     <div class="ws-intake-overlay" id="wsIntakeOverlay" hidden aria-hidden="true">
       <div class="ws-intake-card">
@@ -191,7 +182,6 @@
         <p class="ws-intake-hint" id="wsIntakeHint">收 PDF / Word / TeX / MD / 图片；解析完直接进批次列表</p>
       </div>
     </div>
-
     <!-- ===== 工作区切换（2026-11-13）：独立模块，删掉本节与 ws_users.js/ws_users.css 即整体下架 ===== -->
     <div class="ws-switch-modal" id="wsWorkspaceModal" hidden aria-hidden="true"
       role="dialog" aria-modal="true" aria-labelledby="wsWorkspaceModalTitle">
@@ -203,12 +193,10 @@
         <p class="ws-switch-hint">
           每个工作区是一套独立数据：题库、密钥、插件互不相通。切换或新建会重启底座。
         </p>
-
         <section class="ws-switch-section" aria-labelledby="wsSwitchListTitle">
           <h3 class="ws-switch-section-title" id="wsSwitchListTitle">切换工作区</h3>
           <ul class="ws-switch-list" id="wsWorkspaceList" aria-label="工作区清单"></ul>
         </section>
-
         <section class="ws-switch-section" aria-labelledby="wsSwitchCreateTitle">
           <h3 class="ws-switch-section-title" id="wsSwitchCreateTitle">新建工作区</h3>
           <form class="ws-switch-form" id="wsWorkspaceCreateForm">
@@ -219,7 +207,6 @@
             </div>
           </form>
         </section>
-
         <section class="ws-switch-section" aria-labelledby="wsSwitchRenameTitle">
           <h3 class="ws-switch-section-title" id="wsSwitchRenameTitle">重命名当前工作区</h3>
           <form class="ws-switch-form" id="wsWorkspaceRenameForm">
@@ -230,11 +217,9 @@
             </div>
           </form>
         </section>
-
         <p class="ws-switch-status" id="wsWorkspaceStatus" role="status" aria-live="polite"></p>
       </div>
     </div>
-
     <!-- 切用户/建用户都要重启底座：全屏遮罩只在后端真的调度了重启后出现 -->
     <div class="ws-restart-overlay" id="wsRestartOverlay" hidden aria-hidden="true">
       <div class="ws-restart-box" id="wsRestartBox" tabindex="-1">
@@ -244,64 +229,59 @@
       </div>
     </div>
   </div>
-
   <noscript>
     <p class="ws-noscript">工作台需要 JavaScript 才能挂载插件与调用数据总线。</p>
   </noscript>
-
-  <!-- 公式：本地 MathJax（SVG 输出，字体随包内嵌，离线可用） -->
-  <script src="/static/vendor/mathjax/jzo_mathjax.js?v=20261113"></script>
-  <script src="/static/vendor/mathjax/tex-svg-full.js?v=20261113"></script>
   <!-- 请求报错现场：必须最先加载，之后每一笔 fetch 的非 2xx 都有完整记录 -->
-  <script src="/static/js/http.js?v=20261113"></script>
-  <script src="/static/js/bus.js?v=20261113"></script>
+  <script src="/static/js/http.js?v=20261113" defer></script>
+  <script src="/static/js/bus.js?v=20261113" defer></script>
   <!-- 底座微内核（军令 #30）：总线白名单、页签账本、底栏输出区的账与渲染。
        纯逻辑模块，必须先于使用它们的 stage.js / workspace.js 加载。 -->
-  <script src="/static/js/core_bus.js?v=20261113"></script>
-  <script src="/static/js/core_tabs.js?v=20261113"></script>
-  <script src="/static/js/core_log.js?v=20261113"></script>
+  <script src="/static/js/core_bus.js?v=20261113" defer></script>
+  <script src="/static/js/core_tabs.js?v=20261113" defer></script>
+  <script src="/static/js/core_log.js?v=20261113" defer></script>
   <!-- 字典分类目录与右栏导航共用这一份；分类名/表清单只改 catalog.js -->
   <!-- 录入入口（宿主壳）：拖入的文件、粘贴的截图、屏幕截取。
        必须早于 stage.js：插件转发进来的字节由它代发，写令牌只在宿主侧。 -->
-  <script src="/static/js/intake.js?v=20261205"></script>
+  <script src="/static/js/intake.js?v=20261205" defer></script>
   <!-- 主机偏好层（军令 #16）：左栏树的读端与右键菜单、对话框，必须先于拖拽与舞台加载 -->
-  <script src="/static/js/prefs.js?v=20261113"></script>
-  <script src="/static/js/dialogs.js?v=20261113"></script>
-  <script src="/static/js/contextmenu.js?v=20261113"></script>
-  <script src="/static/js/splitpane.js?v=20261113"></script>
-  <script src="/static/js/stage_frame.js?v=20261214"></script>
-  <script src="/static/js/stage_command.js?v=20261214"></script>
-  <script src="/static/js/stage_http.js?v=20261113"></script>
-  <script src="/static/js/stage_draft.js?v=20261113"></script>
-  <script src="/static/js/stage_relay_io.js?v=20261113"></script>
-  <script src="/static/js/stage_relay_bank.js?v=20261113"></script>
-  <script src="/static/js/stage_tabbar.js?v=20261113"></script>
-  <script src="/static/js/stage_inbound.js?v=20261113"></script>
-  <script src="/static/js/stage_dict.js?v=20261113"></script>
+  <script src="/static/js/prefs.js?v=20261113" defer></script>
+  <script src="/static/js/dialogs.js?v=20261113" defer></script>
+  <script src="/static/js/contextmenu.js?v=20261113" defer></script>
+  <script src="/static/js/splitpane.js?v=20261113" defer></script>
+  <script src="/static/js/stage_frame.js?v=20261214" defer></script>
+  <script src="/static/js/stage_command.js?v=20261214" defer></script>
+  <script src="/static/js/stage_http.js?v=20261113" defer></script>
+  <script src="/static/js/stage_draft.js?v=20261113" defer></script>
+  <script src="/static/js/stage_relay_io.js?v=20261113" defer></script>
+  <script src="/static/js/stage_relay_bank.js?v=20261113" defer></script>
+  <script src="/static/js/stage_tabbar.js?v=20261113" defer></script>
+  <script src="/static/js/stage_inbound.js?v=20261113" defer></script>
+  <script src="/static/js/stage_dict.js?v=20261113" defer></script>
   <!-- 字典页原地层：字典表铺进当前画布，不再新开页签（右栏因此不重挂） -->
-  <script src="/static/js/stage_dict_view.js?v=20261113"></script>
-  <script src="/static/js/stage_relay_agent.js?v=20261113"></script>
+  <script src="/static/js/stage_dict_view.js?v=20261113" defer></script>
+  <script src="/static/js/stage_relay_agent.js?v=20261113" defer></script>
   <!-- T6 转发家族：本地 MinerU 卸载＋整批打回 -->
-  <script src="/static/js/stage_relay_t6.js?v=20261119"></script>
+  <script src="/static/js/stage_relay_t6.js?v=20261119" defer></script>
   <!-- 组卷模板存储转发：paper.templates_load / paper.templates_save -->
-  <script src="/static/js/stage_relay_paper.js?v=20261221"></script>
+  <script src="/static/js/stage_relay_paper.js?v=20261221" defer></script>
   <!-- 讲题台存储转发：lecture.sessions_load / lecture.sessions_save -->
-  <script src="/static/js/stage_relay_lecture.js?v=20261224"></script>
-  <script src="/static/js/stage_portal.js?v=20261214"></script>
-  <script src="/static/js/stage.js?v=20261214"></script>
-  <script src="/static/js/context_panel.js?v=20261113"></script>
-  <script src="/static/js/ws_panel.js?v=20261113"></script>
-  <script src="/static/js/ws_rail.js?v=20261114"></script>
-  <script src="/static/js/ws_dropzone.js?v=20261113"></script>
-  <script src="/static/js/ws_ctxmenu.js?v=20261113"></script>
-  <script src="/static/js/ws_dock.js?v=20261113"></script>
-  <script src="/static/js/ws_sidebar.js?v=20261202"></script>
-  <script src="/static/js/ws_users.js?v=20261114"></script>
+  <script src="/static/js/stage_relay_lecture.js?v=20261224" defer></script>
+  <script src="/static/js/stage_portal.js?v=20261214" defer></script>
+  <script src="/static/js/stage.js?v=20261214" defer></script>
+  <script src="/static/js/context_panel.js?v=20261113" defer></script>
+  <script src="/static/js/ws_panel.js?v=20261113" defer></script>
+  <script src="/static/js/ws_rail.js?v=20261114" defer></script>
+  <script src="/static/js/ws_dropzone.js?v=20261113" defer></script>
+  <script src="/static/js/ws_ctxmenu.js?v=20261113" defer></script>
+  <script src="/static/js/ws_dock.js?v=20261113" defer></script>
+  <script src="/static/js/ws_sidebar.js?v=20261202" defer></script>
+  <script src="/static/js/ws_users.js?v=20261114" defer></script>
   <!-- 启动落脚点：上次停留的插件页优先，首次打开落数据看板（须早于 workspace.js） -->
-  <script src="/static/js/ws_startup.js?v=20261113"></script>
+  <script src="/static/js/ws_startup.js?v=20261113" defer></script>
   <!-- 电源按钮（2026-12-01）：与上面按钮、ws_power.css 三处任一删净即整块下架 -->
-  <script src="/static/js/ws_power.js?v=20261201"></script>
-  <script src="/static/js/workspace.js?v=20261114"></script>
-  <script src="/static/js/pwa.js?v=20261113"></script>
+  <script src="/static/js/ws_power.js?v=20261201" defer></script>
+  <script src="/static/js/workspace.js?v=20261114" defer></script>
+  <script src="/static/js/pwa.js?v=20261113" defer></script>
 </body>
 </html>

@@ -1,19 +1,10 @@
-/**
- * st_backup.js —— settings.js 的「备份与恢复」小节抽出来的独立模块
- * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
- *
- * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
- */
 (function (global) {
   "use strict";
-
   function create(deps) {
     var apiCall = deps.apiCall;
     var el = deps.el;
     var mgSet = deps.mgSet;
     var reloadHostPage = deps.reloadHostPage;
-
-  // ============ 备份与恢复：宿主自有面板（军令 #17） ============
   var bkLocal = document.getElementById("stBackupLocal");
   var bkWebdav = document.getElementById("stBackupWebdav");
   var bkLocalDir = document.getElementById("stBackupLocalDir");
@@ -29,22 +20,18 @@
   var bkList = document.getElementById("stBackupList");
   var bkBusy = false;
   var bkBody = {};
-
   function bkSet(text, tone) {
     mgSet(bkStatus, text, tone);
   }
-
   function bkSyncToggles() {
     if (!bkLocal || !bkWebdav) return;
     if (bkWebdav.checked) {
-      // 网盘依赖本地：开网盘就把本地一并勾上并锁住，避免「无本地文件可传」。
       bkLocal.checked = true;
       bkLocal.disabled = true;
     } else {
       bkLocal.disabled = false;
     }
   }
-
   function bkRenderList(items) {
     if (!bkList) return;
     bkList.textContent = "";
@@ -64,7 +51,6 @@
       bkList.appendChild(li);
     });
   }
-
   function bkRender(body) {
     if (!body) return;
     bkBody = body;
@@ -86,20 +72,17 @@
           (last.ok ? "成功（" + (last.remote_name || "") + "）" : "失败：" + (last.error || "未知原因"));
         bkLast.hidden = false;
       } else {
-        bkLast.hidden = true;
-      }
+        bkLast.hidden = true; }
     }
     bkSyncToggles();
     bkRenderList(body.local_backups || []);
   }
-
   function loadBackup() {
     if (!bkList) return Promise.resolve();
     return apiCall("/api/settings/backup", "GET")
       .then(bkRender)
       .catch(function (error) { bkSet("读取备份设置失败：" + error.message, "down"); });
   }
-
   function bkCollect() {
     var payload = {
       local_enabled: Boolean(bkLocal && bkLocal.checked),
@@ -112,7 +95,6 @@
     if (bkPass && bkPass.value) payload.password = bkPass.value;
     return payload;
   }
-
   function saveBackupConfig() {
     if (bkBusy) return;
     bkBusy = true;
@@ -121,15 +103,12 @@
     apiCall("/api/settings/backup/config", "POST", bkCollect())
       .then(function (body) {
         bkRender(body);
-        bkSet("备份设置已保存。", "ok");
-      })
+        bkSet("备份设置已保存。", "ok"); })
       .catch(function (error) { bkSet("保存失败：" + error.message, "down"); })
       .finally(function () {
         bkBusy = false;
-        if (bkSaveBtn) { bkSaveBtn.disabled = false; bkSaveBtn.removeAttribute("aria-busy"); }
-      });
+        if (bkSaveBtn) { bkSaveBtn.disabled = false; bkSaveBtn.removeAttribute("aria-busy"); } });
   }
-
   function runBackup() {
     if (bkBusy) return;
     bkBusy = true;
@@ -140,16 +119,12 @@
         var local = body.local || {};
         bkRender(body.backup || {});
         bkSet("本地备份完成：" + (local.package_name || "已生成") +
-          "（" + Number(local.question_count || 0) + " 题，保留最近 3 份）。", "ok");
-      })
+          "（" + Number(local.question_count || 0) + " 题，保留最近 3 份）。", "ok"); })
       .catch(function (error) { bkSet("备份失败：" + error.message, "down"); })
       .finally(function () {
         bkBusy = false;
-        if (bkRunBtn) { bkRunBtn.disabled = false; bkRunBtn.removeAttribute("aria-busy"); }
-      });
+        if (bkRunBtn) { bkRunBtn.disabled = false; bkRunBtn.removeAttribute("aria-busy"); } });
   }
-
-  // ---- 恢复：本地/网盘两条来源、预览勾选、校验后二次确认 ----
   var restoreLocalBtn = document.getElementById("stRestoreLocalBtn");
   var restoreRemoteBtn = document.getElementById("stRestoreRemoteBtn");
   var restoreStatus = document.getElementById("stRestoreStatus");
@@ -171,11 +146,9 @@
   var restoreState = { source: "", stem: "", preview: null, planId: "" };
   var restoreBusy = false;
   var restorePrevFocus = null;
-
   function rSet(text, tone) {
     mgSet(restoreStatus, text, tone);
   }
-
   function rClearPreview() {
     restoreState.preview = null;
     if (restorePreview) restorePreview.hidden = true;
@@ -183,7 +156,6 @@
     if (restoreSummary) restoreSummary.textContent = "";
     if (restoreDone) restoreDone.hidden = true;
   }
-
   function rCancelPlan() {
     var planId = restoreState.planId;
     restoreState.planId = "";
@@ -191,7 +163,6 @@
     apiCall("/api/settings/backup/restore/cancel", "POST", { plan_id: planId })
       .catch(function () { /* 临时区过期由后端兜底，取消失败不打扰老师 */ });
   }
-
   function rShowSources(title, rows, emptyText) {
     if (!restorePicker || !restoreSources) return;
     restorePicker.hidden = false;
@@ -216,7 +187,6 @@
       restoreSources.appendChild(li);
     });
   }
-
   function rOpenLocal() {
     rCancelPlan();
     rClearPreview();
@@ -226,7 +196,6 @@
     if (rows.length) rSet("请选一份本地备份查看清单。", "info");
     else rSet("还没有可用的本地备份，请先点【立即备份】。", "warn");
   }
-
   function rOpenRemote() {
     if (restoreBusy) return;
     rCancelPlan();
@@ -237,17 +206,14 @@
         if (!body || !body.configured) {
           rSet("还没有配置 WebDAV 地址，请先在上方填好并保存。", "warn");
           if (restorePicker) restorePicker.hidden = true;
-          return;
-        }
+          return; }
         var rows = (body.entries || []).filter(function (row) { return row.complete; });
         rows.forEach(function (row) { row.source = "remote"; });
         rShowSources("选择网盘备份", rows, "网盘上还没有完整的备份。");
         if (rows.length) rSet("请选一份网盘备份查看清单。", "info");
-        else rSet("网盘上还没有完整的备份。", "warn");
-      })
+        else rSet("网盘上还没有完整的备份。", "warn"); })
       .catch(function (error) { rSet("读取网盘清单失败：" + error.message, "down"); });
   }
-
   function rRenderPreview(preview) {
     if (!preview) return;
     if (restorePreview) restorePreview.hidden = false;
@@ -274,8 +240,7 @@
       var box = el("div", "st-restore-group");
       box.appendChild(el("h5", null, group[1] + " · " + paths.length + " 个"));
       if (!paths.length) {
-        box.appendChild(el("p", "st-note", "无"));
-      }
+        box.appendChild(el("p", "st-note", "无")); }
       paths.forEach(function (rel) {
         var meta = metaByPath[rel] || {};
         var label = el("label", "st-restore-file");
@@ -289,8 +254,7 @@
         label.appendChild(check);
         label.appendChild(el("span", null, rel));
         if (meta.required) label.appendChild(el("span", "st-restore-tag", "必选"));
-        box.appendChild(label);
-      });
+        box.appendChild(label); });
       restoreGroups.appendChild(box);
     });
     var legacyPluginPaths = (preview.groups || {}).plugins || [];
@@ -303,7 +267,6 @@
       restoreGroups.appendChild(legacyBox);
     }
   }
-
   function rLoadPreview(source, stem) {
     if (!source || !stem) return;
     rCancelPlan();
@@ -318,11 +281,9 @@
         restoreState.stem = stem;
         restoreState.preview = body.preview;
         rRenderPreview(body.preview);
-        rSet("清单已就绪：确认勾选后点【确认恢复】先做全量校验。", "ok");
-      })
+        rSet("清单已就绪：确认勾选后点【确认恢复】先做全量校验。", "ok"); })
       .catch(function (error) { rSet("读取清单失败：" + error.message, "down"); });
   }
-
   function rCollectSelection() {
     var selected = [];
     if (!restoreGroups) return selected;
@@ -331,7 +292,6 @@
     });
     return selected;
   }
-
   function rCheck() {
     if (restoreBusy || !restoreState.preview) return;
     var files = rCollectSelection();
@@ -351,20 +311,15 @@
         restoreState.planId = body.plan_id;
         if (body.preview) {
           restoreState.preview = body.preview;
-          rRenderPreview(body.preview);
-        }
-        rOpenRestoreModal(body);
-      })
+          rRenderPreview(body.preview); }
+        rOpenRestoreModal(body); })
       .catch(function (error) { rSet("校验未通过，未写入任何数据：" + error.message, "down"); })
       .finally(function () {
         restoreBusy = false;
         if (restoreCheckBtn) {
           restoreCheckBtn.disabled = false;
-          restoreCheckBtn.removeAttribute("aria-busy");
-        }
-      });
+          restoreCheckBtn.removeAttribute("aria-busy"); } });
   }
-
   function rOpenRestoreModal(body) {
     if (!restoreModal) return;
     var preview = (body && body.preview) || restoreState.preview || {};
@@ -379,7 +334,6 @@
     restoreModal.setAttribute("aria-hidden", "false");
     if (restoreModalConfirm) restoreModalConfirm.focus();
   }
-
   function rCloseRestoreModal(focusBack) {
     if (restoreModal) {
       restoreModal.hidden = true;
@@ -388,7 +342,6 @@
     if (focusBack && restorePrevFocus && restorePrevFocus.focus) restorePrevFocus.focus();
     restorePrevFocus = null;
   }
-
   function rConfirm() {
     var planId = restoreState.planId;
     if (!planId) return;
@@ -409,14 +362,11 @@
             " 个文件；覆盖前副本 " + (result.pre_restore || []).length +
             " 份（.pre-restore.bak）。" +
             (skippedPlugins ? "旧包里有 " + skippedPlugins + " 个插件代码文件已跳过：插件代码全机一份，不再随工作区恢复。" : "") +
-            "请重启底座以重载库连接；也可先点【刷新页面】查看。";
-        }
+            "请重启底座以重载库连接；也可先点【刷新页面】查看。"; }
         rSet("恢复完成。", "ok");
-        loadBackup();
-      })
+        loadBackup(); })
       .catch(function (error) { rSet("恢复失败，已整批回滚：" + error.message, "down"); });
   }
-
   function rTrapFocus(event) {
     if (!restoreModal || event.key !== "Tab") return;
     var nodes = Array.prototype.filter.call(
@@ -434,7 +384,6 @@
       first.focus();
     }
   }
-
   if (restoreLocalBtn) restoreLocalBtn.addEventListener("click", rOpenLocal);
   if (restoreRemoteBtn) restoreRemoteBtn.addEventListener("click", rOpenRemote);
   if (restoreCheckBtn) restoreCheckBtn.addEventListener("click", rCheck);
@@ -461,7 +410,6 @@
     }
     rTrapFocus(event);
   });
-
   if (bkLocal) bkLocal.addEventListener("change", bkSyncToggles);
   if (bkWebdav) bkWebdav.addEventListener("change", bkSyncToggles);
   if (bkSaveBtn) bkSaveBtn.addEventListener("click", saveBackupConfig);
@@ -470,7 +418,6 @@
     bkSet("正在重新读取…", "info");
     loadBackup().then(function () { bkSet("已刷新。", "ok"); });
   });
-
     return {
       bkBody: bkBody,
       bkBusy: bkBusy,
@@ -532,6 +479,5 @@
       saveBackupConfig: saveBackupConfig,
     };
   }
-
   global.JzoStBackup = { create: create };
 })(window);

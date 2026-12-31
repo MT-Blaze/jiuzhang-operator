@@ -85,7 +85,8 @@ class FailureSurfaceStaticTest(unittest.TestCase):
     def test_01_badge_counts_errors_only_and_skips_empty_file(self):
         js = self._js()
         self.assertIn("var errors = failures.filter(isError);", js)
-        self.assertIn("if (!errors.length) return;", js)
+        # 缺本地图提醒（whole_missing_local_crop）即使没有 error 也要亮徽标；两路都空才收。
+        self.assertIn("if (!errors.length && !missing.length) return;", js)
         self.assertIn("if (!name) return;", js)
         self.assertIn('"识别未完成"', js)
 

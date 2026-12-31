@@ -89,14 +89,18 @@ class FinalizeUnitTest(unittest.TestCase):
         self.assertIsNone(DOUBLED.search(document["stem"]))
 
     def test_02_already_clean_document_is_byte_identical(self) -> None:
-        for stem in (CLEAN_STEM, "已知 $x^2=1$，则 $x = \\paren$",
-                     "则 $m = (1,2)$", "方程的解是 \\fillin"):
+        for stem, expected in (
+                (CLEAN_STEM, CLEAN_STEM),
+                ("已知 $x^2=1$，则 $x = \\paren$", "已知 $x^2=1$，则 $x = \\paren$"),
+                ("则 $m = (1,2)$", "则 $m = (1,2)$"),
+                # 2026-12-29 规范化：独立 \fillin 句末统一补半角句点后即稳定
+                ("方程的解是 \\fillin", "方程的解是 \\fillin.")):
             with self.subTest(stem=stem):
                 document = {"stem": stem, "type": "single_choice"}
                 question_text.finalize_answer_slots(document)
-                self.assertEqual(document["stem"], stem, "已收敛的串再跑一次必须不变")
+                self.assertEqual(document["stem"], expected, "已收敛的串再跑一次必须不变")
                 question_text.finalize_answer_slots(document)
-                self.assertEqual(document["stem"], stem)
+                self.assertEqual(document["stem"], expected)
 
     def test_03_content_paren_and_non_dict_are_left_alone(self) -> None:
         for stem in ("则 $m = (1,2)$\\paren", "则 $m = (a+b)$", "则 $\\{x\\mid x>0\\}$\\paren"):

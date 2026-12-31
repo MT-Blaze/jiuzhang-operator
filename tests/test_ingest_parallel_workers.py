@@ -243,6 +243,31 @@ class IngestEndpointWorkersTest(unittest.TestCase):
             self.assertEqual(result["parse_workers_effective"], 8, (layout, recognize))
             self.assertEqual(api_ingest._JOB_GATE._limit, 8, (layout, recognize))
 
+    def test_06_stage_ingest_runs_off_the_event_loop(self) -> None:
+        import threading
+
+        seen: dict[str, int] = {}
+
+        async def go() -> None:
+            seen["loop"] = threading.get_ident()
+
+            def fake_stage(*args: Any, **kwargs: Any) -> dict[str, Any]:
+                seen["stage"] = threading.get_ident()
+                return {"batch_id": "B-001", "batch_ids": ["B-001"],
+                        "batches": [], "jobs": []}
+
+            payload = {"files": [{"name": "卷子.pdf",
+                                  "data_url": "data:application/pdf;base64,QUJD"}]}
+            background = SimpleNamespace(add_task=lambda *args, **kwargs: None)
+            with mock.patch.object(api_ingest.ingest, "stage_ingest",
+                                   side_effect=fake_stage):
+                await api_ingest.ingest_files(background, payload)
+
+        asyncio.run(go())
+        self.assertIn("stage", seen)
+        self.assertNotEqual(seen["stage"], seen["loop"],
+                            "stage_ingest 必须先交出事件循环，在线程池执行")
+
     def test_05_local_concurrency_switch_off_restores_single_slot(self) -> None:
         parallel.set_local_concurrency(False)
         try:

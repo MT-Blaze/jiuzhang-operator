@@ -96,11 +96,11 @@ class SchemaVersionTest(_EngineCase):
             counts = {
                 table: int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 for table in ("dim_knowledge_points", "dim_textbook_chapters",
-                              "dim_exam_points", "dim_textbooks", "dim_schools")
+                              "dim_textbooks", "dim_schools", "dim_regions")
             }
         finally:
             con.close()
-        self.assertEqual(27, version, "v27：question_solutions 增加解法标题列")
+        self.assertEqual(30, version, "v30：内容规范化迁移后的当前结构版本")
         self.assertFalse(first["created"])
         self.assertGreater(counts["dim_textbooks"], 0)
 
@@ -108,7 +108,7 @@ class SchemaVersionTest(_EngineCase):
         self.assertFalse(second["created"])
         con = sqlite3.connect(self.db_path)
         try:
-            self.assertEqual(27, int(con.execute("PRAGMA user_version").fetchone()[0]))
+            self.assertEqual(30, int(con.execute("PRAGMA user_version").fetchone()[0]))
             for table, expected in counts.items():
                 actual = int(con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 self.assertEqual(expected, actual, table)
@@ -182,20 +182,12 @@ class StatusRevisionTombstoneTest(_EngineCase):
 
 
 class TaxonomyRoundTripTest(_EngineCase):
-    """考点/知识点回显与编辑保护：名称回显、缺键保留、空数组清空、导入对称。"""
+    """知识点回显与编辑保护：名称回显、缺键保留、空数组清空、导入对称、旧考点字段丢弃。"""
 
-    def _points(self) -> tuple[str, str, str, str]:
+    def _points(self) -> tuple[str, str]:
         con = sqlite3.connect(self.db_path)
         try:
-            # 2026-12-04 干净发版后考点种子为空：夹具自建一条数学考点，
-            # 继续覆盖「v18 停写不停读」的旧考点回显路径。
-            con.execute(
-                "INSERT OR IGNORE INTO dim_exam_points "
-                "(id, name, code, sort_order, subject_id) "
-                "SELECT 90000001, '契约考点', 'tp_contract0001', 1, id "
-                "FROM dict_subjects WHERE code = 'mathematics'"
-            )
-            # v21 起知识点种子作废（空表）：同样自建一条数学知识点，保住回显路径。
+            # v21 起知识点种子作废（空表）：自建一条数学知识点，保住回显路径。
             con.execute(
                 "INSERT OR IGNORE INTO dim_knowledge_points "
                 "(id, code, name, sort_order, subject_id, parent_id) "
@@ -204,31 +196,28 @@ class TaxonomyRoundTripTest(_EngineCase):
             )
             con.commit()
             row = con.execute(
-                "SELECT ep.code, ep.name, kp.code, kp.name "
-                "FROM dim_exam_points ep JOIN dim_knowledge_points kp "
-                "ON kp.subject_id = ep.subject_id LIMIT 1"
+                "SELECT code, name FROM dim_knowledge_points "
+                "WHERE code = 'kp_contract0001'"
             ).fetchone()
         finally:
             con.close()
-        self.assertIsNotNone(row, "夹具库必须同时有同科考点与知识点")
-        return tuple(str(item) for item in row)
+        self.assertIsNotNone(row, "夹具库必须有一条数学知识点")
+        return str(row[0]), str(row[1])
 
     def test_echo_names_and_update_without_taxonomy_keeps_relations(self) -> None:
-        exam_code, _, knowledge_code, knowledge_name = self._points()
-        document = _doc("考点知识点回显题：$x^2=1$。")
+        knowledge_code, knowledge_name = self._points()
+        document = _doc("知识点回显题：$x^2=1$。")
         document["taxonomy"] = {
-            "exam_point_ids": [exam_code],
+            "exam_point_ids": ["tp_legacy0001"],
             "knowledge_point_ids": [knowledge_code],
         }
         created = self._create(document)
-        # v18 新设计：录入不再写 question_exam_map（考点台账降级只读），
-        # 新建题不要求考点回显；知识点关系照旧写入并回显。
         con = sqlite3.connect(self.db_path)
         try:
             self.assertEqual(
-                0,
+                1,
                 con.execute(
-                    "SELECT COUNT(*) FROM question_exam_map WHERE question_id = ?",
+                    "SELECT COUNT(*) FROM question_knowledge_map WHERE question_id = ?",
                     (created["id"],),
                 ).fetchone()[0],
             )
@@ -242,7 +231,7 @@ class TaxonomyRoundTripTest(_EngineCase):
 
         # 只改题干：文档没提 taxonomy，知识点关系必须原样保留。
         updated = bank.update_question(
-            PLUGIN_ID, created["id"], {"stem": "考点知识点回显题改：$x^2=1$。"}
+            PLUGIN_ID, created["id"], {"stem": "知识点回显题改：$x^2=1$。"}
         )
         self.assertNotIn("exam_point_ids", updated["taxonomy"])
         self.assertEqual([knowledge_code], updated["taxonomy"]["knowledge_point_ids"])
@@ -256,10 +245,10 @@ class TaxonomyRoundTripTest(_EngineCase):
         self.assertNotIn("exam_point_ids", cleared_taxonomy)
 
     def test_export_import_restores_knowledge_and_accepts_legacy_exam_fields(self) -> None:
-        exam_code, _, knowledge_code, _ = self._points()
-        document = _doc("导入导出考点知识点题：$\\sqrt2$。")
+        knowledge_code, _ = self._points()
+        document = _doc("导入导出知识点题：$\\sqrt2$。")
         document["taxonomy"] = {
-            "exam_point_ids": [exam_code],
+            "exam_point_ids": ["tp_legacy0001"],
             "knowledge_point_ids": [knowledge_code],
         }
         created = self._create(document)
@@ -267,7 +256,7 @@ class TaxonomyRoundTripTest(_EngineCase):
         self.assertEqual(
             [knowledge_code], exported[0]["taxonomy"]["knowledge_point_ids"]
         )
-        # v18 停写考点：新建题的导出文档不再带 exam_point_ids。
+        # v26 考点链路已删：导出文档不再带 exam_point_ids。
         self.assertNotIn("exam_point_ids", exported[0]["taxonomy"])
 
         # 清知识点后用导出的文档整题导回：知识点要回来。
@@ -282,38 +271,37 @@ class TaxonomyRoundTripTest(_EngineCase):
         # 旧文档的 topic_ids / exam_direction_ids 仍被接受（不报错），不误删知识点。
         legacy = json.loads(json.dumps(exported))
         legacy[0]["taxonomy"].pop("exam_point_ids", None)
-        legacy[0]["taxonomy"]["exam_direction_ids"] = [exam_code]
+        legacy[0]["taxonomy"]["exam_direction_ids"] = ["tp_legacy0001"]
         legacy[0]["taxonomy"].pop("knowledge_point_ids", None)
         bank.import_questions(PLUGIN_ID, legacy, mode="upsert")
         restored = bank.get_question(PLUGIN_ID, created["id"])
         self.assertEqual([knowledge_code], restored["taxonomy"]["knowledge_point_ids"])
 
-    def test_legacy_question_exam_map_rows_are_still_read_back(self) -> None:
-        """v18 停写不停读：旧库遗留的考点行仍能从真表读回并随导出带回。"""
-        exam_code, exam_name, knowledge_code, _ = self._points()
-        document = _doc("旧考点行回读题：$x-1=0$。")
-        document["taxonomy"] = {"knowledge_point_ids": [knowledge_code]}
-        created = self._create(document)
+    def test_removed_exam_point_tables_and_fields_are_gone(self) -> None:
+        """v26 考点四表已删；旧 taxonomy 考点键读路径丢弃，只回显知识点。"""
+        knowledge_code, _ = self._points()
         con = sqlite3.connect(self.db_path)
         try:
-            exam_point_id = con.execute(
-                "SELECT id FROM dim_exam_points WHERE code = ?", (exam_code,)
-            ).fetchone()[0]
-            con.execute(
-                "INSERT INTO question_exam_map (question_id, exam_point_id) VALUES (?, ?)",
-                (created["id"], int(exam_point_id)),
-            )
-            con.commit()
+            names = {row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
         finally:
             con.close()
+        for table in ("dim_exam_points", "question_exam_map",
+                      "knowledge_exam_map", "exam_focus_nodes"):
+            self.assertNotIn(table, names)
+        document = _doc("旧考点字段丢弃题：$x-1=0$。")
+        document["taxonomy"] = {
+            "exam_point_ids": ["tp_removed0001"],
+            "knowledge_point_ids": [knowledge_code],
+        }
+        created = self._create(document)
         loaded = bank.get_question(PLUGIN_ID, created["id"])
         taxonomy = loaded["taxonomy"]
-        self.assertEqual([exam_code], taxonomy["exam_point_ids"])
-        self.assertEqual({exam_code: exam_name}, taxonomy["exam_point_names"])
+        self.assertNotIn("exam_point_ids", taxonomy)
         self.assertEqual([knowledge_code], taxonomy["knowledge_point_ids"])
-
         exported = bank.export_documents(PLUGIN_ID)
-        self.assertEqual([exam_code], exported[0]["taxonomy"]["exam_point_ids"])
+        self.assertNotIn("exam_point_ids", exported[0]["taxonomy"])
+
 
 class DashboardAndTransferTest(_EngineCase):
     def test_dashboard_and_heatmap_share_the_engine_counts(self) -> None:

@@ -535,7 +535,7 @@ class ScanZeroBlockCompletionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(route.get("done"), "即便没建题也要写完成旗标")
         self.assertEqual(route.get("phase"), "done")
         texts = [str(row.get("text") or "") for row in (route.get("progress") or [])]
-        self.assertTrue(any("自动切题已关闭" in text and "框选切题" in text for text in texts),
+        self.assertTrue(any("手动新增切题" in text or "手动框选" in text for text in texts),
                         "要留一条可手动框选的人话提示")
 
 

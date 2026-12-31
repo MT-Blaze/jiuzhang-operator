@@ -199,18 +199,14 @@ class PendingMetaBodyTest(unittest.TestCase):
         self.assertEqual(after.get("body"), BODY)
 
     def test_explicit_empty_body_clears_source_body(self) -> None:
-        """PATCH 契约：显式空串 = 老师清空。
-
-        这条不是「功能」，是把边界钉死：前端只要在主体框已经空掉之后再同步一次，
-        后端就会照契约把 source.body 摘掉。探针里丢 body 正是这一条被触发
-        （``dist/ui_meta_school.js`` 的失焦 clear() 把输入框清空）。
-        """
+        """空值语义（2026-12-27 拍板）：空串 = 没填，不覆盖、不清空原有批次值与题目字段。"""
         batch_id, pending_id = self._draft()
         self.service.set_batch_meta(batch_id, self._meta())
         self.service.set_batch_meta(batch_id, {"body": ""})
         source = self._pool_source(pending_id)
         _dump("POOL_SOURCE_AFTER_CLEAR", source)
-        self.assertNotIn("body", source)
+        self.assertEqual(source.get("body"), BODY,
+                         "空串是「没填」，原有 body 不许被清空")
 
 
 if __name__ == "__main__":

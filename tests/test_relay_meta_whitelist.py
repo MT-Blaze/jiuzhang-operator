@@ -43,17 +43,17 @@ META_IDS_PY = "org.jiuzhang.editor/backend/pending/meta/ids.py"
 PANEL_META_FIELDS = (
     "year", "region", "grade", "body",
     "exam_level",
-    "exam_type", "month", "mock_round", "semester", "subject",
+    "exam_type", "month", "mock_round", "semester",
     "school_ids",
     "source_name", "display_name",
     "region_id", "exam_level_id", "exam_type_id",
-    "subject_id", "grade_id", "exam_org_id",
+    "grade_id", "exam_org_id",
 )
 
 # 白名单里「文本直取」的字段：每一枚都得在自己的取值表达式里点自己的键名。
 TEXT_FIELDS = (
     "region", "grade", "body", "exam_level", "exam_type",
-    "semester", "subject", "source_name", "display_name",
+    "semester", "source_name", "display_name",
 )
 
 # 面板发的 batch_id 走 URL 路径，不进 PATCH 请求体，核对时排除。
@@ -123,8 +123,10 @@ class RelayMetaWhitelistTest(unittest.TestCase):
             + "（漏了就在宿主这一层被丢掉，回执再把面板值刷回空）")
         # 本轮 P0 的主角单独点名，免得日后被「重构」顺手删掉。
         for name in ("exam_level", "region_id", "exam_level_id", "exam_type_id",
-                     "subject_id", "grade_id", "school_id", "exam_org_id"):
+                     "grade_id", "school_id", "exam_org_id"):
             self.assertIn(name, whitelist)
+        self.assertNotIn("subject", whitelist, "学科已退出批次公共元数据")
+        self.assertNotIn("subject_id", whitelist, "学科已退出批次公共元数据")
 
     def test_02_text_fields_are_wired_to_their_own_key(self) -> None:
         whitelist = relay_meta_whitelist()

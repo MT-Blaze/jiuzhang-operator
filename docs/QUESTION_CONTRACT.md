@@ -8,11 +8,11 @@
 契约文件（`tests/test_question_contract.py:100-101`）。
 本文档与代码冲突时，一律以代码为准并回来改本文档。
 
-- 结构版本：`3.2`（`CONTRACT_VERSION`，`app/core/contract.py:15`）；`as_document()`
+- 结构版本：`3.2`（`CONTRACT_VERSION`，`app/core/contract.py:3`）；`as_document()`
   恒写 `3.2`。旧 `3.0` / `3.1` 文档收下并归一为 `3.2`；3.2 在保留单值
   `solution` 的前提下新增可选 `solutions`（一题多解，见「一题多解（solutions）」）。
 - 版本号与难度编码只有一份常量表 `app/core/contract.py`，SDK 门面
-  `jzo_plugin_sdk/contract.py:9-17` 原样转出。
+  `jzo_plugin_sdk/contract.py:9-15` 原样转出。
 - 文本字段：Markdown + LaTeX，行内 `$...$`，独立公式 `$$...$$`
   （`app/core/question_contract.py:7`）。
 - 全局身份只有 `id`（`q_` 前缀稳定字符串，`^q_[A-Za-z0-9_-]{8,64}$`，
@@ -22,7 +22,7 @@
 - 插件私有数据只能写进 `extensions`，键用反向域名前缀。
 - 展示态内容（渲染后 HTML、缓存、UI 状态）不得写回题目结构。
 
-运行中的底座直接提供本文档：`GET /spec/question`（`app/main.py:302-307`）。
+运行中的底座直接提供本文档：`GET /spec/question`（`app/main.py:248-253`）。
 
 ## 3.0 的两层：题干（Stem）与问法（Question）
 
@@ -31,8 +31,8 @@
 
 | 层 | 文档 | 入口 | 装什么 |
 | --- | --- | --- | --- |
-| 题干 | Stem | `validate_stem(document) -> Stem`（`app/core/question_contract_stem.py:201-207`） | 题干正文、题型格式、模块/卷引用、选项、题源 |
-| 问法 | Question | `validate(document) -> Question`（`app/core/question_contract.py:274-280`） | `prompt`、`ordinal`、难度、答案、解析、审计 |
+| 题干 | Stem | `validate_stem(document) -> Stem`（`app/core/question_contract_stem.py:172-177`） | 题干正文、题型格式、模块/卷引用、选项、题源 |
+| 问法 | Question | `validate(document) -> Question`（`app/core/question_contract.py:244-249`） | `prompt`、`ordinal`、难度、答案、解析、审计 |
 
 - 一份 3.0 题目（Question）自带 `stem` 正文与可选 `options` / `source`，可独立写库。
 - Stem 文档是同一题干供多个问法复用的独立交换面
@@ -49,13 +49,13 @@
 
 | 用途 | 函数 |
 | --- | --- |
-| 校验并得到 dataclass | `question_contract.validate(document) -> Question`（`app/core/question_contract.py:274`） |
-| 题干文档校验 | `question_contract.validate_stem(document) -> Stem`（`app/core/question_contract_stem.py:201`） |
-| 旧版文档转 3.0 文档 | `question_contract.normalize_document(document) -> dict`（`app/core/question_contract.py:283-289`） |
-| dataclass 转交换文档 | `Question.as_document()`（`app/core/question_contract.py:247-271`）、`Stem.as_document()`（`app/core/question_contract_stem.py:183-198`） |
+| 校验并得到 dataclass | `question_contract.validate(document) -> Question`（`app/core/question_contract.py:244`） |
+| 题干文档校验 | `question_contract.validate_stem(document) -> Stem`（`app/core/question_contract_stem.py:172`） |
+| 旧版文档转 3.0 文档 | `question_contract.normalize_document(document) -> dict`（`app/core/question_contract.py:250-256`） |
+| dataclass 转交换文档 | `Question.as_document()`（`app/core/question_contract.py:218-242`）、`Stem.as_document()`（`app/core/question_contract_stem.py:157-170`） |
 | 插件侧写入前校验 | `jzo_plugin_sdk.questions.validate_question(document)`（`jzo_plugin_sdk/questions.py:42-46`） |
 | 插件侧旧版归一 | `jzo_plugin_sdk.documents.normalize_question(document)`（`jzo_plugin_sdk/documents.py:144-149`） |
-| 新题补齐版本/ID/时间戳 | `jzo_plugin_sdk.questions.prepare_new_question(payload)`（`jzo_plugin_sdk/questions.py:53-77`） |
+| 新题补齐版本/ID/时间戳 | `jzo_plugin_sdk.questions.prepare_new_question(payload)`（`jzo_plugin_sdk/questions.py:29-49`） |
 
 校验失败抛 `ContractError`（`app/core/contract_fields.py:11-16`），`errors` 是带字段路径的
 逐条可读原因（如 `(root).source.year: 不得小于 1900`），最多 20 条
@@ -64,17 +64,17 @@
 （`jzo_plugin_sdk/questions.py:32-35`、`jzo_plugin_sdk/questions.py:42-46`）。
 
 校验是一次性全量判定的：只要有一条错误就整体拒收，不会「部分接受」
-（`app/core/question_contract.py:278-280`）。
+（`app/core/question_contract.py:248-249`）。
 
 ## Question 顶层字段
 
 白名单见 `app/core/question_contract.py:130-133`；未知字段在每一层都会被拒
-（`app/core/contract_fields.py:64-71`），根上写 `score`、`render_cache` 之类的多余键即报
+（`app/core/contract_fields.py:4-8`），根上写 `score`、`render_cache` 之类的多余键即报
 「不允许的字段」。
 
 | 字段 | 必填 | 取值 / 上限 | 依据 |
 | --- | --- | --- | --- |
-| `schema_version` | 是 | 新文档写 `3.2`；旧值 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` 收下并归一为 `3.2`；其余值报「必须是 3.2」 | `app/core/question_contract.py`、`app/core/contract.py:16` |
+| `schema_version` | 是 | 新文档写 `3.2`；旧值 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` 收下并归一为 `3.2`；其余值报「必须是 3.2」 | `app/core/question_contract.py`、`app/core/contract.py:4` |
 | `id` | 是 | `^q_[A-Za-z0-9_-]{8,64}$` | `app/core/question_contract.py:50`、`app/core/question_contract.py:145` |
 | `type` | 是 | `single_choice` / `multiple_choice` / `fill_blank` / `solution` / `proof`（**没有 `unknown`**） | `app/core/question_contract_stem.py:26`、`app/core/question_contract.py:146` |
 | `stem` | 是 | 字符串，1–50000 字符 | `app/core/question_contract.py:147-148` |
@@ -94,7 +94,7 @@
 | `extensions` | 否 | 对象，≤32 个键，键 `^[a-z0-9]+(\.[a-z0-9-]+)+$` | `app/core/question_contract.py:51`、`app/core/question_contract.py:220-233` |
 | `meta` | 是 | 见「元信息（meta）」 | `app/core/question_contract.py:134`、`app/core/question_contract.py:235-236` |
 
-`as_document()` 的固定输出键（`app/core/question_contract.py:247-271`）：`schema_version`、
+`as_document()` 的固定输出键（`app/core/question_contract.py:218-242`）：`schema_version`、
 `id`、`type`、`stem_key`、`prompt`、`ordinal`、`stem`、`difficulty`、`meta` 必出；
 `options`、`answer`、`solution`、`solutions`、`grade`、`tags`、`taxonomy`、`source`、
 `images`、`extensions` 非空才出。`level` 只是入口别名，不会写进输出文档。
@@ -128,17 +128,17 @@
 ## 难度
 
 - 契约只认五个编码：`("L1", "L2", "L3", "L4", "L5")`（`DIFFICULTY_LEVELS`，
-  `app/core/contract.py:24`），元组顺序即由浅到深。
+  `app/core/contract.py:10`），元组顺序即由浅到深。
 - 代码里没有难度中文名：中文展示名归字典表 `dict_difficulties`，契约层只存编码
-  （`app/core/contract.py:7-8`、`jzo_plugin_sdk/contract.py:3-4`）。编辑器契约测试把
+  （`app/core/contract.py:4-5`、`jzo_plugin_sdk/contract.py:3-4`）。编辑器契约测试把
   `L1 概念理解` … `L5 探究创新` 逐个断言为**不许出现在插件本地**的反例
   （`tests/test_editor_contract.py:745-751`）——中文字面量属于字典表，不属于契约，
   本文档因此不写死中文名，避免成为第二份措辞。
 - 旧口径在写入前归一：`basic`→`L1`、`medium`→`L2`、`hard`→`L3`、`novel`→`L4`
-  （`LEGACY_DIFFICULTY`，`app/core/contract.py:18-23`；`normalize_difficulty`，
-  `app/core/contract.py:29-33`）。归一不看文档版本：3.0 文档写 `difficulty = "basic"`
+  （`LEGACY_DIFFICULTY`，`app/core/contract.py:5-9`；`normalize_difficulty`，
+  `app/core/contract.py:3-18`）。归一不看文档版本：3.0 文档写 `difficulty = "basic"`
   也会被吃成 `L1`（`app/core/question_contract.py:155-156`）。
-- `L5` 只由新口径写入：归一只产出 `L1`–`L4`（`app/core/contract.py:17`）。
+- `L5` 只由新口径写入：归一只产出 `L1`–`L4`（`app/core/contract.py:10`）。
 - `level` 是 `difficulty` 的别名（设计稿里字段名叫 `difficulty`）：只给 `level` 合法；
   两个都给且不相等直接拒「`(root).level: 与 difficulty 不一致`」
   （`app/core/question_contract.py:149-154`）。
@@ -219,7 +219,7 @@
 - 题源类型字段（原 `kind`）自 3.1 起移除：考试类型统一看 `exam_type`（字典口径），不再另设题源分类。
 - 学校名照旧可写（`school`，≤64 字符），另配 `school_id` / `school_ids` 存稳定身份
   （`app/core/question_contract_source.py:156-172`、
-  `app/core/question_contract_source.py:176-186`）。
+  `app/core/question_contract_source.py:175-184`）。
 - 未知键拒（`app/core/question_contract_source.py:135-138`）。
 
 ## 配图（images）
@@ -241,14 +241,14 @@
 
 ## 元信息（meta）
 
-结构见 `app/core/question_contract_source.py:186-216`：
+结构见 `app/core/question_contract_source.py:158-184`：
 
 | 字段 | 必填 | 取值 | 依据 |
 | --- | --- | --- | --- |
-| `created_at` / `updated_at` | 是 | 字符串；只校验类型，无长度与格式约束 | `app/core/question_contract_source.py:197-198` |
-| `revision` | 是 | 整数 ≥1 | `app/core/question_contract_source.py:199` |
-| `status` | 是 | `draft` / `published` / `archived`（`STATUSES`） | `app/core/question_contract_source.py:25`、`app/core/question_contract_source.py:200` |
-| `author` | 否 | ≤64 字符 | `app/core/question_contract_source.py:201` |
+| `created_at` / `updated_at` | 是 | 字符串；只校验类型，无长度与格式约束 | `app/core/question_contract_source.py:167-168` |
+| `revision` | 是 | 整数 ≥1 | `app/core/question_contract_source.py:169` |
+| `status` | 是 | `draft` / `published` / `archived`（`STATUSES`） | `app/core/question_contract_source.py:13`、`app/core/question_contract_source.py:170` |
+| `author` | 否 | ≤64 字符 | `app/core/question_contract_source.py:171` |
 
 ## 扩展（extensions）
 
@@ -280,18 +280,18 @@
   （`app/core/question_contract_stem.py:143-145`）。
 - `as_document()` 的输出键：`stem_key`、`content`、`format`、`module_code` 必出，
   `exam_key`、`volume_code`、`options`、`source` 非空才出
-  （`app/core/question_contract_stem.py:183-198`）。
+  （`app/core/question_contract_stem.py:157-170`）。
 
 ## 旧版兼容与归一
 
-`normalize_document`（`app/core/question_contract.py:283-289`）把旧文档转成 3.0 标准文档：
+`normalize_document`（`app/core/question_contract.py:250-256`）把旧文档转成 3.0 标准文档：
 
 | 旧写法 | 3.0 处理 | 依据 |
 | --- | --- | --- |
-| `schema_version` 为 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` | 收下并升为 `3.2` | `app/core/contract.py:16`、`app/core/question_contract.py` |
+| `schema_version` 为 `1.0` / `2.0` / `2.1` / `3.0` / `3.1` | 收下并升为 `3.2` | `app/core/contract.py:4`、`app/core/question_contract.py` |
 | 缺 `stem_key` | 按 `id` 派生：`s_` + `id` 去掉 `q_` 前缀后只留 `[A-Za-z0-9_-]`，不足 8 位补 `0`，截到 64 位 | `app/core/question_contract.py:96-102`、`app/core/question_contract.py:157-158` |
 | 缺 `prompt` / `ordinal` | 补空串 / `1` | `app/core/question_contract.py:159-162` |
-| `difficulty` 写 `basic` / `medium` / `hard` / `novel` | 归一为 `L1` / `L2` / `L3` / `L4` | `app/core/contract.py:18-23` |
+| `difficulty` 写 `basic` / `medium` / `hard` / `novel` | 归一为 `L1` / `L2` / `L3` / `L4` | `app/core/contract.py:5-9` |
 | 只给 `level` | 当作 `difficulty` 读入，输出只写 `difficulty` | `app/core/question_contract.py:149-156`、`app/core/question_contract.py:256` |
 | `taxonomy.topic_ids` / `exam_direction_ids` | 按 `exam_point_ids` 读入 | `app/core/question_contract_source.py:43-45`、`app/core/question_contract_source.py:91` |
 | 旧文档在非选择题上挂 `options` | 不追溯（仅旧版本文档放行） | `app/core/question_contract.py:176-179` |

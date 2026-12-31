@@ -1,380 +1,46 @@
-/* 工作台：四区「IDE」骨架 —— 左入口 / 中画布 / 右上下文 / 下输出。
-   四条边界都能鼠标拖拽调尺寸：轨道尺寸只由 CSS 变量决定，
-   变量由 splitpane.js 在拖拽时写、刷新时从 localStorage 恢复。 */
-
-.ws-page {
-  /* 变量是尺寸的唯一事实来源。折叠态只改这几个变量，绝不重述
-     grid-template-columns —— 「属性说收起、轨道说展开」的两本账
-     正是 v0.4.2 折叠死锁的温床。
-     尺寸分两层：*-size 是「用户偏好」，只有拖拽/恢复会写；
-     *-width / *-height 是「生效尺寸」，供栅格消费。折叠与沉浸只压第二层。
-     这样分层是因为 splitpane.js 用 style.setProperty 写的是元素内联声明，
-     内联优先级高于任何样式表，折叠规则压在同一个变量上必输（v0.11.x 回归根因）。 */
-  --sidebar-size: 240px;
-  --context-size: 300px;
-  --dock-size: 190px;
-  --sidebar-width: var(--sidebar-size);
-  --context-width: var(--context-size);
-  --dock-height: var(--dock-size);
-  --gutter: 5px;
-  --gutter-side: var(--gutter);
-  --gutter-ctx: var(--gutter);
-  --gutter-dock: var(--gutter);
-
-  display: grid;
-  grid-template-columns: var(--sidebar-width) var(--gutter-side) minmax(0, 1fr) var(--gutter-ctx) var(--context-width);
-  grid-template-rows: minmax(0, 1fr) var(--gutter-dock) var(--dock-height);
-  gap: 0;
-  height: 100vh;
-  background: var(--paper);
-  overflow: hidden;
-}
-
-/* 四区通高几何（主公 2026-10-24 定调）：左栏与右栏在垂直方向上**绝对通高**，
-   画布与【输出日志区】同处中列的上下两行。每区各钉一条轨道，且只占自己那几格；
-   折叠时侧栏会被 display:none 摘出网格，若交给自动定位，中栏与右栏会顺位前移：
-   中栏挤进 0px 轨道（宽度归零）、右栏涨满画布盖住舞台头「入口」钮，折叠后就再也
-   点不回来——这正是 v0.4.2 内测群友反馈的死锁根因（v0.4.3 修复，改造后照旧钉死）。 */
-.ws-sidebar {
-  grid-column: 1;
-  grid-row: 1 / -1;
-}
-
-/* 中列：上半是画布 Tabs，下半是输出日志区，宽度严格等于画布宽度 */
-.ws-center {
-  grid-column: 3;
-  grid-row: 1;
-}
-
-.ws-context {
-  grid-column: 5;
-  grid-row: 1 / -1;
-}
-
-/* 输出日志区（旧称「底栏」）只吃中列，绝不横跨左右两栏——
-   左右通高之后它要是还横跨，就会从两栏底下穿过去，把通高几何凿穿。 */
-.ws-dock {
-  grid-column: 3;
-  grid-row: 3;
-}
-
-.ws-resizer-v[data-resize="side"] {
-  grid-column: 2;
-  grid-row: 1 / -1;
-}
-
-.ws-resizer-v[data-resize="context"] {
-  grid-column: 4;
-  grid-row: 1 / -1;
-}
-
-.ws-resizer-h[data-resize="dock"] {
-  grid-column: 3;
-  grid-row: 2;
-}
-
-/* ============ 左栏：任务 / 插件入口 ============ */
-.ws-sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  /* 轨道收为 0 时长文本与按钮一律裁在栏内，不许溢到主对话区 */
-  overflow: hidden;
-  border-right: 1px solid var(--line);
-  background: var(--card);
-}
-
-/* 左右两栏头部定高 48px：高度由数字钉死，不靠 padding + 行高凑，
-   桌面与页签栏 44px 图标开关共用同一条视觉基线，不让长标题把栏头顶高。 */
-.ws-sidebar-head,
-.ws-context-head {
-  height: 48px;
-  box-sizing: border-box;
-  flex: none;
-}
-
-.ws-sidebar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.ws-sidebar-head h2 {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-
-.ws-sidebar-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ws-sidebar-body {
-  padding: 12px;
-  overflow-y: auto;
-  min-height: 0;
-  flex: 1 1 auto;
-}
-
-/* 低频设置入口钉在栏底：左栏主体只留入口与插件，不再堆链接 */
-.ws-sidebar-foot {
-  flex: none;
-  display: flex;
-  justify-content: center;
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-}
-
-/* 插件条目统一用 .ws-plugin-item（44px 热区，键盘可达）。
-   2026-12-02 起只留插件名：单行垂直居中，不再给描述留第二行空位。 */
-.ws-plugin-item {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: 0;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 0.9rem;
-  text-align: left;
-  cursor: pointer;
-  transition: background 150ms ease, border-color 150ms ease;
-}
-
-.ws-plugin-item:hover,
-.ws-plugin-item:focus-visible {
-  background: var(--accent-soft);
-  border-color: var(--line-strong);
-  outline: none;
-}
-
-.ws-plugin-item[aria-current="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  font-weight: 600;
-}
-
-.ws-plugin-count {
-  color: var(--faint);
-  font-size: 0.72rem;
-}
-
-.ws-plugin-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* 原生 HTML5 拖拽排序：行是拖拽单元，插入位置用一条朱砂细线表达。 */
-.ws-plugin-row {
-  position: relative;
-  cursor: grab;
-}
-
-.ws-plugin-row.is-dragging {
-  opacity: 0.45;
-}
-
-.ws-plugin-row[data-drop="before"]::before,
-.ws-plugin-row[data-drop="after"]::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  pointer-events: none;
-}
-
+.ws-page { --sidebar-size: 240px; --context-size: 300px; --dock-size: 190px; --sidebar-width: var(--sidebar-size); --context-width: var(--context-size); --dock-height: var(--dock-size); --gutter: 5px; --gutter-side: var(--gutter); --gutter-ctx: var(--gutter); --gutter-dock: var(--gutter); display: grid; grid-template-columns: var(--sidebar-width) var(--gutter-side) minmax(0, 1fr) var(--gutter-ctx) var(--context-width); grid-template-rows: minmax(0, 1fr) var(--gutter-dock) var(--dock-height); gap: 0; height: 100vh; background: var(--paper); overflow: hidden; }
+.ws-sidebar { grid-column: 1; grid-row: 1 / -1; }
+.ws-center { grid-column: 3; grid-row: 1; }
+.ws-context { grid-column: 5; grid-row: 1 / -1; }
+.ws-dock { grid-column: 3; grid-row: 3; }
+.ws-resizer-v[data-resize="side"] { grid-column: 2; grid-row: 1 / -1; }
+.ws-resizer-v[data-resize="context"] { grid-column: 4; grid-row: 1 / -1; }
+.ws-resizer-h[data-resize="dock"] { grid-column: 3; grid-row: 2; }
+.ws-sidebar { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; border-right: 1px solid var(--line); background: var(--card); }
+.ws-sidebar-head, .ws-context-head { height: 48px; box-sizing: border-box; flex: none; }
+.ws-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.ws-sidebar-head h2 { margin: 0; font-size: 0.95rem; font-weight: 600; }
+.ws-sidebar-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ws-sidebar-body { padding: 12px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.ws-sidebar-foot { flex: none; display: flex; justify-content: center; padding: 8px 12px; border-top: 1px solid var(--line); }
+.ws-plugin-item { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 0; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); font-family: inherit; font-size: 0.9rem; text-align: left; cursor: pointer; transition: background 150ms ease, border-color 150ms ease; }
+.ws-plugin-item:hover, .ws-plugin-item:focus-visible { background: var(--accent-soft); border-color: var(--line-strong); outline: none; }
+.ws-plugin-item[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.ws-plugin-count { color: var(--faint); font-size: 0.72rem; }
+.ws-plugin-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ws-plugin-row { position: relative; cursor: grab; }
+.ws-plugin-row.is-dragging { opacity: 0.45; }
+.ws-plugin-row[data-drop="before"]::before, .ws-plugin-row[data-drop="after"]::after { content: ""; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .ws-plugin-row[data-drop="before"]::before { top: -3px; }
 .ws-plugin-row[data-drop="after"]::after { bottom: -3px; }
-
-.ws-plugin-item-name {
-  font-weight: inherit;
-  word-break: break-word;
-}
-
-.ws-plugin-empty {
-  padding: 12px;
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  color: var(--faint);
-  font-size: 0.84rem;
-  text-align: center;
-}
-
-/* ============ 左栏文件夹（军令 #16）：组是容器，行还是同一批插件行 ============ */
-.ws-plugin-folder {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  padding: 2px;
-}
-
-.ws-plugin-folder-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  cursor: grab;
-}
-
-.ws-plugin-folder-head:hover {
-  background: var(--card-hover);
-}
-
-.ws-plugin-folder-head:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.ws-plugin-folder-caret {
-  color: var(--faint);
-  font-size: 0.72rem;
-  width: 10px;
-}
-
-.ws-plugin-folder-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  word-break: break-word;
-}
-
-.ws-plugin-folder-count {
-  color: var(--faint);
-  font-size: 0.7rem;
-  font-weight: 400;
-}
-
-.ws-plugin-folder-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0 4px 4px 14px;
-  list-style: none;
-  border-left: 2px solid var(--line);
-  margin-left: 10px;
-}
-
-.ws-plugin-folder[data-collapsed="true"] .ws-plugin-folder-list {
-  display: none;
-}
-
-/* 拖进文件夹：整组描边亮起，比一条插入线更说得清「松手就进组」 */
-.ws-plugin-folder[data-drop="into"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-/* ============ 中栏：对话流 + 当前任务舞台 ============ */
-.ws-center {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--paper);
-}
-
-/* 左右侧栏开关（2026-11-14）：图标钮钉在页签栏两端，两态都常驻可见；
-   点击翻 data-side / data-ctx 开合侧栏，不绑键盘快捷键。
-   44px 热区、键盘可达；悬浮或聚焦时在按钮下方浮出操作提示。 */
-.ws-rail-toggle {
-  position: relative;
-  z-index: 6;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--faint);
-  cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
-}
-
-.ws-rail-toggle:hover {
-  background: var(--paper-deep);
-  color: var(--ink);
-}
-
-.ws-rail-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-/* 提示气泡：右端那枚反向锚定，窄屏也不会顶出视口 */
-.ws-rail-toggle::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  padding: 5px 9px;
-  border-radius: 6px;
-  background: rgba(31, 28, 24, 0.94);
-  color: #fff;
-  font-size: 0.72rem;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-3px);
-  transition: opacity 120ms ease 60ms, transform 120ms ease 60ms;
-}
-
-.ws-rail-toggle--right::after {
-  left: auto;
-  right: 0;
-}
-
-.ws-rail-toggle:hover::after,
-.ws-rail-toggle:focus-visible::after {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.ws-section {
-  margin-bottom: 20px;
-}
-
-.ws-section h3 {
-  margin: 0 0 8px;
-  font-size: 0.76rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
-  font-weight: 600;
-}
-
+.ws-plugin-item-name { font-weight: inherit; word-break: break-word; }
+.ws-plugin-empty { padding: 12px; border: 1px dashed var(--line); border-radius: 8px; color: var(--faint); font-size: 0.84rem; text-align: center; }
+.ws-plugin-folder { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 2px; }
+.ws-plugin-folder-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-weight: 600; text-align: left; cursor: grab; }
+.ws-plugin-folder-head:hover { background: var(--card-hover); }
+.ws-plugin-folder-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ws-plugin-folder-caret { color: var(--faint); font-size: 0.72rem; width: 10px; }
+.ws-plugin-folder-name { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+.ws-plugin-folder-count { color: var(--faint); font-size: 0.7rem; font-weight: 400; }
+.ws-plugin-folder-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 4px 4px 14px; list-style: none; border-left: 2px solid var(--line); margin-left: 10px; }
+.ws-plugin-folder[data-collapsed="true"] .ws-plugin-folder-list { display: none; }
+.ws-plugin-folder[data-drop="into"] { border-color: var(--accent); background: var(--accent-soft); }
+.ws-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
+.ws-rail-toggle { position: relative; z-index: 6; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--faint); cursor: pointer; transition: background 150ms ease, color 150ms ease; }
+.ws-rail-toggle:hover { background: var(--paper-deep); color: var(--ink); }
+.ws-rail-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-rail-toggle::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 0; padding: 5px 9px; border-radius: 6px; background: rgba(31, 28, 24, 0.94); color: #fff; font-size: 0.72rem; font-weight: 500; line-height: 1.4; white-space: nowrap; opacity: 0; pointer-events: none; transform: translateY(-3px); transition: opacity 120ms ease 60ms, transform 120ms ease 60ms; }
+.ws-rail-toggle--right::after { left: auto; right: 0; }
+.ws-rail-toggle:hover::after, .ws-rail-toggle:focus-visible::after { opacity: 1; transform: translateY(0); }
+.ws-section { margin-bottom: 20px; }
+.ws-section h3 { margin: 0 0 8px; font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }

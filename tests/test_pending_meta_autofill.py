@@ -336,7 +336,7 @@ class PrefillTest(_AutofillCase):
         result = service.create_batch(source_name="高二数学期末试卷.docx")
         meta = self._meta(result["batch_id"])
         self.assertEqual(meta["exam_type_id"], 5, "期末是 dict_exam_types 的 5 号")
-        self.assertEqual(meta["subject_id"], 2, "数学是 dict_subjects 的 2 号")
+        self.assertNotIn("subject_id", meta, "学科不再写入批次公共元数据")
         self.assertEqual(meta["grade_id"], 11, "高二是 dict_grades 的 g11")
         for name in ("region", "grade", "subject", "exam_type", "body"):
             self.assertNotIn(name, meta, "名称字符串不进库")
@@ -418,7 +418,7 @@ class PrefillTest(_AutofillCase):
         self.assertEqual(meta["month"], 7)
         self.assertEqual(meta["semester"], "下学期")
         self.assertEqual(meta["exam_type_id"], 2, "学业水平是 dict_exam_types 的 2 号")
-        self.assertEqual(meta["subject_id"], 2)
+        self.assertNotIn("subject_id", meta, "学科不再写入批次公共元数据")
         self.assertEqual(meta.get("body", ""), "", "拿不准的考试主体留空，不瞎填")
         self.assertEqual(meta.get("school_ids") or [], [])
 
@@ -432,33 +432,37 @@ class GlobalDefaultsTest(_AutofillCase):
     """上传那一刻的全局设置兜底：文件名字面没学科时，用老师选的学科补上。"""
 
     def test_01_the_subject_falls_back_to_the_global_setting(self) -> None:
-        from app.core.pending.meta import autofill_globals
+        from app.core.pending.meta import autofill_globals, workspace_globals
 
         result = service.create_batch(
             source_name="哈三中2022-2023学年高一下学期期中考试.pdf")
         batch_id = result["batch_id"]
-        self.assertNotIn("subject_id", self._meta(batch_id), "文件名里没有学科")
+        self.assertNotIn("subject_id", self._meta(batch_id), "学科不属于批次公共元数据")
         report = autofill_globals.apply_global_defaults(
             batch_id, {"stage": "高中", "subject_id": 2, "version_id": 3})
         self.assertTrue(report["applied"])
+        self.assertEqual(report.get("scope"), "workspace")
         meta = self._meta(batch_id)
-        self.assertEqual(meta["subject_id"], 2, "全局设置选的数学 = dict_subjects 2")
-        self.assertEqual(meta["autofill"]["fields"]["subject"]["source"], "globals")
-        self.assertEqual(meta["autofill"]["globals"]["stage"], "高中")
-        self.assertEqual(meta["autofill"]["globals"]["version_id"], 3)
-        # 幂等：再跑一次不再动它，也不会被手填过的值顶掉。
+        self.assertNotIn("subject_id", meta, "全局学科不再写回批次公共元数据")
+        self.assertNotIn("subject", meta.get("autofill", {}).get("globals", {}),
+                         "全局设置只记工作区镜像")
+        self.assertEqual(workspace_globals.load()["subject_id"], 2,
+                         "题目/试卷/批次统一继承工作区全局 subject_id")
+        # 幂等：同样的全局设置再记一次不再改动。
         again = autofill_globals.apply_global_defaults(batch_id, {"subject_id": 2})
         self.assertFalse(again["applied"])
-        self.assertEqual(again["reason"], "subject_kept")
 
     def test_02_a_file_name_subject_beats_the_global_setting(self) -> None:
-        from app.core.pending.meta import autofill_globals
+        from app.core.pending.meta import autofill_globals, workspace_globals
 
         result = service.create_batch(source_name="高二数学期末试卷.pdf")
         batch_id = result["batch_id"]
         report = autofill_globals.apply_global_defaults(batch_id, {"subject_id": 1})
-        self.assertFalse(report["applied"], "文件名已经说了数学，不许被全局设置改掉")
-        self.assertEqual(self._meta(batch_id)["subject_id"], 2)
+        self.assertTrue(report["applied"])
+        self.assertEqual(report.get("scope"), "workspace", "全局设置只影响工作区镜像，不写批次")
+        self.assertEqual(workspace_globals.load()["subject_id"], 1)
+        meta = self._meta(batch_id)
+        self.assertNotIn("subject_id", meta, "文件名与全局学科都不再写入批次公共元数据")
 
 class SchoolRegionTest(_AutofillCase):
     """学校字典命中之后：主键、参考地区（市级 + 父省）、层级与学年一次都对上。"""

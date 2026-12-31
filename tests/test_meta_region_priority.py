@@ -172,6 +172,10 @@ class ManualIsUntouchableTest(_RegionCase):
         result = service.create_batch(source_name=SCHOOL_FILE)
         batch_id = result["batch_id"]
         self.assertEqual(self._meta(batch_id).get("region_id"), SCHOOL_REGION)
+        # 2026-12-27：选了学校实体时地区以学校所在地为准；先明确清空学校主体，
+        # 验证没有学校约束时老师手改的地区仍永不被自动预填覆盖。
+        service.set_batch_meta(batch_id, {"body": "", "school_ids": [], "school_id": "",
+                                          "cleared_fields": ["body"]})
         service.set_batch_meta(batch_id, {"region": "哈尔滨", "region_id": HARBIN})
         self.assertEqual(self._meta(batch_id).get("region_id"), HARBIN)
         autofill_store.prefill_batch(batch_id, SCHOOL_FILE, force=True)

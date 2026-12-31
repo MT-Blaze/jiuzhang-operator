@@ -170,11 +170,12 @@ class BatchLifecycleCase(unittest.TestCase):
         self.assertEqual(card["pending_count"], 0)
 
     def test_02_attach_pages_turns_card_into_page_only(self) -> None:
-        """页图挂上后卡片可点开继续框选，读列表也带 scan_batch。"""
+        """解析结束仍无题的纯原卷批次可点开兜底，读列表也带 scan_batch。"""
         from app.core.pending.db import PENDING_ASSET_URI_PREFIX
 
         batch_id = self._scan_batch()
         name = self._attach_page(batch_id)
+        self.bank_batches.set_batch_route(batch_id, {"phase": "done", "done": True})
         card = self._card(batch_id)
         self.assertTrue(card["page_only"])
         self.assertTrue(card["scan_batch"])
@@ -186,10 +187,29 @@ class BatchLifecycleCase(unittest.TestCase):
         ])
         self.assertTrue(data["scan_batch"])
 
+    def test_02b_parsing_scan_batch_is_not_page_only(self) -> None:
+        """正在整卷识别的扫描批次（B-248）：还没落题，但不是「暂无题目/待框选」兜底。"""
+        batch_id = self._scan_batch()
+        self._attach_page(batch_id)
+        self.bank_batches.set_batch_route(batch_id, {
+            "phase": "parsing", "done": False, "started_at": "2026-12-27T22:10:45+08:00",
+            "progress": [{"seq": 1, "text": "开始解析 模拟1.pdf"}],
+        })
+        card = self._card(batch_id)
+        self.assertFalse(card["page_only"], "解析中不许显示成纯原卷待框选/暂无题目")
+        self.assertFalse(card["queued"])
+        self.assertEqual(card["page_count"], 1)
+        self.assertEqual(card["route"].get("phase"), "parsing")
+
+        self.bank_batches.set_batch_route(batch_id, {"phase": "done", "done": True})
+        self.assertTrue(self._card(batch_id)["page_only"],
+                        "解析结束后仍一题都没有，才回到纯原卷兜底")
+
     def test_03_deleting_last_cropped_question_keeps_page_images(self) -> None:
         """删掉最后一道切出来的题，原卷页图不能被「批次收口」一并清掉。"""
         batch_id = self._scan_batch()
         page_name = self._attach_page(batch_id)
+        self.bank_batches.set_batch_route(batch_id, {"phase": "done", "done": True})
         saved = self.service.save_draft([{"question": _doc()}], batch_id=batch_id)
         self.assertEqual(len(saved["saved_ids"]), 1)
 

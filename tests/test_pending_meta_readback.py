@@ -38,8 +38,8 @@ from app.core.pending import service  # noqa: E402
 from app.core.pending.meta import autofill_store  # noqa: E402
 
 NAME = "长春市实验中学2022-2023学年高一10月月考数学.pdf"
-FIVE = ("region", "grade", "subject", "exam_type", "exam_level")
-ID_KEYS = {"region": "region_id", "grade": "grade_id", "subject": "subject_id",
+FIVE = ("region", "grade", "exam_type", "exam_level")
+ID_KEYS = {"region": "region_id", "grade": "grade_id",
            "exam_type": "exam_type_id", "exam_level": "exam_level_id"}
 
 
@@ -125,8 +125,8 @@ class ReadbackCase(unittest.TestCase):
         self.assertEqual(meta["region"], "长春", "读回必须按主键反查名字")
         self.assertEqual(meta["grade_id"], 10)
         self.assertEqual(meta["grade"], "高一")
-        self.assertEqual(meta["subject_id"], 2)
-        self.assertEqual(meta["subject"], "数学")
+        self.assertNotIn("subject_id", meta, "学科不再写入批次公共元数据")
+        self.assertNotIn("subject", meta, "学科不再写入批次公共元数据")
         self.assertEqual(meta["exam_type_id"], 6, "月考是 dict_exam_types 的 6 号")
         self.assertEqual(meta["exam_type"], "月考")
         self.assertEqual(meta["exam_level_id"], 7, "学校统考是 dict_exam_levels 的 7 号")
@@ -182,7 +182,7 @@ class ReadbackCase(unittest.TestCase):
         self.assertEqual(raw["exam_type_id"], 6)
         self.assertEqual(raw["exam_level_id"], 7)
         self.assertEqual(raw["grade_id"], 10)
-        self.assertEqual(raw["subject_id"], 2)
+        self.assertNotIn("subject_id", raw, "学科不再写入批次公共元数据")
         for name in FIVE:
             record = raw["autofill"]["fields"].get(name) or {}
             self.assertNotEqual(record.get("source"), "manual", name + " 的 source 不再是 manual")
@@ -193,12 +193,18 @@ class ReadbackCase(unittest.TestCase):
         self.assertEqual(card["exam_type"], "月考")
         self.assertEqual(card["exam_level"], "学校统考")
         self.assertEqual(card["grade"], "高一")
+        self.assertNotIn("subject", card)
+        self.assertNotIn("subject_id", card)
 
     # ---------- 4. 真手填照旧不许被覆盖 ----------
 
     def test_04_a_real_manual_value_is_still_never_overwritten(self) -> None:
         result = service.create_batch(source_name=NAME)
         batch_id = result["batch_id"]
+        # 2026-12-27：选了学校实体的批次地区跟学校所在地走；先明确清空学校主体，
+        # 验证无学校时老师手填地区仍永不被自动预填覆盖。
+        service.set_batch_meta(batch_id, {"body": "", "school_ids": [], "school_id": "",
+                                          "cleared_fields": ["body"]})
         service.set_batch_meta(batch_id, {"region": "哈尔滨", "region_id": 66})
         meta = self._meta(batch_id)
         record = meta["autofill"]["fields"]["region"]

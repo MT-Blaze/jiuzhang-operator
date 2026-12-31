@@ -27,15 +27,15 @@ from tests import data_isolation
 
 
 def _png_data_url() -> str:
-    """200×100 的四象限图：裁不同 bbox 能得到不同颜色。"""
+    """200×100 四象限图：色块居中且宽度不足 85%，不会被外扩逻辑误认成框线。"""
     from PIL import Image, ImageDraw
 
     image = Image.new("RGB", (200, 100), (255, 255, 255))
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, 99, 49), fill=(255, 0, 0))
-    draw.rectangle((100, 0, 199, 49), fill=(0, 255, 0))
-    draw.rectangle((0, 50, 99, 99), fill=(0, 0, 255))
-    draw.rectangle((100, 50, 199, 99), fill=(255, 255, 0))
+    draw.rectangle((20, 8, 80, 43), fill=(255, 0, 0))
+    draw.rectangle((120, 8, 180, 43), fill=(0, 255, 0))
+    draw.rectangle((20, 57, 80, 92), fill=(0, 0, 255))
+    draw.rectangle((120, 57, 180, 92), fill=(255, 255, 0))
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -44,22 +44,30 @@ def _png_data_url() -> str:
 PNG = _png_data_url()
 
 
-def _center_pixel(data_url: str) -> tuple[int, int, int]:
-    """裁片中心像素：四象限夹具靠颜色证明 bbox 确实落在正确区域。"""
+def _pixel_at(data_url: str, fx: float, fy: float) -> tuple[int, int, int]:
+    """按裁片相对位置取像素：色块居中且裁边会外扩，用比例点证明 bbox 落区。"""
     from PIL import Image
 
     _head, payload = str(data_url).split(",", 1)
     image = Image.open(io.BytesIO(base64.b64decode(payload + "===")))
-    return image.convert("RGB").getpixel((image.width // 2, image.height // 2))
+    width, height = image.width, image.height
+    return image.convert("RGB").getpixel(
+        (min(width - 1, int(width * fx)), min(height - 1, int(height * fy))))
+
+
+def _center_pixel(data_url: str) -> tuple[int, int, int]:
+    """兼容旧调用：等同相对位置 (0.5, 0.5)。"""
+    return _pixel_at(data_url, 0.5, 0.5)
 
 
 def _document() -> dict:
     return {
         "type": "single_choice",
+        "difficulty": "L2",
         "stem": "如图，求阴影部分面积{{fig:F1}}（  ）",
         "options": [
             {"key": "A", "content": "1"},
-            {"key": "B", "content": "{{fig:F2}}"},
+            {"key": "B", "content": "选项 B{{fig:F2}}"},
         ],
         "answer": "B",
         "solution": "由图{{fig:F3}}可知，选 B。",
@@ -83,19 +91,23 @@ class FigureNormalizeTest(unittest.TestCase):
         self.assertTrue(all(item["data_url"].startswith("data:image/png;base64,")
                             for item in assets))
         # 四象限夹具：颜色证明千分比 bbox 是从原图对应区域裁下来的。
-        self.assertEqual([_center_pixel(item["data_url"]) for item in assets],
-                         [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        self.assertEqual(
+            [_pixel_at(item["data_url"], fx, fy) for item, (fx, fy) in zip(
+                assets, ((0.3, 0.25), (0.5, 0.25), (0.4, 0.75)))],
+            [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
         images = {image["id"]: image for image in question["images"]}
         self.assertEqual(len(images), 3)
         self.assertEqual(images["img_fig_1_f1"]["role"], "stem")
-        self.assertEqual(images["img_fig_2_f2"]["role"], "option")
-        self.assertEqual(images["img_fig_2_f2"]["option_key"], "B")
+        # 单选项配图 + 其余选项无图 + 题干「如图」→ 改判题干图（新规则）。
+        self.assertEqual(images["img_fig_2_f2"]["role"], "stem")
+        self.assertNotIn("option_key", images["img_fig_2_f2"])
         self.assertEqual(images["img_fig_3_f3"]["role"], "solution")
         self.assertIn("![](asset://img_fig_1_f1)", question["stem"])
+        self.assertIn("![](asset://img_fig_2_f2)", question["stem"])
         self.assertIn("![](asset://img_fig_3_f3)", question["solution"])
         option_b = [item for item in question["options"] if item["key"] == "B"][0]
-        self.assertEqual(option_b["content"], "")
-        self.assertEqual(option_b["image_ids"], ["img_fig_2_f2"])
+        self.assertEqual(option_b["content"], "选项 B")
+        self.assertNotIn("image_ids", option_b)
         # bbox 只用于裁图，不许进契约题。
         self.assertNotIn("bbox", question)
         self.assertNotIn("figures", question)
@@ -246,7 +258,8 @@ class FigureEndToEndTest(unittest.TestCase):
         self.assertIn("/static/pending/", stored["stem"])
         self.assertIn("/static/pending/", stored["solution"])
         option_b = [item for item in stored["options"] if item["key"] == "B"][0]
-        self.assertEqual(len(option_b["image_ids"]), 1)
+        self.assertEqual(option_b["content"], "选项 $B$")
+        self.assertNotIn("image_ids", option_b)
         self.assertIn("/static/pending/", stored["images"][1]["uri"])
         asset_names = [item["name"] for item in wire.loads(row["assets_json"])]
         self.assertEqual(len(asset_names), 3)
@@ -288,7 +301,24 @@ class SolveFigureTest(unittest.TestCase):
 
     def _run(self, content: str, context: dict, images: list[str]) -> dict:
         import asyncio
+        import json
         from unittest import mock
+
+        # 解析门禁要求模型给出题型与选项复核；本组用例只测配图，这里补齐门禁字段。
+        try:
+            parsed = json.loads(content)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            parsed.setdefault("type", "single_choice")
+            if "option_checks" not in parsed and parsed.get("answer") in ("A", "B"):
+                pick = str(parsed["answer"])
+                parsed["option_checks"] = [
+                    {"key": key, "verdict": "true" if key == pick else "false",
+                     "reason": ("代入选项 %s 计算结果与阴影面积一致" % key) if key == pick
+                     else ("代入选项 %s 计算结果与题设阴影面积矛盾" % key)}
+                    for key in ("A", "B")]
+            content = json.dumps(parsed, ensure_ascii=False)
 
         async def fake(_self, **_kwargs):
             return {"content": content, "mock": False, "model": "qwen-vl-max"}
@@ -314,7 +344,8 @@ class SolveFigureTest(unittest.TestCase):
         self.assertIn("![](asset://img_fig_1_s1)", question["solution"])
         self.assertNotIn("{{fig", question["solution"])
         self.assertEqual(len(result["figure_assets"]), 1)
-        self.assertEqual(_center_pixel(result["figure_assets"][0]["data_url"]), (255, 0, 0))
+        self.assertEqual(_pixel_at(result["figure_assets"][0]["data_url"], 0.3, 0.25),
+                         (255, 0, 0))
         self.assertEqual([image["role"] for image in question["images"]], ["solution"])
         self.assertNotIn("image_ids", question["options"][0], "解析图不许挂到选项")
 
@@ -384,8 +415,13 @@ class SolveFigureTest(unittest.TestCase):
         async def fake(_self, **kwargs):
             calls.append(kwargs)
             return {
-                "content": wire.dumps({"solution": "直接计算。\n答案：A", "answer": "A",
-                                       "figures": []}, ensure_ascii=False),
+                "content": wire.dumps({
+                    "type": "single_choice",
+                    "solution": "直接计算。\n答案：A", "answer": "A", "figures": [],
+                    "option_checks": [
+                        {"key": "A", "verdict": "true", "reason": "代入选项 A 结果为 1，与题设一致"},
+                        {"key": "B", "verdict": "false", "reason": "代入选项 B 结果为 2，与题设矛盾"},
+                    ]}, ensure_ascii=False),
                 "mock": False, "model": "qwen-vl-max",
             }
 

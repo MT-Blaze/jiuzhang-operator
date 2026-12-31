@@ -44,24 +44,27 @@ class DefaultRouteTest(unittest.TestCase):
             for route in app.routes
         }
 
-    def _served_file(self, path: str) -> Path:
+    def _assert_page(self, path: str, name: str) -> None:
+        from app.main import _render_page
+
         endpoint = self.endpoints.get(path)
         self.assertIsNotNone(endpoint, f"缺少路由 {path}")
         response = asyncio.run(endpoint())
-        return Path(response.path)
+        self.assertEqual(response.body, _render_page(name))
+        self.assertIn("no-store", response.headers["cache-control"])
 
     def test_01_root_serves_workspace(self) -> None:
-        self.assertEqual(self._served_file("/"), STATIC / "workspace.html")
+        self._assert_page("/", "workspace.html")
 
     def test_02_about_serves_intro_page(self) -> None:
-        self.assertEqual(self._served_file("/about"), STATIC / "index.html")
+        self._assert_page("/about", "index.html")
 
     def test_03_workspace_route_kept(self) -> None:
-        self.assertEqual(self._served_file("/workspace"), STATIC / "workspace.html")
+        self._assert_page("/workspace", "workspace.html")
 
     def test_03b_e_route_serves_workspace(self) -> None:
         """专属端口时代的唯一标准入口：/e 直达工作台主页面。"""
-        self.assertEqual(self._served_file("/e"), STATIC / "workspace.html")
+        self._assert_page("/e", "workspace.html")
 
     def test_04_sidebar_has_no_about_link(self) -> None:
         """v0.5.4：About 与插件索引不再堆在左栏，统一收进设置页。"""
@@ -81,7 +84,7 @@ class DefaultRouteTest(unittest.TestCase):
         self.assertNotIn(">底座首页</a>", text)
 
     def test_05_settings_route_serves_settings_page(self) -> None:
-        self.assertEqual(self._served_file("/settings"), STATIC / "settings.html")
+        self._assert_page("/settings", "settings.html")
 
     def test_06_assistant_plugin_is_gone(self) -> None:
         # 2026-11-05：常驻 AI 助手整块下架，宿主壳也不得替它留任何欢迎话术。

@@ -65,10 +65,23 @@
   };
   var SET_INCLUSION_RE = /\\(subseteqq|subsetneqq|varsubsetneq|varsubsetneqq|supseteqq|supsetneqq|varsupsetneq|varsupsetneqq)(?![A-Za-z])/g;
 
+  // 求和号 \sum 的上下限一律排在西格玛上方/下方（行内公式也强制 \limits），
+  // 源文已显式写 \limits / \nolimits 时保持原样；只作用于渲染副本，不改存储源码。
+  var SUM_LIMITS_RE = /\\sum(?![A-Za-z])(?!\s*\\(?:limits|nolimits)(?![A-Za-z]))/g;
+  // 极限类算子（\lim、\limsup、\max、\min…）的下标也一律排在正下方，行内公式同样生效；
+  // OCR 常把 \operatorname*{lim} 拆成 `\operatorname* { l i m }`，先把散空格收回再补 \limits。
+  var OPERATOR_LIM_RE = /\\operatorname\*\s*\{\s*l\s*i\s*m\s*\}(?!\s*\\(?:limits|nolimits)(?![A-Za-z]))/gi;
+  var LIMIT_OP_RE = /\\(limsup|liminf|lim|max|min|sup|inf|det|gcd|Pr)(?![A-Za-z])(?!\s*\\(?:limits|nolimits)(?![A-Za-z]))/g;
+
   function normalize(source) {
     var text = String(source == null ? "" : source);
     text = text.replace(SET_INCLUSION_RE, function (_, cmd) {
       return "\\" + SET_INCLUSION[cmd];
+    });
+    text = text.replace(SUM_LIMITS_RE, "\\sum\\limits");
+    text = text.replace(OPERATOR_LIM_RE, "\\operatorname*{lim}\\limits");
+    text = text.replace(LIMIT_OP_RE, function (_, name) {
+      return "\\" + name + "\\limits";
     });
     text = text.replace(/\\paren\*?(?:\[([^\]]*)\])?/g, function (_, answer) {
       if (answer == null || answer === "") {

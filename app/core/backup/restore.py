@@ -1,16 +1,4 @@
-"""当前工作区恢复：校验、覆盖前备份与可回滚落盘（军令 #17 第四步 + #34）。
-
-- 只恢复当前工作区：清单外的文件不写；``ws/`` 条目落回 ``data/workspaces/<id>/``
-  （配置状态），其余落回该区数据根，别的区一个字节都不碰；
-- **插件代码不恢复**：全机一份（底座根 ``plugins/``），旧包里的 ``ws/plugins/`` 条目
-  跳过并在结果里如实回报；
-- 先验包哈希、逐文件/逐题哈希与旧包插件摘要，任何一项不过就拒绝，不落任何数据；
-- 覆盖前为库、边车与将被覆盖文件生成 ``.pre-restore.bak``，只留最近 1 份；
-- 落盘走可回滚流程，失败整批还原，不留半恢复状态。本模块不碰 HTTP。
-"""
-
 from __future__ import annotations
-
 import hashlib
 import os
 import re
@@ -20,27 +8,18 @@ import tarfile
 import tempfile
 from pathlib import Path
 from typing import Any
-
 from app.core import wire
 from app.core.backup import service as backup
 from app.core.backup.package.codec import open_package
-
 REQUIRED_CATEGORIES = {"bank", "uploads"}
 CATEGORIES = {"bank", "uploads", "other", "plugins", "machine"}
 CONFIRM_TEXT = "确认恢复"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_SUFFIXES = backup.SIDECAR_SUFFIXES
-# 这些文件是宿主自己的账本与钥匙，任何合法备份都不含它们；出现在清单里就是篡改。
-# 与打包侧共用一张表（backup.HOST_ONLY_FILES）：一边加名字，另一边必须同步拦住。
 HOST_ONLY_FILES = backup.HOST_ONLY_FILES
-
-
 class RestoreError(Exception):
     """恢复前置校验或落盘失败；message 可直接回给前端。"""
-
-
 def safe_rel(value: Any) -> str:
-    """把清单里的相对路径收紧成安全的 POSIX 相对路径。"""
     if not isinstance(value, str):
         raise RestoreError("文件路径非法")
     raw = value.strip()
@@ -50,8 +29,7 @@ def safe_rel(value: Any) -> str:
         or "\\" in raw
         or "\x00" in raw
         or ":" in raw
-        or raw.startswith("/")
-    ):
+        or raw.startswith("/") ):
         raise RestoreError("文件路径非法")
     parts = raw.split("/")
     if any(part in ("", ".", "..") for part in parts):
@@ -65,36 +43,19 @@ def safe_rel(value: Any) -> str:
     if raw.startswith(".restore-"):
         raise RestoreError("备份中出现了工具回滚目录")
     return raw
-
-
 def is_required(item: dict[str, Any]) -> bool:
     return bool(item.get("required")) or item.get("category") in REQUIRED_CATEGORIES
-
-
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise RestoreError(message)
-
-
 def is_host_only(relative: str) -> bool:
-    """判断某条清单路径是否是「工作区根上的宿主级文件」。
-
-    只查根与覆盖层根这两级——插件目录里真有一个叫 ``backup.toml`` 的样例文件是合法的，
-    不能因为它就整包拒收。
-    """
     parts = relative.split("/")
     if parts[:2] == ["ws", "plugins"]:
         return False
     if parts[0] == "ws":
         return len(parts) == 2 and parts[1] in HOST_ONLY_FILES
     return len(parts) == 1 and parts[0] in HOST_ONLY_FILES
-
-
 def _validate_plugins(manifest: dict[str, Any], files: list[dict[str, Any]]) -> None:
-    """插件目录摘要必须由 files 复算得出——少一个文件、改一个字节都当场拒。
-
-    阶段二之前的旧包没有 ``plugins`` 也没有插件条目，按原样只恢复数据，不算非法。
-    """
     declared = manifest.get("plugins")
     has_plugin_files = any(item.get("category") == "plugins" for item in files)
     if declared is None and not has_plugin_files:
@@ -106,8 +67,7 @@ def _validate_plugins(manifest: dict[str, Any], files: list[dict[str, Any]]) -> 
         raise RestoreError(str(exc)) from exc
     _require(
         len(recomputed) == len(declared),
-        f"插件目录数不符：清单 {len(declared)} 个，文件里 {len(recomputed)} 个",
-    )
+        f"插件目录数不符：清单 {len(declared)} 个，文件里 {len(recomputed)} 个", )
     by_id = {str(item.get("id") or ""): item for item in declared}
     for entry in recomputed:
         want = by_id.get(entry["id"])
@@ -116,19 +76,13 @@ def _validate_plugins(manifest: dict[str, Any], files: list[dict[str, Any]]) -> 
             int(want.get("files") or -1) == entry["files"]
             and int(want.get("bytes") or -1) == entry["bytes"]
             and str(want.get("sha256") or "") == entry["sha256"],
-            f"插件 {entry['id']} 的摘要与文件清单不符，已拒绝恢复",
-        )
-
-
+            f"插件 {entry['id']} 的摘要与文件清单不符，已拒绝恢复", )
 def validate_manifest(manifest: Any, workspace_id: str) -> None:
-    """manifest 自述字段必须齐全且自洽；不通过就拒绝整个恢复。"""
     _require(isinstance(manifest, dict), "manifest 不是 JSON 对象")
     _require(
         int(manifest.get("manifest_version") or 0) == backup.MANIFEST_VERSION,
-        "manifest 版本不受支持",
-    )
+        "manifest 版本不受支持", )
     _require(manifest.get("workspace_id") == workspace_id, "备份不属于当前工作区，已拒绝")
-
     files = manifest.get("files")
     _require(isinstance(files, list) and bool(files), "备份清单为空")
     seen: set[str] = set()
@@ -142,25 +96,20 @@ def validate_manifest(manifest: Any, workspace_id: str) -> None:
         _require(isinstance(size, int) and size >= 0, f"文件大小非法：{rel}")
         _require(SHA256_RE.fullmatch(str(item.get("sha256") or "")), f"文件哈希非法：{rel}")
         _require(item.get("category") in CATEGORIES, f"文件分组非法：{rel}")
-
     package = manifest.get("package")
     _require(isinstance(package, dict), "manifest 缺少包信息")
     _require(
         bool(backup.BACKUP_FILE_RE.fullmatch(str(package.get("filename") or ""))),
-        "包文件名非法",
-    )
+        "包文件名非法", )
     _require(SHA256_RE.fullmatch(str(package.get("sha256") or "")), "包哈希缺失")
     _require(isinstance(package.get("size"), int) and package["size"] > 0, "包大小非法")
-
     _validate_plugins(manifest, files)
-
     count = manifest.get("question_count")
     _require(isinstance(count, int) and count >= 0, "题目数非法")
     hashes = manifest.get("question_hashes")
     _require(isinstance(hashes, dict), "缺少逐题哈希")
     _require(len(hashes) == count, "逐题哈希数量与题目数不符")
     _require(all(SHA256_RE.fullmatch(str(value)) for value in hashes.values()), "逐题哈希非法")
-
     if count:
         library = manifest.get("library")
         _require(isinstance(library, dict), "缺少库标识")
@@ -170,22 +119,15 @@ def validate_manifest(manifest: Any, workspace_id: str) -> None:
         _require(item["category"] == "bank", "库文件分组不是 bank")
         _require(
             not library.get("sha256") or library.get("sha256") == item["sha256"],
-            "库哈希与文件清单不一致",
-        )
-
-
+            "库哈希与文件清单不一致", )
 def verify_package(package: str | Path, manifest: dict[str, Any]) -> None:
-    """先验包：文件名、大小与整体 SHA-256 全部对上才允许拆包。"""
     path = Path(package)
     _require(path.is_file(), "备份包不存在")
     expected = manifest["package"]
     _require(path.name == expected["filename"], "备份包文件名与 manifest 不符")
     _require(path.stat().st_size == expected["size"], "备份包大小与 manifest 不符")
     _require(backup.sha256_file(path) == expected["sha256"], "备份包哈希不符，已拒绝恢复")
-
-
 def extract_package(package: str | Path, stage_dir: str | Path) -> None:
-    """只解普通文件；拒绝目录、链接与任何越界路径。"""
     stage = Path(stage_dir)
     stage.mkdir(parents=True, exist_ok=True)
     written: set[str] = set()
@@ -202,10 +144,7 @@ def extract_package(package: str | Path, stage_dir: str | Path) -> None:
                 _require(source is not None, f"备份文件读取失败：{rel}")
                 with source, target.open("xb") as handle:
                     shutil.copyfileobj(source, handle)
-
-
 def verify_stage(stage_dir: str | Path, manifest: dict[str, Any]) -> None:
-    """拆包后逐文件复核大小与哈希，再复算逐题哈希与图片摘要。"""
     stage = Path(stage_dir)
     expected = {item["path"]: item for item in manifest["files"]}
     actual: dict[str, Path] = {}
@@ -214,9 +153,6 @@ def verify_stage(stage_dir: str | Path, manifest: dict[str, Any]) -> None:
             continue
         rel = path.relative_to(stage).as_posix()
         if path.name.endswith(SIDECAR_SUFFIXES):
-            # 复算逐题哈希要只读打开快照库，SQLite 顺手在同目录落下 -wal/-shm。
-            # 这是我们自己读出来的副产物，不是包内容——留着，下一次复核（确认执行时还要复核一遍）
-            # 就会把它当成「清单外文件」判整包作废，所以先清掉再比对。
             path.unlink(missing_ok=True)
             continue
         actual[rel] = path
@@ -228,17 +164,14 @@ def verify_stage(stage_dir: str | Path, manifest: dict[str, Any]) -> None:
         path = actual[rel]
         _require(path.stat().st_size == item["size"], f"文件大小不符：{rel}")
         _require(backup.sha256_file(path) == item["sha256"], f"文件哈希不符：{rel}")
-
     images = [
         {"path": item["path"], "size": item["size"], "sha256": item["sha256"]}
         for item in manifest["files"]
-        if item["category"] == "uploads"
-    ]
+        if item["category"] == "uploads" ]
     digest = hashlib.sha256(
         wire.dumps(images, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     _require(digest == manifest.get("images_hash"), "图片清单摘要不符")
-
     if int(manifest.get("question_count") or 0):
         library = manifest["library"]
         db_path = stage / library["path"]
@@ -246,10 +179,7 @@ def verify_stage(stage_dir: str | Path, manifest: dict[str, Any]) -> None:
         _require(count == manifest["question_count"], "逐题哈希复算：题目数不符")
         _require(hashes == manifest["question_hashes"], "逐题哈希复算不符")
         _require(user_version == int(library.get("user_version") or 0), "库结构版本不符")
-
-
 def normalize_selection(manifest: dict[str, Any], files: Any) -> list[str]:
-    """题库与图片资产强制包含；其余按前端勾选，缺省视为全选。"""
     known = {item["path"]: item for item in manifest["files"]}
     if files is None:
         selected = set(known)
@@ -263,19 +193,14 @@ def normalize_selection(manifest: dict[str, Any], files: Any) -> list[str]:
     selected |= {rel for rel, item in known.items() if is_required(item)}
     _require(bool(selected), "没有勾选任何可恢复文件")
     return sorted(selected)
-
-
 def preview_view(manifest: dict[str, Any]) -> dict[str, Any]:
-    """给前端的预览：摘要 + 分组清单，不带逐题哈希。"""
     files = [
         {
             "path": item["path"],
             "size": item["size"],
             "category": item["category"],
-            "required": is_required(item),
-        }
-        for item in manifest["files"]
-    ]
+            "required": is_required(item), }
+        for item in manifest["files"] ]
     groups: dict[str, list[str]] = {"bank": [], "uploads": [], "plugins": [], "other": [], "machine": []}
     for item in files:
         groups[item["category"]].append(item["path"])
@@ -296,17 +221,12 @@ def preview_view(manifest: dict[str, Any]) -> dict[str, Any]:
                 "id": str(item.get("id") or ""),
                 "files": int(item.get("files") or 0),
                 "bytes": int(item.get("bytes") or 0),
-                "sha256": str(item.get("sha256") or ""),
-            }
-            for item in plugins
-        ],
+                "sha256": str(item.get("sha256") or ""), }
+            for item in plugins ],
         "library_plugin_id": library.get("plugin_id", ""),
         "files": files,
         "groups": groups,
-        "required": [item["path"] for item in files if item["required"]],
-    }
-
-
+        "required": [item["path"] for item in files if item["required"]], }
 def prepare_restore(
     package: str | Path,
     manifest: Any,
@@ -314,7 +234,6 @@ def prepare_restore(
     workspace_id: str,
     work_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """完整前置校验并解包到临时区；失败时清掉临时区，绝不触碰工作区。"""
     work = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="jzo-restore-"))
     stage = work / "stage"
     try:
@@ -332,10 +251,7 @@ def prepare_restore(
         "work_dir": str(work),
         "manifest": manifest,
         "selected": selected,
-        "workspace_id": workspace_id,
-    }
-
-
+        "workspace_id": workspace_id, }
 def prepare_local_restore(
     stem: str,
     files: Any,
@@ -344,12 +260,8 @@ def prepare_local_restore(
 ) -> dict[str, Any]:
     manifest, package = backup.load_local_backup_manifest(stem, None, workspace_id)
     return prepare_restore(package, manifest, files, workspace_id, work_dir)
-
-
 def _bak_path(path: Path) -> Path:
     return Path(str(path) + ".pre-restore.bak")
-
-
 def _atomic_copy(source: Path, target: Path) -> None:
     temp = target.with_name("." + target.name + ".restore-new")
     try:
@@ -357,10 +269,7 @@ def _atomic_copy(source: Path, target: Path) -> None:
         os.replace(temp, target)
     finally:
         temp.unlink(missing_ok=True)
-
-
 def create_pre_restore_backup(workspace_id: str, selected: list[str]) -> list[str]:
-    """当前库 + 边车 + 将被覆盖的文件各留一份 ``.pre-restore.bak``，只留最近 1 份。"""
     root = backup.workspace_dir(workspace_id)
     overlay = backup.overlay_dir(workspace_id)
     selected_set = set(selected)
@@ -370,7 +279,6 @@ def create_pre_restore_backup(workspace_id: str, selected: list[str]) -> list[st
             plans.append((rel, "sqlite" if backup.is_sqlite(path) else "copy", path))
         elif rel in selected_set:
             plans.append((rel, "copy", path))
-
     generated: set[Path] = set()
     produced: list[str] = []
     for rel, kind, source in plans:
@@ -400,11 +308,6 @@ def create_pre_restore_backup(workspace_id: str, selected: list[str]) -> list[st
                     sidecar_temp.unlink(missing_ok=True)
                 generated.add(sidecar_bak.resolve())
                 produced.append(rel + suffix + ".pre-restore.bak")
-
-    # 上一轮可能覆盖过别的文件：只保留本轮这一套，其余旧副本删掉。
-    # default 工作区的数据根是 data/，必须绕开别的工作区与备份目录；
-    # 覆盖层根 data/workspaces/<id> 只属于本区，整棵都要扫（旧版插件副本里的
-    # .pre-restore.bak 也一并清掉，不让历史残留永远留着）。
     sweeps: list[tuple[Path, set[str]]] = []
     root_is_default = root == backup.root_data_dir().resolve()
     sweeps.append((root, set(backup.WORKSPACE_SKIP_DIRS) if root_is_default else set()))
@@ -424,8 +327,6 @@ def create_pre_restore_backup(workspace_id: str, selected: list[str]) -> list[st
                 except OSError:
                     continue
     return produced
-
-
 def _rollback(applied: list[tuple[Path, bool, Path | None]]) -> None:
     for target, had_original, saved in reversed(applied):
         try:
@@ -435,10 +336,7 @@ def _rollback(applied: list[tuple[Path, bool, Path | None]]) -> None:
                 target.unlink(missing_ok=True)
         except OSError:
             continue
-
-
 def _restore_target(relative: str, workspace_id: str) -> Path:
-    """清单内相对路径 → 本机落点；``ws/`` 走覆盖层根，越界一律拒。"""
     if relative.startswith((backup.OVERLAY_PREFIX, backup.MACHINE_PREFIX)):
         return backup.overlay_target(relative, workspace_id)
     root = backup.workspace_dir(workspace_id).resolve()
@@ -448,15 +346,12 @@ def _restore_target(relative: str, workspace_id: str) -> Path:
     except ValueError as exc:
         raise RestoreError(f"恢复目标越界：{relative}") from exc
     return target
-
-
 def apply_restore(
     workspace_id: str,
     stage_dir: str | Path,
     selected: list[str],
     manifest: dict[str, Any],
 ) -> dict[str, Any]:
-    """按勾选覆盖，任一步失败整批还原；旧包 ``ws/plugins/`` 跳过不落盘。"""
     root = backup.workspace_dir(workspace_id).resolve()
     stage = Path(stage_dir)
     expected = {item["path"]: item for item in manifest["files"]}
@@ -477,7 +372,6 @@ def apply_restore(
             _require(backup.sha256_file(source) == item["sha256"], f"待恢复文件哈希不符：{rel}")
             target = _restore_target(rel, workspace_id)
             target.parent.mkdir(parents=True, exist_ok=True)
-
             if rel.endswith(".db"):
                 for suffix in SIDECAR_SUFFIXES:
                     sidecar = Path(str(target) + suffix)
@@ -486,7 +380,6 @@ def apply_restore(
                         saved.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(sidecar, saved)
                         applied.append((sidecar, True, saved))
-
             saved_target = rollback / rel
             had_original = target.exists()
             if had_original:
@@ -494,7 +387,6 @@ def apply_restore(
                 os.replace(target, saved_target)
             applied.append((target, had_original, saved_target if had_original else None))
             if Path(rel).suffix.lower() == ".db":
-                # 旧边车已移走；新库不配旧边车，避免 WAL 串库。
                 for suffix in SIDECAR_SUFFIXES:
                     Path(str(target) + suffix).unlink(missing_ok=True)
             _atomic_copy(source, target)
@@ -507,15 +399,10 @@ def apply_restore(
     shutil.rmtree(rollback, ignore_errors=True)
     return {
         "restored": restored,
-        # 兼容旧前端字段：工作区备份不再携带插件代码，这个列表永远为空。
         "plugins_restored": [],
         "plugins_skipped": plugins_skipped,
-        "reload_required": bool(restored),
-    }
-
-
+        "reload_required": bool(restored), }
 def execute_restore(workspace_id: str, plan: dict[str, Any]) -> dict[str, Any]:
-    """二次确认后的执行：复核包与临时区，再备份、落盘、回报。"""
     manifest = plan["manifest"]
     selected = list(plan["selected"])
     verify_package(plan["package"], manifest)
@@ -524,8 +411,6 @@ def execute_restore(workspace_id: str, plan: dict[str, Any]) -> dict[str, Any]:
     result = apply_restore(workspace_id, plan["stage"], selected, manifest)
     result["pre_restore"] = pre_restore
     return result
-
-
 def cleanup_plan(plan: dict[str, Any]) -> None:
     work = plan.get("work_dir")
     if work:

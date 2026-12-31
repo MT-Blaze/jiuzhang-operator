@@ -383,7 +383,8 @@ class EditorThreePaneLayoutTest(unittest.TestCase):
                       "扫描卷的进度条要同时报原卷页数")
         self.assertIn('"第 " + (state.active + 1) + " / " + state.items.length + " 题"', js)
         self.assertIn('" 题 · 原卷 " + pageTotal + " 页"', js)
-        self.assertIn('"待框选 · 原卷 " + pageTotal + " 页"', js)
+        self.assertIn('"解析中 · 原卷 " + pageTotal + " 页"', js)
+        self.assertIn('"暂无题目 · 原卷 " + pageTotal + " 页"', js)
 
 
 class EditorTopBarAndAlignmentTest(unittest.TestCase):

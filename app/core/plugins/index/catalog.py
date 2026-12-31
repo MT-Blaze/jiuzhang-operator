@@ -1,70 +1,40 @@
-"""插件索引（远端 TOML 或 JSON）的解析与按需拉取。
-
-底座不随包发布索引：索引地址只取用户「插件索引」页输入框里的值——前端默认填入
-官方索引、用户可改；点【拉取清单】才发请求（PLUGIN_SPEC §1.3）。底座只访问输入框
-里的那一个地址，不自动换源。本模块只做「取回一份清单并校验其结构」，
-**不解压、不安装、不执行**，也不做任何签名/摘要/授权校验——
-索引里的地址是不是官方，由用户自己判断。
-
-JSON 只经 ``app.core.wire`` 读入内存对象，这是外部协议的只读兼容口。
-"""
-
 from __future__ import annotations
-
 import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
-
 from app.core import toml_io, wire
-
 INDEX_VERSION = "1.0"
 MAX_INDEX_BYTES = 512 * 1024
 FETCH_TIMEOUT_SECONDS = 6.0
 MAX_ENTRIES = 200
 CHANGELOG_MAX_CHARS = 2000
-# 已并入 bank-engine 的旧视图插件：任何索引/缓存里残留都不再单列。
 RETIRED_INDEX_IDS = frozenset({"org.jiuzhang.bank-ui"})
-
 _ALLOWED_SCHEMES = {"http", "https"}
 _PLUGIN_ID = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
-
-
 class IndexRejected(Exception):
     """索引地址或索引内容不可用。"""
-
-
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise IndexRejected(message)
-
-
 def validate_index_url(url: str) -> str:
-    """只接受明文的 http(s) 绝对地址，且不得携带任何凭证。"""
     candidate = str(url or "").strip()
     _require(bool(candidate), "请先填入插件索引的地址")
     parsed = urlparse(candidate)
     _require(
         parsed.scheme.lower() in _ALLOWED_SCHEMES,
-        "只允许 http 或 https 地址（收到：%s），不接受 file、data 等本地协议" % (parsed.scheme or "无协议头"),
-    )
+        "只允许 http 或 https 地址（收到：%s），不接受 file、data 等本地协议" % (parsed.scheme or "无协议头"), )
     _require(bool(parsed.hostname), "地址缺少主机名")
     _require(
         not parsed.username and not parsed.password,
-        "地址里不得携带用户名或密钥，索引服务不该需要凭证",
-    )
+        "地址里不得携带用户名或密钥，索引服务不该需要凭证", )
     return candidate
-
-
 def describe_public_url(url: str) -> str:
-    """给界面与日志用的安全写法：只留协议与主机，剥掉路径查询。"""
     parsed = urlparse(url)
     return "%s://%s" % (parsed.scheme, parsed.netloc)
-
-
 def _validate_download_url(value: Any, field: str, where: str) -> str | None:
     if value in (None, ""):
         return None
@@ -76,54 +46,38 @@ def _validate_download_url(value: Any, field: str, where: str) -> str | None:
     if parsed.username or parsed.password:
         raise ValueError("%s.%s 不得携带凭证" % (where, field))
     return value.strip()
-
-
 def _parse_entry(entry: Any, position: int) -> dict[str, Any]:
     where = "entries[%d]" % position
     if not isinstance(entry, dict):
         raise ValueError("%s 必须是对象" % where)
-
     plugin_id = entry.get("id")
     if not isinstance(plugin_id, str) or _PLUGIN_ID.fullmatch(plugin_id) is None:
         raise ValueError("%s 的 id 必须是反向域名格式" % where)
-
     name = entry.get("name")
     if not isinstance(name, str) or not 1 <= len(name) <= 64:
         raise ValueError("%s 的 name 长度必须为 1–64" % where)
-
     version = entry.get("version")
     if not isinstance(version, str) or _SEMVER.fullmatch(version) is None:
         raise ValueError("%s 的 version 必须是语义化版本" % where)
-
     zip_url = _validate_download_url(entry.get("zip_url"), "zip_url", where)
     if zip_url is None:
         raise ValueError("%s 缺少 zip_url（插件包的下载地址）" % where)
-
     mirrors_raw = entry.get("mirrors", [])
     if mirrors_raw is None:
         mirrors_raw = []
     if not isinstance(mirrors_raw, list):
         raise ValueError("%s 的 mirrors 必须是数组" % where)
     mirrors = [_validate_download_url(item, "mirrors[%d]" % idx, where) for idx, item in enumerate(mirrors_raw)]
-
     description = entry.get("description", "")
     if not isinstance(description, str) or len(description) > 200:
         raise ValueError("%s 的 description 长度必须为 0–200" % where)
-
-    # 更新日志只给控制台「可更新」时展示，纯文本、允许换行；写坏了只当没有，
-    # 不让一个可选字段把整条目连坐掉。
     changelog = entry.get("changelog", "")
     if not isinstance(changelog, str) or len(changelog) > CHANGELOG_MAX_CHARS:
         changelog = ""
-
     homepage = _validate_download_url(entry.get("homepage"), "homepage", where)
-
-    # min_host_version 只在「检查更新」时用来拦下不兼容的更新，缺省不设限；
-    # 写坏了也不牵连整条目——底座绝不据此拒绝加载已装插件（§1.1）。
     min_host = entry.get("min_host_version")
     if isinstance(min_host, str) and _SEMVER.fullmatch(min_host) is None:
         min_host = None
-
     return {
         "id": plugin_id,
         "name": name,
@@ -135,12 +89,8 @@ def _parse_entry(entry: Any, position: int) -> dict[str, Any]:
         "homepage": homepage,
         "kind": entry.get("kind") if isinstance(entry.get("kind"), str) else "",
         "api_version": entry.get("api_version") if isinstance(entry.get("api_version"), str) else "",
-        "min_host_version": min_host or "",
-    }
-
-
+        "min_host_version": min_host or "", }
 def _parse_host_block(raw: Any) -> dict[str, Any] | None:
-    """顶层 ``host`` 块：底座自更新的版本声明。坏块只让它自己出局。"""
     if raw in (None, ""):
         return None
     if not isinstance(raw, dict):
@@ -160,25 +110,15 @@ def _parse_host_block(raw: Any) -> dict[str, Any] | None:
         "version": version,
         "zip_url": zip_url,
         "mirrors": [item for item in mirrors if item],
-        "notes": notes if isinstance(notes, str) and len(notes) <= 500 else "",
-    }
-
-
+        "notes": notes if isinstance(notes, str) and len(notes) <= 500 else "", }
 def parse_index(payload: Any) -> dict[str, Any]:
-    """把一份索引 JSON 拆成「可用条目 + 被拒条目」。
-
-    单条坏数据只让它自己出局并在界面上如实列出，不得让整份索引判死——
-    否则用户面对的是「拉取失败」四个字，而不是一百条里那一条写错了字段。
-    """
     _require(isinstance(payload, dict), "插件索引的顶层必须是表（对象）")
     _require(
         payload.get("index_version") == INDEX_VERSION,
-        "index_version 必须为 %s（收到：%r）" % (INDEX_VERSION, payload.get("index_version")),
-    )
+        "index_version 必须为 %s（收到：%r）" % (INDEX_VERSION, payload.get("index_version")), )
     entries_raw = payload.get("entries")
     _require(isinstance(entries_raw, list), "entries 必须是数组")
     _require(len(entries_raw) <= MAX_ENTRIES, "entries 条数超过 %d 条上限" % MAX_ENTRIES)
-
     entries: list[dict[str, Any]] = []
     rejected: list[dict[str, str]] = []
     seen_ids: set[str] = set()
@@ -191,17 +131,14 @@ def parse_index(payload: Any) -> dict[str, Any]:
         if entry["id"] in RETIRED_INDEX_IDS:
             rejected.append({
                 "position": str(position),
-                "reason": "%s 已并入题库引擎，索引不再单列" % entry["id"],
-            })
+                "reason": "%s 已并入题库引擎，索引不再单列" % entry["id"], })
             continue
         if entry["id"] in seen_ids:
             rejected.append({"position": str(position), "reason": "%s 的 id 与前一条重复" % entry["id"]})
             continue
         seen_ids.add(entry["id"])
         entries.append(entry)
-
     updated_at = payload.get("updated_at")
-    # host 块坏了只当没有底座更新，不许牵连 entries——与单条坏数据同款处置。
     host_rejected = ""
     try:
         host = _parse_host_block(payload.get("host"))
@@ -217,17 +154,12 @@ def parse_index(payload: Any) -> dict[str, Any]:
         "entry_count": len(entries),
         "rejected_count": len(rejected),
         "host": host,
-        "host_rejected": host_rejected,
-    }
-
-
+        "host_rejected": host_rejected, }
 def _fetch_once(target: str, timeout: float) -> dict[str, Any]:
-    """向一个具体地址发一次只读 GET，返回解析后的索引（不含来源元数据）。"""
     request = urllib.request.Request(
         target,
         headers={"Accept": "application/json", "User-Agent": "jiuzhang-operator/local"},
-        method="GET",
-    )
+        method="GET", )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read(MAX_INDEX_BYTES + 1)
@@ -237,9 +169,7 @@ def _fetch_once(target: str, timeout: float) -> dict[str, Any]:
         raise IndexRejected("无法连接该地址：%s" % getattr(exc, "reason", exc)) from exc
     except Exception as exc:  # 超时、连接中断等一律降级为可读原因
         raise IndexRejected("拉取失败：%s" % exc) from exc
-
     _require(len(body) <= MAX_INDEX_BYTES, "索引超过 %d KB 上限" % (MAX_INDEX_BYTES // 1024))
-
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -248,16 +178,8 @@ def _fetch_once(target: str, timeout: float) -> dict[str, Any]:
         payload = wire.loads(text) if text.lstrip().startswith("{") else toml_io.loads(text)
     except ValueError as exc:
         raise IndexRejected("该地址返回的不是合法 TOML 或 JSON（%s）" % exc) from exc
-
     return parse_index(payload)
-
-
 def fetch_index(url: str) -> dict[str, Any]:
-    """按用户填入的那一个地址取回并解析索引；不自动换源。
-
-    失败抛 ``IndexRejected`` 并带上可行动的原因。只有用户点【拉取清单】
-    才会走到这里，底座不会自行出网。
-    """
     requested = validate_index_url(url)
     index = _fetch_once(requested, FETCH_TIMEOUT_SECONDS)
     source_host = describe_public_url(requested)

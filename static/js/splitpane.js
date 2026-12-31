@@ -1,34 +1,13 @@
-/**
- * SplitPane：四区边界的原生拖拽调尺寸（零第三方库）。
- *
- * 事实来源只有一个：`.ws-page` 上的三枚偏好尺寸变量
- *   --sidebar-size / --context-size / --dock-size
- * 拖拽只写这三枚；栅格消费的是 --sidebar-width / --context-width / --dock-height，
- * 由 workspace.css 映射自偏好尺寸。折叠与沉浸会把映射压成 0，偏好原样保留。
- * 不能直接写生效变量：这里用的是元素内联声明，内联优先级高过任何样式表，
- * 折叠规则压在同一个变量上必输——左栏折叠后仍留一条 320px 空轨就是这么来的。
- * 绝不在拖拽里往元素上补 width/height 内联样式——两本账是当年折叠死锁的温床。
- *
- * 暗坑（军令任务 1.4）：拖拽中必须让 iframe 交出指针事件。
- * 鼠标一旦滑进插件文档，事件被 iframe 吞掉、不再冒泡到宿主，mousemove 断流，
- * 手柄就卡死在半路。这里用 `.ws-page[data-resizing] iframe { pointer-events: none }`
- * 一刀切断，拖拽结束再放开。
- *
- * 记忆（军令任务 2）：mouseup 后写 localStorage，刷新时恢复；左下角一键回默认。
- */
 (function () {
   "use strict";
-
   var STORAGE_KEY = "jzo.workspace.layout.v1";
   var KEY_STEP = 8;
   var KEY_STEP_FAST = 32;
-
   var PANES = {
     side: {
       variable: "--sidebar-size",
       resizer: "side",
       axis: "x",
-      // 左栏在栅格最左侧：鼠标右移 = 变宽
       sign: 1,
       min: 180,
       max: 480,
@@ -40,7 +19,6 @@
       variable: "--context-size",
       resizer: "context",
       axis: "x",
-      // 右栏贴在右边界：鼠标左移 = 变宽
       sign: -1,
       min: 220,
       max: 520,
@@ -52,7 +30,6 @@
       variable: "--dock-size",
       resizer: "dock",
       axis: "y",
-      // 底栏贴在下边界：鼠标上移 = 变高
       sign: -1,
       min: 96,
       max: 640,
@@ -61,40 +38,32 @@
       label: "底栏高度"
     }
   };
-
   var page = document.querySelector(".ws-page");
   if (!page) return;
-
   var bus = window.JzoBus;
   var drag = null;
   var frameQueued = false;
   var pendingValue = 0;
   var pendingPane = null;
-
   function emit(topic, payload) {
     if (bus && typeof bus.emit === "function") bus.emit(topic, payload, { source: "splitpane" });
   }
-
   function isNumber(value) {
     return typeof value === "number" && isFinite(value);
   }
-
   function clamp(pane, value) {
     var max = pane.max;
     if (pane === PANES.dock) {
-      // 底栏不许吃光画布：留出舞台头 + 至少 240px 的对话区
       var available = page.clientHeight - 240;
       if (available > pane.min) max = Math.min(pane.max, available);
     }
     return Math.round(Math.min(Math.max(value, pane.min), max));
   }
-
   function readSize(pane) {
     var raw = window.getComputedStyle(page).getPropertyValue(pane.variable);
     var value = parseFloat(raw);
     return isNumber(value) && value > 0 ? value : pane.fallback;
   }
-
   function writeSize(paneKey, value, options) {
     var pane = PANES[paneKey];
     if (!pane) return;
@@ -104,7 +73,6 @@
     if (options && options.persist) save();
     return size;
   }
-
   function syncAria(paneKey, size) {
     var pane = PANES[paneKey];
     var handle = document.querySelector('.ws-resizer[data-resize="' + pane.resizer + '"]');
@@ -114,7 +82,6 @@
     handle.setAttribute("aria-valuemax", String(pane.max));
     handle.setAttribute("aria-valuetext", pane.label + " " + Math.round(size) + " 像素");
   }
-
   function currentSizes() {
     return {
       side: Math.round(readSize(PANES.side)),
@@ -122,18 +89,14 @@
       dock: Math.round(readSize(PANES.dock))
     };
   }
-
-  // ---------- 记忆：localStorage ----------
   function save() {
     try {
       var sizes = currentSizes();
       sizes.savedAt = new Date().toISOString();
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sizes));
     } catch (error) {
-      // 隐私模式 / 配额满：布局照样能用，只是不记忆，不许抛到调用点
     }
   }
-
   function load() {
     try {
       var raw = window.localStorage.getItem(STORAGE_KEY);
@@ -143,14 +106,12 @@
       var sizes = {};
       Object.keys(PANES).forEach(function (key) {
         var value = parseFloat(data[key]);
-        if (isNumber(value) && value > 0) sizes[key] = clamp(PANES[key], value);
-      });
+        if (isNumber(value) && value > 0) sizes[key] = clamp(PANES[key], value); });
       return Object.keys(sizes).length ? sizes : null;
     } catch (error) {
       return null;
     }
   }
-
   function restore() {
     var sizes = load();
     if (!sizes) return false;
@@ -160,14 +121,10 @@
     emit("layout.changed", { by: "restore", sizes: currentSizes() });
     return true;
   }
-
-  // ---------- 拖拽：mousedown → mousemove → mouseup ----------
   function beginDrag(paneKey, event) {
     var pane = PANES[paneKey];
     if (!pane) return;
-    // 收起态的手柄已被 CSS 摘走；这里再兜一层，别拖一条 0 宽的空轨道
     if (page.getAttribute(pane.hiddenAttr) === "hidden") return;
-
     drag = {
       pane: paneKey,
       axis: pane.axis,
@@ -177,33 +134,27 @@
     };
     pendingPane = paneKey;
     pendingValue = drag.size;
-    // data-resizing 一挂上，CSS 立刻把所有 iframe 的 pointer-events 关掉
     page.setAttribute("data-resizing", paneKey);
     document.documentElement.classList.add("ws-dragging");
     if (pane.axis === "y") document.documentElement.classList.add("ws-drag-y");
-
     window.addEventListener("mousemove", onDragMove, true);
     window.addEventListener("mouseup", endDrag, true);
     window.addEventListener("blur", cancelDrag, true);
     event.preventDefault();
   }
-
   function onDragMove(event) {
     if (!drag) return;
     var current = drag.axis === "x" ? event.clientX : event.clientY;
     pendingValue = clamp(PANES[drag.pane], drag.size + (current - drag.start) * drag.sign);
-    // 一帧最多写一次变量：mousemove 频率高于刷新率时，多写只会白烧主线程
     if (frameQueued) return;
     frameQueued = true;
     window.requestAnimationFrame(flushFrame);
   }
-
   function flushFrame() {
     frameQueued = false;
     if (!drag || !pendingPane) return;
     page.style.setProperty(PANES[pendingPane].variable, pendingValue + "px");
   }
-
   function endDrag() {
     if (!drag) return;
     var paneKey = drag.pane;
@@ -214,18 +165,14 @@
     page.removeAttribute("data-resizing");
     document.documentElement.classList.remove("ws-dragging");
     document.documentElement.classList.remove("ws-drag-y");
-
     var size = writeSize(paneKey, pendingValue, { persist: true });
     pendingPane = null;
     emit("layout.changed", { by: "drag", pane: paneKey, value: size, sizes: currentSizes() });
   }
-
   function cancelDrag() {
     if (!drag) return;
     endDrag();
   }
-
-  // ---------- 键盘：方向键调尺寸，Home 回默认（AGENTS §6 可键盘操作） ----------
   function onHandleKey(paneKey, event) {
     var pane = PANES[paneKey];
     if (!pane) return;
@@ -247,7 +194,6 @@
     var next = writeSize(paneKey, readSize(pane) + delta * step * pane.sign, { persist: true });
     emit("layout.changed", { by: "key", pane: paneKey, value: next, sizes: currentSizes() });
   }
-
   function bindHandles() {
     var handles = document.querySelectorAll(".ws-resizer[data-resize]");
     for (var i = 0; i < handles.length; i += 1) {
@@ -255,23 +201,17 @@
         var paneKey = handle.getAttribute("data-resize");
         handle.addEventListener("mousedown", function (event) {
           if (event.button !== 0) return;
-          beginDrag(paneKey, event);
-        });
+          beginDrag(paneKey, event); });
         handle.addEventListener("keydown", function (event) {
-          onHandleKey(paneKey, event);
-        });
-        // 双击分隔条把该区弹回默认：拖错了当场就能改回来，不必再去动偏好设置
+          onHandleKey(paneKey, event); });
         handle.addEventListener("dblclick", function () {
           writeSize(paneKey, PANES[paneKey].fallback, { persist: true });
           emit("layout.changed", { by: "dblclick", pane: paneKey, sizes: currentSizes() });
-          emit("region.dock", { text: PANES[paneKey].label + "已恢复默认。" });
-        });
+          emit("region.dock", { text: PANES[paneKey].label + "已恢复默认。" }); });
         syncAria(paneKey, readSize(PANES[paneKey]));
       })(handles[i]);
     }
   }
-
-  // 视口变小后旧尺寸可能已经越界（例如把窗口拖窄后再拖宽）：重新夹一遍
   window.addEventListener("resize", function () {
     Object.keys(PANES).forEach(function (key) {
       var size = readSize(PANES[key]);
@@ -279,10 +219,8 @@
       if (bounded !== Math.round(size)) writeSize(key, bounded, { persist: true });
     });
   });
-
   bindHandles();
   restore();
-
   window.JzoSplitPane = {
     sizes: currentSizes,
     set: function (paneKey, value) { return writeSize(paneKey, value, { persist: true }); }

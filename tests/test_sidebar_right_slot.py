@@ -231,6 +231,49 @@ class CtxPreferencePersistenceTest(unittest.TestCase):
         self.assertNotIn("localStorage", self._body("collapseCtxIfAuto"))
 
 
+class CtxReviewAutoExpandTest(unittest.TestCase):
+    """进入审核台（list → review）时自动展开收起的辅助栏，但不改手动偏好。"""
+
+    @staticmethod
+    def _rail_body(name: str) -> str:
+        match = re.search(r"function %s\([^)]*\) \{(.*?)\n  \}" % name, RAIL_JS, re.S)
+        assert match, "ws_rail.js 里找不到 %s" % name
+        return match.group(1)
+
+    def test_01_reveal_method_expands_once_without_touching_preference(self) -> None:
+        self.assertIn("function revealCtxForReview()", RAIL_JS)
+        self.assertIn("revealCtxForReview: revealCtxForReview", RAIL_JS)
+        body = self._rail_body("revealCtxForReview")
+        self.assertIn("ctxOpen()", body, "已展开就不重复动它")
+        self.assertIn("mqMobile.matches", body, "窄屏抽屉口径不强行弹开")
+        self.assertIn("setCtx(true)", body)
+        self.assertNotIn("ctxTouched", body, "进入审核的一次性展开不受手动偏好拦截")
+        self.assertNotIn("writeCtxWant", body, "一次性展开不写老师的手动偏好")
+        self.assertNotIn("localStorage", body)
+
+    def test_02_workspace_listens_stage_selection_for_entering_review(self) -> None:
+        self.assertIn('JzoBus.on("stage.selection"', WORKSPACE_JS)
+        self.assertIn('raw.mode', WORKSPACE_JS, "模式从插件选区载荷 raw.mode 取")
+        self.assertIn('selectionMode = "review"', WORKSPACE_JS)
+        self.assertIn("selectionMode !== \"review\"", WORKSPACE_JS,
+                      "只在非 review → review 的那一次触发，题间切换不反复弹开")
+        self.assertIn("revealCtxForReview", WORKSPACE_JS)
+        self.assertIn("activeCanvasPluginId", WORKSPACE_JS)
+        # 无住户的右栏仍不自动弹开。
+        start = WORKSPACE_JS.index('JzoBus.on("stage.selection"')
+        block = WORKSPACE_JS[start:WORKSPACE_JS.index('JzoBus.on("stage.tab.activated"', start)]
+        self.assertIn("JzoContextPanel.activeId()", block)
+
+    def test_03_editor_publishes_selection_mode_to_host(self) -> None:
+        selection_js = (EDITOR_DIST / "core_selection.js").read_text(encoding="utf-8")
+        self.assertIn('if (state.mode === "list") return listPayload();', selection_js)
+        self.assertIn('mode: "list"', selection_js)
+        self.assertIn("mode: state.mode", selection_js)
+        self.assertRegex(BATCHES_JS, r'setMode\("review"\);\s*publishView\("review"\);')
+        self.assertIn("publishSelection();", BATCHES_JS,
+                      "切进审核后会把带 mode=review 的选区发给宿主")
+
+
 class OpenBatchResumeTest(unittest.TestCase):
     """F5 后重开未完成批次要恢复观看；已完成/无路由不添定时器。"""
 

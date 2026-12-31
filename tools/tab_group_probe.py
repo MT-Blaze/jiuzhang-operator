@@ -1,26 +1,3 @@
-# -*- coding: utf-8 -*-
-"""军令 #16 模块三真机取证：画布页签的沉浸全屏、溢出横滚、分组合并与休眠分层。
-
-用法：``.venv/Scripts/python.exe tools/tab_group_probe.py <out_dir_tag>``
-产出：截图 png + probe.toml（结构化判据与 pageerror）
-
-判据逐条对应军令原文：
-  - 「双击任意 Tab 进入全屏（干碎浏览器地址栏），左侧导航栏自动折叠，右侧和底部保留」，
-    「再次双击或按 Esc 退出」，「全屏时按 Ctrl+B 呼叫左侧栏」
-    ——全局快捷键仲裁层随军令 #18 第二步整层拆除，这一唤改由画布上的【入口】按钮承担，
-    判据 06 点的就是它；
-  - 「超过 10 个 Tab 固定宽度 120px、滚轮滑动或左右小箭头」；
-  - 「属于文件夹的插件在顶部合并为分组名 Tab（单击下拉展开子 Tab）」，
-    「未分组插件统一放进【未分组】集合 Tab」；
-  - 「轻量插件后台暂停定时器（浅休眠），重型插件超过 3 个强制 LRU 深休眠」。
-
-跑之前底座必须在 8765 端口起来。探针会临时安装并随后卸载取证夹具插件
-（``examples/stage_weight_probe_plugin``）与若干由它改 id 生成的补位夹具
-（``org.example.tabfill-NN``，只为凑满「超过 10 个页签」的场面），
-并临时改写当前工作区的 ``plugin_state.toml``（隔离底座用 ``JZO_STATE_FILE`` 指路）——
-这些都在收尾还原，判据 22 专门复核还原结果。
-探针中途炸裂时不写「全绿」假象：炸点本身记成一条失败判据，已跑到的判据照常落盘。
-"""
 import io
 import subprocess
 import sys
@@ -28,12 +5,9 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
-
 from playwright.sync_api import sync_playwright
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from probe_paths import resolve_plugin_state_file  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8765/static/workspace.html"
 ORIGIN = "http://127.0.0.1:8765"
@@ -42,16 +16,9 @@ FIXTURE_ID = "org.example.stage-weight"
 FIXTURE_ZIP = ROOT / "examples" / "stage_weight_probe_plugin.zip"
 FIXTURE_TABS = 2              # 夹具 singleton=false，开两页
 FILLER_PREFIX = "org.example.tabfill"
-# stage.js 里 TAB_OVERFLOW=10，判据 13/14/17/18/21 全建立在「超过 10 页」之上。
-# 仓库现只装 6 个插件，本机再怎么装也凑不出这个场面，所以探针自带补位夹具：
-# 把取证夹具改几个 id 再装上，只为把页签数推过那条线并留出分组余量，不承载任何业务。
 MIN_PLUGIN_TABS = 14
-# ADR-012 之后偏好状态住在当前工作区容器里（``<data>/workspaces/<区>/plugin_state.toml``），
-# 根 data/ 那份是历史遗留、宿主根本不读。这里按 JZO_STATE_FILE → JZO_DATA_DIR +
-# current_workspace 指针解析，绝不回落根目录那份幽灵文件。
 STATE_FILE = resolve_plugin_state_file(ROOT / "data")
 NOISE = ("ERR_FAILED", "Failed to load resource")
-
 JS_BAR = """
 () => {
   const page = document.querySelector('.ws-page');
@@ -80,7 +47,6 @@ JS_BAR = """
   };
 }
 """
-
 JS_REGIONS = """
 () => {
   const vis = (sel) => {
@@ -95,49 +61,33 @@ JS_REGIONS = """
   };
 }
 """
-
 JS_TABS = "() => window.JzoStage.tabs()"
-
-
 def is_noise(text):
     return any(n in text for n in NOISE)
-
-
 def api_get(path):
     with urllib.request.urlopen(ORIGIN + path, timeout=15) as resp:
         return wire.loads(resp.read().decode("utf-8"))
-
-
 def api_send(path, body, method="POST"):
     req = urllib.request.Request(
         ORIGIN + path,
         data=wire.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "X-JZO-Token": TOKEN},
-        method=method,
-    )
+        method=method, )
     with urllib.request.urlopen(req, timeout=20) as resp:
         return wire.loads(resp.read().decode("utf-8"))
-
-
 def api_upload(path, blob):
     req = urllib.request.Request(
         ORIGIN + path,
         data=blob,
         headers={"Content-Type": "application/zip", "X-JZO-Token": TOKEN},
-        method="POST",
-    )
+        method="POST", )
     with urllib.request.urlopen(req, timeout=30) as resp:
         return wire.loads(resp.read().decode("utf-8"))
-
-
 def api_delete(path):
     req = urllib.request.Request(ORIGIN + path, headers={"X-JZO-Token": TOKEN}, method="DELETE")
     with urllib.request.urlopen(req, timeout=20) as resp:
         return wire.loads(resp.read().decode("utf-8"))
-
-
 def filler_zip_bytes(seq: int):
-    """把取证夹具改造成「另一个插件」：只换 id 与名，包结构与 zip 口径原样保留。"""
     plugin_id = "%s-%02d" % (FILLER_PREFIX, seq)
     buf = io.BytesIO()
     with zipfile.ZipFile(FIXTURE_ZIP) as src, \
@@ -153,10 +103,7 @@ def filler_zip_bytes(seq: int):
                 data = wire.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
             dst.writestr("%s/%s" % (plugin_id, relative), data)
     return plugin_id, buf.getvalue()
-
-
 def install_fillers(need: int):
-    """装上 need 个补位夹具，回传装上的 id 与逐个的落位明细。"""
     installed, detail = [], []
     for seq in range(1, need + 1):
         plugin_id, blob = filler_zip_bytes(seq)
@@ -170,8 +117,6 @@ def install_fillers(need: int):
             installed.append(plugin_id)
         detail.append((plugin_id, ok))
     return installed, detail
-
-
 def run(tag: str) -> dict:
     out = Path(".system_generated") / "tab_group_probe" / tag
     out.mkdir(parents=True, exist_ok=True)
@@ -179,15 +124,7 @@ def run(tag: str) -> dict:
     errors = []
     state_backup = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
     STATE_FILE.write_text(toml_io.dumps({"disabled": []}), encoding="utf-8")
-
     def strip_probe_folders(tree):
-        """把上一轮崩在还原前留下的探针文件夹摊平，只认探针自造的那几种名号。
-
-        本探针跑在共享的 8765 工作区上：偏好揣在宿主内存里，只改磁盘那份它看不见，
-        所以走 /api/plugins/sidebar 这条真路径清场。文件夹行会连箱里的插件一起
-        从 plugin_keys 里消失，后面 17/19/21 那串分组算术就全歪（2026-11-02 tgfix-4 实测）。
-        老师自己建的箱子不在此列，一根手指都不碰。
-        """
         flat, dirty = [], False
         for node in tree or []:
             key = str(node.get("id", ""))
@@ -199,7 +136,6 @@ def run(tag: str) -> dict:
             else:
                 flat.append(node)
         return flat, dirty
-
     live_tree = api_get("/api/plugins").get("sidebar") or []
     flat_tree, tree_dirty = strip_probe_folders(live_tree)
     if tree_dirty:
@@ -207,11 +143,8 @@ def run(tag: str) -> dict:
         print("开局清场：摊平了上一轮残留的探针文件夹 %d 个"
               % len([n for n in live_tree if n.get("kind") == "folder"
                      and str(n.get("id", "")).startswith("folder:probe-")]))
-
     def check(name, passed, detail=""):
         checks.append({"name": name, "passed": bool(passed), "detail": str(detail)[:500]})
-
-    # 夹具插件：light 权重 + singleton=false，能把宿主的休眠通知原话带回底栏
     try:
         subprocess.run([sys.executable, str(ROOT / "examples" / "build_stage_weight_probe_plugin.py")],
                        check=True, capture_output=True)
@@ -221,7 +154,6 @@ def run(tag: str) -> dict:
     except Exception as exc:  # noqa: BLE001 - 夹具装不上就是一条红判据，别抛出去
         installed, detail = False, repr(exc)
     check("00 取证夹具插件安装成功", installed, detail)
-
     try:
         repo_ids = [p["id"] for p in api_get("/api/plugins")["plugins"]
                     if p.get("enabled") is not False and not p["id"].startswith(FILLER_PREFIX)]
@@ -233,23 +165,17 @@ def run(tag: str) -> dict:
     check("00b 补位夹具装够（页签数须越过 10 这条线）",
           installed and len(repo_ids) + len(filler_ids) + FIXTURE_TABS >= MIN_PLUGIN_TABS,
           (len(repo_ids), len(filler_ids), fill_detail[:3]))
-
     def drive(pw):
         browser = pw.chromium.launch()
-        # 沉浸全屏要有真实视口；headless Chromium 同样支持 Fullscreen API
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(BASE)
         page.wait_for_timeout(2600)
-
         def snap(name):
             page.screenshot(path=str(out / ("%s.png" % name)))
-
         def bar():
             return page.evaluate(JS_BAR)
-
         def open_plugin(plugin_id, index=None):
-            """直接走宿主开页签口（左栏没有该插件行时的稳妥路径）。"""
             script = "() => {" \
                 "return fetch('/api/plugins').then(r => r.json()).then(data => {" \
                 "const p = data.plugins.filter(x => x.id === '%s')[0];" \
@@ -259,28 +185,18 @@ def run(tag: str) -> dict:
             key = page.evaluate(script)
             page.wait_for_timeout(1800 if index is None else 1200)
             return key
-
-        # --- 1. 平铺基线：没挤爆就一插件一页，不许出现分组页签 --------------------
         live_plugins = api_get("/api/plugins")["plugins"]
         ids = [p["id"] for p in live_plugins if p.get("enabled") is not False]
         filler_present = [i for i in ids if i.startswith(FILLER_PREFIX)]
         heavy_ids = [i for i in ids if i != FIXTURE_ID and i not in filler_present]
-        # 无界面插件（题库引擎）本来就开不出画布页签，openPlugin 对它回 null 是对的。
-        # 所以第 1 节只挑「能开页签的」来铺基线；后面分组那套算术仍按整份 heavy_ids 走，
-        # 免得改了集合把 17/19 那些判据的组数一起带偏。
         headless_ids = {p["id"] for p in live_plugins if p.get("headless")}
         openable_ids = [i for i in heavy_ids if i not in headless_ids]
         opened = [open_plugin(openable_ids[i]) for i in range(3)]
         state = bar()
-        # 平铺不变量：栏上全是独立页签、一个分组都没有、也没进「挤爆」态，且探针开的三页确实都落地了。
-        # 顶层数量只要求「>= 探针自己开的 3」：默认启动页和探针的 openPlugin 是抢跑关系
-        # （workspace.js：画布已有主就不再抢），谁先到场随时序而定，写死 >=4 会随轮次假红。
         check("01 未挤爆时页签逐个平铺（无分组页签）",
               state["groupCount"] == 0 and state["topCount"] >= 3
               and state["many"] is False and all(opened), state)
         snap("01-flat")
-
-        # --- 2. 双击页签 → 沉浸全屏 ----------------------------------------------
         first_key = page.evaluate("() => window.JzoStage.tabs()[1].key")
         sel = '#wsTabs > .ws-tab[data-tab="%s"]' % first_key
         page.locator(sel).dblclick()
@@ -294,9 +210,6 @@ def run(tag: str) -> dict:
         check("05 沉浸中右栏与输出日志仍在场",
               regions["context"] and regions["dock"], regions)
         snap("02-immersive")
-
-        # --- 3. 全屏中点画布【入口】→ 覆盖层（#18 第二步后不再有全局键） -------------
-        # 沉浸态左栏是 display:none，只能走页签栏左端的图标开关；这枚图标也是收回通道。
         page.locator("#wsOpenSidebar").click()
         page.wait_for_timeout(700)
         state = bar()
@@ -310,8 +223,6 @@ def run(tag: str) -> dict:
         check("06b 再点一次把浮层收回（左栏让位、全屏不退）",
               state["rail"] is None and state["sidebarWidth"] == 0
               and state["fullscreen"] is True, state)
-
-        # --- 4. 再次双击退出 / Esc 退出 -------------------------------------------
         page.locator(sel).dblclick()
         page.wait_for_timeout(900)
         state = bar()
@@ -326,16 +237,13 @@ def run(tag: str) -> dict:
         check("08 Esc 也退出沉浸（不留半吊子状态）",
               entered["immersive"] == "on" and state["immersive"] is None
               and state["fullscreen"] is False, (entered, state))
-
-        # --- 5. 浅休眠：light 插件切后台收定时器，切回补唤醒 ------------------------
         light_first = open_plugin(FIXTURE_ID)
         page.wait_for_timeout(1200)
         light_second = open_plugin(FIXTURE_ID, index=1)
         page.wait_for_timeout(1400)
         dock_texts = page.evaluate(
             "() => Array.from(document.querySelectorAll('#wsDockLog .ws-dock-item'))"
-            ".map(x => x.textContent || '')"
-        )
+            ".map(x => x.textContent || '')" )
         tabs_state = page.evaluate(JS_TABS)
         suspended = [t for t in tabs_state if t["key"] == light_first and t.get("suspended")]
         echoed = any("plugin.suspend" in t for t in dock_texts)
@@ -345,15 +253,12 @@ def run(tag: str) -> dict:
         page.wait_for_timeout(1200)
         dock_texts = page.evaluate(
             "() => Array.from(document.querySelectorAll('#wsDockLog .ws-dock-item'))"
-            ".map(x => x.textContent || '')"
-        )
+            ".map(x => x.textContent || '')" )
         tabs_state = page.evaluate(JS_TABS)
         resumed = [t for t in tabs_state if t["key"] == light_first and not t.get("suspended")]
         check("10 切回前台补发 plugin.resume（沙箱确实收到）",
               bool(resumed) and any("plugin.resume" in t for t in dock_texts),
               [t for t in dock_texts if "plugin.resume" in t][:1])
-
-        # --- 6. 深休眠名额只数重型 -------------------------------------------------
         for i in range(3, 6):
             open_plugin(heavy_ids[i])
         tabs_state = page.evaluate(JS_TABS)
@@ -367,9 +272,6 @@ def run(tag: str) -> dict:
         check("12 轻量页签不占深休眠名额（全在场，只浅休眠）",
               len(light_live) >= 2, [t["key"] for t in light_live])
         snap("04-lru")
-
-        # --- 7. 挤爆：超过 10 个插件页签 → 固定 120px + 分组合并 ----------------------
-        # 全屏窗口改不了尺寸，先把沉浸退干净再动视口。
         page.evaluate("() => { if (document.fullscreenElement) document.exitFullscreen(); }")
         page.wait_for_timeout(700)
         if bar()["immersive"] == "on":
@@ -384,7 +286,6 @@ def run(tag: str) -> dict:
         state = bar()
         check("13 超过 10 个页签后固定宽度 120px 并进入横滚态",
               state["many"] is True and state["firstWidth"] == 120, state)
-
         def read_groups():
             return page.evaluate(
                 "() => Array.from(document.querySelectorAll('#wsTabs > .ws-tab-group')).map(g => ({"
@@ -393,9 +294,7 @@ def run(tag: str) -> dict:
                 "count: (g.querySelector('.ws-tab-count') || {}).textContent,"
                 "kids: Array.from(g.querySelectorAll('.ws-tab-group-list .ws-tab')).map(t => t.getAttribute('data-tab')),"
                 "open: (g.querySelector('.ws-tab-group-list') || {}).hidden === false,"
-                "}))"
-            )
-
+                "}))" )
         groups = read_groups()
         check("17 挤爆后同组页签收成分组名页签，未分组的进【未分组】",
               len(groups) >= 1 and any(g["label"] == "未分组" and int(g["count"]) >= 2 for g in groups),
@@ -407,24 +306,17 @@ def run(tag: str) -> dict:
                                               ".map(t => t.getAttribute('data-tab'))")
                                 for k in ungrouped["kids"]), ungrouped)
         snap("05-overflow")
-
-        # --- 8. 文件夹分组：树一改，组名页签跟着换成文件夹名 --------------------------
         discovery = api_get("/api/plugins")
         tree = discovery["sidebar"]
-        # 无界面插件（如题库引擎）开不了页签，不能占分组的名额：否则它所在的
-        # 箱子只剩 1 个页签、永远收不成组名页签，后面的判据会连环空指针。
         headless = {"plugin:" + p["id"] for p in discovery.get("plugins", []) if p.get("headless")}
         plugin_keys = [n["id"] for n in tree
                        if n.get("kind") != "folder" and n["id"] not in headless]
-        # 六箱，每箱至少 2 个已开页签才收成组名页签；剩下的留给【未分组】
         buckets = [plugin_keys[i:i + 2] for i in range(0, len(plugin_keys) - 2, 2)]
         folder_tree = [{"kind": "folder", "id": "folder:probe-%d" % i,
                         "name": "探针组%d" % (i + 1), "children": chunk}
                        for i, chunk in enumerate(buckets)] + \
             [{"kind": "plugin", "id": k} for k in plugin_keys[len(buckets) * 2:]]
         api_send("/api/plugins/sidebar", {"sidebar": folder_tree})
-        # 归属只认清单里的 folder_id，而清单是 5 秒一跳的轮询；死等 1.6 秒量不到新分组，
-        # 所以等到组名页签真的挂上栏为止（上限 20 秒），拿到的才是真机时序。
         groups = read_groups()
         deadline = time.time() + 20
         while not any(g["label"] == "探针组1" for g in groups) and time.time() < deadline:
@@ -434,28 +326,21 @@ def run(tag: str) -> dict:
         check("21 文件夹那组用文件夹名当分组页签（左栏树是唯一事实来源）",
               "探针组1" in labels, labels)
         snap("06-groups")
-
-        # --- 9. 组名页签也多到一排放不下 → 左右小箭头 + 滚轮横滑 ----------------------
         state = bar()
         check("14 左右小箭头在场", state["arrows"] == [True, True], state)
         before_scroll = state["scrollLeft"]
-        # 箭头没在场就别硬点：hidden 的按钮只会让 Playwright 干等 30 秒然后把整条探针炸断，
-        # 后面的分组判据一条都落不了盘。缺箭头本身已由判据 14 记账。
         if state["arrows"] == [True, True]:
             page.locator(".ws-tab-scroll-btn >> nth=-1").click()
         page.wait_for_timeout(700)
         after_arrow = bar()["scrollLeft"]
         page.evaluate(
             "() => { const b = document.getElementById('wsTabs');"
-            "b.dispatchEvent(new WheelEvent('wheel', {deltaY: 240, bubbles: true, cancelable: true})); }"
-        )
+            "b.dispatchEvent(new WheelEvent('wheel', {deltaY: 240, bubbles: true, cancelable: true})); }" )
         page.wait_for_timeout(400)
         after_wheel = bar()["scrollLeft"]
         check("15 点小箭头真的横滚", after_arrow > before_scroll, (before_scroll, after_arrow))
         check("16 滚轮滑动同样生效", after_wheel > after_arrow, (after_arrow, after_wheel))
         snap("07-scroll")
-
-        # --- 10. 单击组名 → 下拉摊开子页签 → 点子页签切页并收摊 -----------------------
         page.evaluate("() => { document.getElementById('wsTabs').scrollLeft = 0; }")
         page.wait_for_timeout(300)
         groups = read_groups()
@@ -468,7 +353,6 @@ def run(tag: str) -> dict:
             check("20 点子页签即切页并收摊，组名页签标明当前在这一组", False, "同上")
             browser.close()
             return
-
         chip = page.locator('.ws-tab-group[data-group="%s"] .ws-tab-group-chip' % target["key"])
         chip.click()
         page.wait_for_timeout(500)
@@ -478,17 +362,12 @@ def run(tag: str) -> dict:
             "const r = list.getBoundingClientRect();"
             "return {hidden: list.hidden, expanded: g.querySelector('.ws-tab-group-chip')"
             ".getAttribute('aria-expanded'), kids: list.querySelectorAll('.ws-tab').length,"
-            "inView: r.top >= 0 && r.height > 40};}" % target["key"]
-        )
+            "inView: r.top >= 0 && r.height > 40};}" % target["key"] )
         check("19 单击组名摊开子页签（可见、不被页签栏裁掉）",
               opened["hidden"] is False and opened["expanded"] == "true"
               and opened["kids"] >= 2 and opened["inView"], opened)
         snap("08-dropdown")
-
-        # 点下拉里的子页签 → 切页 + 收摊
         kid = target["kids"][-1]
-        # 点的是页签上的「名字」，不是页签正中：下拉里一行只有这么宽，正中常常落在 ×（关页）上，
-        # 一关掉组里就只剩一页，组名页签当场散架——判据 20 会红得莫名其妙（2026-11-02 实测）。
         kid_sel = '#wsTabs .ws-tab-group-list .ws-tab[data-tab="%s"] .ws-tab-label' % kid
         if page.locator(kid_sel).count() == 0:
             check("20 点子页签即切页并收摊，组名页签标明当前在这一组", False,
@@ -496,11 +375,7 @@ def run(tag: str) -> dict:
         else:
             page.locator(kid_sel).click()
             page.wait_for_timeout(1200)
-            # 清单 5 秒一跳，跳一次就可能给同一只箱子换 key：点后按「组名」重新认一次
-            # 组名页签，别死拿点击前那张旧 key。
             fresh = next((g for g in read_groups() if g["label"] == target["label"]), target)
-            # 这一读必须空指针免疫：旧写法直接 g.querySelector，组当场不在就把整条探针炸断
-            # （2026-11-02 tgfix-5 实测），后面的判据一条都落不了盘——缺证据比假红更糟。
             after = page.evaluate(
                 "() => { const g = document.querySelector('.ws-tab-group[data-group=\"%s\"]');"
                 "if (!g) return {missing: true, key: '%s',"
@@ -515,28 +390,21 @@ def run(tag: str) -> dict:
                 "return {missing: false, hidden: list ? list.hidden : null,"
                 "selected: g.querySelector('.ws-tab-group-chip').classList.contains('is-active'),"
                 "aria: kidTab ? kidTab.getAttribute('aria-selected') : null};}"
-                % (fresh["key"], fresh["key"], kid)
-            )
+                % (fresh["key"], fresh["key"], kid) )
             if after.get("missing") is True:
-                # 组真的当场没了：把后端那棵树一起记下来，看是树变了还是渲染断了链。
                 after["tree"] = [(str(n.get("id"))[-12:], len(n.get("children") or []))
                                  for n in api_get("/api/plugins")["sidebar"]]
-                # probe.toml 的 detail 只留 500 字，现场先原样打到 stdout，免得回头查不到。
                 print("判据 20 缺组现场：", wire.dumps(after, ensure_ascii=False))
             check("20 点子页签即切页并收摊，组名页签标明当前在这一组",
                   after.get("missing") is not True and after.get("hidden") is True
                   and after.get("aria") == "true" and after.get("selected"), after)
             snap("09-after-kid-click")
-
         browser.close()
-
     try:
         with sync_playwright() as pw:
             drive(pw)
     except Exception as exc:  # noqa: BLE001 - 炸了也要落盘，不然证据全丢
         check("99 探针中途炸裂（下面这些判据只跑到炸点为止）", False, repr(exc))
-
-    # --- 收尾：卸载夹具与补位、还原本机偏好 ------------------------------------------
     removed, leftover_errors = True, []
     for plugin_id in [FIXTURE_ID] + filler_ids:
         try:
@@ -549,8 +417,6 @@ def run(tag: str) -> dict:
     if state_backup is not None:
         STATE_FILE.write_bytes(state_backup)
     else:
-        # 开局没有偏好文件（全新隔离工作区）：没东西可还原，就只能自己扫干净——
-        # 否则探针造的 folder: 与补位夹具名永久留在清单里，判据 22 变成假红。
         STATE_FILE.write_text(toml_io.dumps({"disabled": [], "disabled_at": {},
                                           "nicknames": {}, "sidebar": []}), encoding="utf-8")
     try:
@@ -568,20 +434,16 @@ def run(tag: str) -> dict:
     check("22 夹具已卸载且隔离工作区偏好还原", removed and restored,
           {"state_file": str(STATE_FILE), "detail": detail,
            "leftover_errors": leftover_errors[:2]})
-
     report = {
         "tag": tag,
         "passed": sum(1 for c in checks if c["passed"]),
         "total": len(checks),
         "pageerrors": [e for e in errors if not is_noise(e)],
         "raw_pageerrors": len(errors),
-        "checks": checks,
-    }
+        "checks": checks, }
     (out / "probe.toml").write_text(toml_io.dumps(report), encoding="utf-8")
     report["probe_json"] = str(out / "probe.toml")
     return report
-
-
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

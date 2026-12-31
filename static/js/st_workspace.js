@@ -1,19 +1,10 @@
-/**
- * st_workspace.js —— settings.js 的「工作区」小节抽出来的独立模块
- * （PLUGIN_SPEC §2.8.1：底座 JS 单文件不超 1000 行）。
- *
- * 依赖一律由 create(deps) 交进来，模块不认全局、也不碰宿主 DOM。
- */
 (function (global) {
   "use strict";
-
   function create(deps) {
     var apiCall = deps.apiCall;
     var el = deps.el;
     var mgSet = deps.mgSet;
     var readJson = deps.readJson;
-
-  // ============ 工作区：列出 / 切换 / 新建（含教材版本） ============
   var wsListEl = document.getElementById("stWsList");
   var wsStatus = document.getElementById("stWsStatus");
   var wsNameInput = document.getElementById("stWsName");
@@ -44,8 +35,6 @@
   var restartHint = document.getElementById("wsRestartHint");
   var restartReloadBtn = document.getElementById("wsRestartReloadBtn");
   var restartTimer = null;
-
-  // 独立访问 /settings 时刷新自己；被画布页签内嵌时刷新宿主，页签与左栏一起对齐新库。
   function reloadHostPage() {
     var target = window;
     try {
@@ -55,7 +44,6 @@
     }
     target.location.reload();
   }
-
   function renderWorkspaces(data) {
     if (!wsListEl) return;
     wsListEl.textContent = "";
@@ -88,65 +76,47 @@
           var option = el("option");
           option.value = item.id;
           option.textContent = item.name + (item.is_default ? "（默认）" : "");
-          pick.appendChild(option);
-        });
+          pick.appendChild(option); });
         if (ws.textbook_id && !textbookById[ws.textbook_id]) {
           var stale = el("option");
           stale.value = ws.textbook_id;
           stale.textContent = ws.textbook_id + "（当前库未登记）";
           stale.disabled = true;
-          pick.appendChild(stale);
-        }
+          pick.appendChild(stale); }
         pick.value = ws.textbook_id || "";
         pick.addEventListener("change", function () {
-          setWorkspaceTextbook(ws, pick.value, pick);
-        });
+          setWorkspaceTextbook(ws, pick.value, pick); });
         picker.appendChild(pick);
-        actions.appendChild(picker);
-      }
+        actions.appendChild(picker); }
       if (!ws.is_active) {
         var go = el("button", "q-button", "切换");
         go.type = "button";
         go.addEventListener("click", function () { switchWorkspace(ws); });
-        actions.appendChild(go);
-      }
+        actions.appendChild(go); }
       if (!ws.is_active && ws.id !== "default") {
         var remove = el("button", "q-button q-button-danger", "删除");
         remove.type = "button";
         remove.setAttribute("aria-label", "删除工作区：" + (ws.name || ws.id));
         remove.addEventListener("click", function (event) {
           event.preventDefault();
-          openWsDelete(ws);
-        });
-        actions.appendChild(remove);
-      }
+          openWsDelete(ws); });
+        actions.appendChild(remove); }
       li.appendChild(actions);
       wsListEl.appendChild(li);
     });
   }
-
   function loadWorkspaces() {
     return fetch("/api/workspaces", { cache: "no-store" })
       .then(function (response) {
-        return readJson(response, "/api/workspaces", "GET");
-      })
+        return readJson(response, "/api/workspaces", "GET"); })
       .then(renderWorkspaces)
       .catch(function (error) { mgSet(wsStatus, "读取工作区失败：" + error.message, "down"); });
   }
-
   function switchWorkspace(ws) {
     openWsSwitch(ws);
   }
-
-  // ============ 切库重启：确认弹窗 → 全屏遮罩 → 轮询 /healthz 等新 boot_id ============
-  // 严禁假死装像：遮罩只在后端真的调度了重启时出现；看不到新 boot_id 就如实报超时，
-  // 并把「手动刷新」这条路交给用户，绝不用 setTimeout 演一场恢复。
-  // 轮询用自我续期的 setTimeout，不用窗口级周期定时器：控制台页有一条锁死规则
-  // （tests.test_console_plugin_panel.RelativeTimeTest）禁周期性墙钟定时器，
-  // 而这条轮询是用户当场点确认才起的、恢复即止的一次性等待，语义完全一致。
   var RESTART_POLL_MS = 600;
   var RESTART_TIMEOUT_MS = 120000;
-
   function showRestartWait(text) {
     if (!restartOverlay) return;
     if (restartText) restartText.textContent = text || "正在重启底座，请稍候…";
@@ -160,7 +130,6 @@
     restartOverlay.setAttribute("aria-hidden", "false");
     if (restartBox && restartBox.focus) restartBox.focus();
   }
-
   function hideRestartWait() {
     if (restartTimer) {
       clearTimeout(restartTimer);
@@ -170,7 +139,6 @@
     restartOverlay.hidden = true;
     restartOverlay.setAttribute("aria-hidden", "true");
   }
-
   function restartFailed(text) {
     if (restartText) restartText.textContent = text;
     if (restartHint) restartHint.textContent = "确认底座已在运行后，可点下方按钮手动刷新。";
@@ -180,61 +148,48 @@
       if (restartReloadBtn.focus) restartReloadBtn.focus();
     }
   }
-
   function readBootId() {
     return fetch("/healthz", { cache: "no-store" })
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (data) { return data && data.boot_id ? String(data.boot_id) : ""; })
       .catch(function () { return ""; });
   }
-
   function isNetworkError(error) {
-    // fetch 连不上（进程正好退出）抛 TypeError；后端明确回错误才是普通 Error。
     return Boolean(error) && error.name === "TypeError";
   }
-
   function waitForRestart(oldBootId) {
     var deadline = Date.now() + RESTART_TIMEOUT_MS;
     var sawDown = false;
     function stop() {
       if (restartTimer) {
         clearTimeout(restartTimer);
-        restartTimer = null;
-      }
+        restartTimer = null; }
     }
     function tick() {
       restartTimer = null;
       if (Date.now() > deadline) {
         restartFailed("重启等待超时：两分钟内没有看到新进程上线。");
         mgSet(wsStatus, "重启等待超时，工作区指针已写入；底座起来后刷新本页即见新库。", "warn");
-        return;
-      }
+        return; }
       fetch("/healthz", { cache: "no-store" })
         .then(function (response) {
           if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json();
-        })
+          return response.json(); })
         .then(function (data) {
           var id = data && data.boot_id ? String(data.boot_id) : "";
-          // 只有「身份证换过了」才算恢复；旧进程临死前的 200 不作数。
-          // 拿不到旧 id 时（极少数）退而求其次：必须先看到一次连不上，再看到有进程应答。
           var alive = oldBootId ? Boolean(id) && id !== oldBootId : sawDown && Boolean(id);
           if (!alive) {
             restartTimer = setTimeout(tick, RESTART_POLL_MS);
-            return;
-          }
+            return; }
           if (restartText) restartText.textContent = "底座已重启，正在加载新工作区…";
-          reloadHostPage();
-        })
+          reloadHostPage(); })
         .catch(function () {
           sawDown = true;
-          restartTimer = setTimeout(tick, RESTART_POLL_MS);
-        });
+          restartTimer = setTimeout(tick, RESTART_POLL_MS); });
     }
     stop();
     tick();
   }
-
   function runWorkspaceRequest(request, waitText, failLabel) {
     wsBusy = true;
     if (wsCreateBtn) {
@@ -245,34 +200,27 @@
     return readBootId().then(function (oldBootId) {
       return request().then(
         function (result) { return { bootId: oldBootId, result: result, error: null }; },
-        function (error) { return { bootId: oldBootId, result: null, error: error }; }
-      );
+        function (error) { return { bootId: oldBootId, result: null, error: error }; } );
     }).then(function (outcome) {
       if (outcome.error) {
-        // 请求死在重启那一瞬不能判死刑：指针已写、脚本已生成，继续等新进程起来。
         if (!outcome.bootId || !isNetworkError(outcome.error)) throw outcome.error;
         waitForRestart(outcome.bootId);
-        return;
-      }
+        return; }
       var result = outcome.result || {};
       if (!result.restarting) {
-        // 受控环境（JZO_RESTART_DISABLED=1）根本没有重启：直接重载，不演等待。
         hideRestartWait();
         reloadHostPage();
-        return;
-      }
+        return; }
       waitForRestart(String(result.boot_id || outcome.bootId || ""));
     }).catch(function (error) {
       hideRestartWait();
       wsBusy = false;
       if (wsCreateBtn) {
         wsCreateBtn.disabled = false;
-        wsCreateBtn.setAttribute("aria-busy", "false");
-      }
+        wsCreateBtn.setAttribute("aria-busy", "false"); }
       mgSet(wsStatus, failLabel + "：" + error.message, "down");
     });
   }
-
   function openWsSwitch(ws) {
     if (!wsSwitchModal || wsBusy) return;
     wsSwitchTargetWs = ws;
@@ -282,7 +230,6 @@
     wsSwitchModal.setAttribute("aria-hidden", "false");
     if (wsSwitchConfirm) wsSwitchConfirm.focus();
   }
-
   function closeWsSwitch(focusBack) {
     if (wsSwitchModal) {
       wsSwitchModal.hidden = true;
@@ -292,7 +239,6 @@
     wsSwitchPrevFocus = null;
     wsSwitchTargetWs = null;
   }
-
   function confirmWsSwitch() {
     var ws = wsSwitchTargetWs;
     if (!ws || wsBusy) return;
@@ -301,7 +247,6 @@
       return apiCall("/api/workspaces/switch", "POST", { workspace_id: ws.id });
     }, "正在重启底座，请稍候…", "切换失败");
   }
-
   function trapWsSwitchFocus(event) {
     if (!wsSwitchModal || event.key !== "Tab") return;
     var nodes = Array.prototype.filter.call(
@@ -319,9 +264,6 @@
       first.focus();
     }
   }
-
-  // 已有工作区也能就地换教材版本：只改工作区档案里的偏好字段，不碰题库数据。
-  // 改的是当前活跃工作区时刷新宿主，让大纲树、题库浏览与录题页一起按新版本重建。
   function setWorkspaceTextbook(ws, textbookId, selectEl) {
     if (wsBusy) {
       if (selectEl) selectEl.value = ws.textbook_id || "";
@@ -337,21 +279,16 @@
       .then(function () {
         if (ws.is_active) {
           reloadHostPage();
-          return null;
-        }
+          return null; }
         wsBusy = false;
-        return loadWorkspaces();
-      })
+        return loadWorkspaces(); })
       .catch(function (error) {
         wsBusy = false;
         if (selectEl) {
           selectEl.disabled = false;
-          selectEl.value = ws.textbook_id || "";
-        }
-        mgSet(wsStatus, "教材版本保存失败：" + error.message, "down");
-      });
+          selectEl.value = ws.textbook_id || ""; }
+        mgSet(wsStatus, "教材版本保存失败：" + error.message, "down"); });
   }
-
   function openWsDelete(ws) {
     if (!wsDeleteModal || wsDeleteBusy) return;
     wsDeleteTarget = ws;
@@ -367,7 +304,6 @@
     wsDeleteModal.setAttribute("aria-hidden", "false");
     if (wsDeleteInput) wsDeleteInput.focus();
   }
-
   function closeWsDelete(focusBack) {
     if (wsDeleteModal) {
       wsDeleteModal.hidden = true;
@@ -377,7 +313,6 @@
     wsDeletePrevFocus = null;
     wsDeleteTarget = null;
   }
-
   function confirmWsDelete() {
     if (wsDeleteBusy || !wsDeleteTarget) return;
     if (!wsDeleteInput || wsDeleteInput.value !== "确认删除") return;
@@ -390,12 +325,10 @@
       .then(function (result) {
         mgSet(wsStatus, "已移入系统回收站：" + (ws.name || ws.id) +
           "（审计已写入 " + ((result && result.audit) || "data/deletion_audit.json") + "）", "ok");
-        return loadWorkspaces();
-      })
+        return loadWorkspaces(); })
       .catch(function (error) { mgSet(wsStatus, "删除失败，未移入回收站：" + error.message, "down"); })
       .finally(function () { wsDeleteBusy = false; });
   }
-
   function trapWsDeleteFocus(event) {
     if (!wsDeleteModal || event.key !== "Tab") return;
     var nodes = Array.prototype.filter.call(
@@ -413,7 +346,6 @@
       first.focus();
     }
   }
-
   function loadTextbooks() {
     if (!wsTextbookSelect) return Promise.resolve();
     wsTextbookSelect.textContent = "";
@@ -423,8 +355,7 @@
     wsTextbookSelect.appendChild(fallback);
     return fetch("/api/bank/textbooks", { cache: "no-store" })
       .then(function (response) {
-        return readJson(response, "/api/bank/textbooks", "GET");
-      })
+        return readJson(response, "/api/bank/textbooks", "GET"); })
       .then(function (data) {
         var items = (data && data.items) || [];
         textbookById = {};
@@ -437,31 +368,25 @@
           none.disabled = true;
           wsTextbookSelect.appendChild(none);
           mgSet(wsStatus, "当前题库没有 textbooks 登记表（老库未升级）；新建工作区仍可用，版本待大纲导入后再选。", "warn");
-          return;
-        }
+          return; }
         items.forEach(function (item) {
           textbookById[item.id] = item.name;
           var option = el("option");
           option.value = item.id;
           option.textContent = item.name + (item.is_default ? "（默认）" : "") +
             (item.publisher ? " · " + item.publisher : "");
-          wsTextbookSelect.appendChild(option);
-        });
-      })
+          wsTextbookSelect.appendChild(option); }); })
       .catch(function (error) { mgSet(wsStatus, "读取教材版本清单失败：" + error.message, "down"); });
   }
-
   function createWorkspace() {
     if (wsBusy || !wsNameInput) return;
     var name = String(wsNameInput.value || "").trim();
     if (!name) { mgSet(wsStatus, "请先填写工作区名称。", "warn"); wsNameInput.focus(); return; }
     var textbookId = wsTextbookSelect ? String(wsTextbookSelect.value || "") : "";
-    // 教材版本随新建一次性登记：重启已经开始，再补一刀 /textbook 会撞在进程退出上。
     runWorkspaceRequest(function () {
       return apiCall("/api/workspaces", "POST", { name: name, textbook_id: textbookId });
     }, "正在新建工作区「" + name + "」并重启底座，请稍候…", "新建失败");
   }
-
   if (wsCreateBtn) wsCreateBtn.addEventListener("click", createWorkspace);
   if (wsTextbookRefresh) wsTextbookRefresh.addEventListener("click", function () {
     loadTextbooks().then(loadWorkspaces);
@@ -501,7 +426,6 @@
     hideRestartWait();
     reloadHostPage();
   });
-
     return {
       RESTART_POLL_MS: RESTART_POLL_MS,
       RESTART_TIMEOUT_MS: RESTART_TIMEOUT_MS,
@@ -559,6 +483,5 @@
       wsTextbookSelect: wsTextbookSelect,
     };
   }
-
   global.JzoStWorkspace = { create: create };
 })(window);

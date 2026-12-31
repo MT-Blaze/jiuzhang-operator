@@ -269,10 +269,11 @@ class HostRelayV071Test(unittest.TestCase):
         self.assertIn('broadcast("editor.apply_patch"', STAGE)
 
     def test_05_dedupe_channels_are_retired(self) -> None:
-        """3.6 下架全库查重清洗：relay 分支与命令声明都不许回来。"""
+        """3.6 下架的只有「查重清洗」旧通道；全库查重合并（groups/merge）仍在校。
+        relay 的 dedupe_scan 分支与命令声明都不许回来。"""
         self.assertNotIn('"bank.dedupe_scan"', STAGE)
-        self.assertNotIn('"bank.dedupe_merge"', STAGE)
         self.assertNotIn('method === "bank.dedupe_scan"', STAGE)
+        self.assertNotIn('"bank.dedupe_clean"', STAGE)
         # 不得退化成 assertNotIn("/duplicates", STAGE)：3.5 的 pending.batch_duplicates 合法使用该路径。
 
     def test_06_clean_review_falls_back_when_canvas_not_live(self) -> None:

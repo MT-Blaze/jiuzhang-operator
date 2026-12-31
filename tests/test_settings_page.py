@@ -30,13 +30,14 @@ STAGE_JS = stage_source()
 
 class SettingsRouteTest(unittest.TestCase):
     def test_01_route_serves_settings_page(self) -> None:
-        from app.main import app
+        from app.main import _render_page, app
 
         endpoints = {getattr(route, "path", None): getattr(route, "endpoint", None) for route in app.routes}
         endpoint = endpoints.get("/settings")
         self.assertIsNotNone(endpoint, "缺少 /settings 路由")
         response = asyncio.run(endpoint())
-        self.assertEqual(Path(response.path), STATIC / "settings.html")
+        self.assertEqual(response.body, _render_page("settings.html"))
+        self.assertIn("no-store", response.headers["cache-control"])
 
     def test_02_console_tab_embeds_this_page_and_route_stays_alive(self) -> None:
         """画布页签内嵌的是本页；同时 /settings 独立路由必须仍然可直达（防变砖）。"""

@@ -12,7 +12,7 @@
 | `jiuzhang-plugins/src/org.jiuzhang.paper-gen/backend/papergen/latex_content.py` | `paper_helper.py` 的文本清洗、Markdown 图片/TikZ 收集、选择括号/填空作答位、答题卡图提取 | 改为 Question 3.2 契约（options/answer/solution/solutions/images）与一题多解主解优先；去掉参考私有模块依赖 |
 | `.../backend/papergen/latex_gen.py` | `paper_helper.py::build_latex_document` 的 exam-zh 导言、绝密卷头、注意事项、19 题固定起点、留白宏、答案/集中答案结构 | 组件模板全参数化（边距/字体/字号行距/页眉页脚/答案方式），独立集中答案与附卷末；按本项目组件清单实现 |
 | `.../backend/papergen/answer_sheet.py` | `paper_helper.py::build_answer_sheet_latex` 的 A3 横版 ctexart、粉色圆角框、黑色定位块、考生号填涂格、注意事项 | 把写死的 19 题坐标改为按题型/题量动态排布并支持多页续框；支持自定义标题/字段 |
-| `.../backend/papergen/latex_compile.py` | `paper_helper.py::compile_tex_to_pdf` 的临时目录、两遍编译、`-no-shell-escape`、受限 kpathsea 环境、失败诊断、LRU 缓存 | 额外把子进程 TEMP 指向本次临时目录（规避 Windows 上 xdvipdfmx 因系统 TEMP 崩溃）；返回结构化结果；诊断抽取独立实现 |
+| `.../backend/papergen/latex_compile.py` | `paper_helper.py::compile_tex_to_pdf` 的临时目录、两遍编译、`-no-shell-escape`、受限 kpathsea 环境、失败诊断、LRU 缓存；2026-12-27 接入 `latex_preflight.repair_latex_before_compile` 与 `latex_diagnostics.build_local_latex_diagnostic` | 额外把子进程 TEMP 指向本次临时目录（规避 Windows 上 xdvipdfmx 因系统 TEMP 崩溃）；返回结构化结果；编译前自愈提示并入 warnings，失败结果附 `diagnostic` 本地诊断 |
 | `.../backend/papergen/preview_store.py` | `paper_pdf_preview.py` 的有界预览字典与按页取 PNG | 不依赖 PyMuPDF，改用 TeX Live 自带 `pdfinfo` / `pdftoppm`；无工具时显式报错 |
 | `.../backend/papergen/export_service.py` | `paper_export_api.py` 与 `create_tex_zip_package` / `create_full_bundle_zip_package` 的产物组织 | 重排为 student/explain/inplace/answers/sheet/tex/word/bundle 目标，统一错误与诊断 |
 | `.../backend/papergen/word_export.py` | `word_export_helper.py` 的「pandoc 只做公式转换、缺失降级」原则 | 不依赖 python-docx/lxml：pandoc 可用走 Markdown→docx；缺失用标准库写最小 OOXML，公式转纯文本并在响应/UI 明确提示 |

@@ -342,7 +342,7 @@ class HostChainTest(unittest.TestCase):
         # 差分全等已经钉死「规则不许多不许少」，这里不再点名其它规则名。
         self.assertIn(r"\begin{choices}", result["text"], "exam-zh 骨架不许被拆")
         self.assertIn(r"\fillin", result["text"], "\\fillin 在源码态是占位命令，不许换下划线")
-        self.assertIn("latex_style_dict.clean_for_write",
+        self.assertIn("latex_style_dict.contains_alias",
                       inspect.getsource(question_parser.clean_exam_source))
         self.assertIs(question_parser.latex_style_dict, latex_style_dict,
                       "批量入口与本字典必须是同一个模块对象")

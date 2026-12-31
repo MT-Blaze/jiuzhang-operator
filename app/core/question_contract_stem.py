@@ -1,16 +1,7 @@
-"""题目契约·题干层：题干、选项与配图的 dataclass 与校验。
-
-3.0 两层语义：Stem 是题干（正文/题型格式/模块/卷引用/选项/题源），
-Question 是问法（prompt/ordinal/难度/答案/解析）。选项只挂在题干上，
-选择题仅允许一问，因此旧文档根上的 options 仍按兼容字段接受。
-"""
-
 from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from typing import Any
-
 from app.core.contract_fields import (
     MAX_ERRORS as _MAX_ERRORS,
     ContractError,
@@ -19,21 +10,16 @@ from app.core.contract_fields import (
     present as _present,
     sequence as _sequence,
     text as _text,
-    unique as _unique,
-)
+    unique as _unique, )
 from app.core.question_contract_source import Source
-
 QUESTION_TYPES = ("single_choice", "multiple_choice", "fill_blank", "solution", "proof")
 CHOICE_TYPES = ("single_choice", "multiple_choice")
 IMAGE_ROLES = ("stem", "option", "solution")
-
 STEM_KEY_RE = re.compile(r"^s_[A-Za-z0-9_-]{8,64}$")
 IMAGE_ID_RE = re.compile(r"^img_[A-Za-z0-9_-]{1,63}$")
 OPTION_KEY_RE = re.compile(r"^[A-H]$")
 URI_RE = re.compile(r"^(asset://img_[A-Za-z0-9_-]+|/static/uploads/[^\s]+)$")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
-
-
 @dataclass(frozen=True)
 class ImageLayout:
     align: str = "center"
@@ -48,8 +34,6 @@ class ImageLayout:
         return cls(align=align, size=size)
     def as_document(self) -> dict[str, Any]:
         return {"align": self.align, "size": self.size}
-
-
 @dataclass(frozen=True)
 class Image:
     id: str
@@ -95,8 +79,6 @@ class Image:
         if self.layout is not None:
             document["layout"] = self.layout.as_document()
         return document
-
-
 @dataclass(frozen=True)
 class QuestionOption:
     key: str
@@ -122,12 +104,8 @@ class QuestionOption:
         if self.image_ids is not None:
             document["image_ids"] = list(self.image_ids)
         return document
-
-
 @dataclass(frozen=True)
 class Stem:
-    """题干：一层一个，多个问法共用同一个 stem_key。"""
-
     stem_key: str
     content: str
     format: str
@@ -156,7 +134,6 @@ class Stem:
                     if "exam_key" in mapping else None)
         volume_code = (_text(mapping["volume_code"], f"{path}.volume_code", caught, maximum=64)
                        if "volume_code" in mapping else None)
-
         options = None
         if "options" in mapping:
             items = _sequence(mapping["options"], f"{path}.options", caught,
@@ -164,17 +141,14 @@ class Stem:
             if items is not None:
                 options = tuple(
                     QuestionOption.from_document(item, f"{path}.options[{index}]", caught)
-                    for index, item in enumerate(items)
-                )
+                    for index, item in enumerate(items) )
         if fmt in CHOICE_TYPES:
             if options is None:
                 caught.append(f"{path}.options: 选择题必须提供选项")
         elif options is not None:
             caught.append(f"{path}.options: 只有选择题/多选题可以带选项")
-
         source = (Source.from_document(mapping["source"], f"{path}.source", caught)
                   if "source" in mapping else None)
-
         if len(caught) > _MAX_ERRORS:
             del caught[_MAX_ERRORS:]
         if errors is None and caught:
@@ -185,8 +159,7 @@ class Stem:
             "stem_key": self.stem_key,
             "content": self.content,
             "format": self.format,
-            "module_code": self.module_code,
-        }
+            "module_code": self.module_code, }
         for key in ("exam_key", "volume_code"):
             value = getattr(self, key)
             if value is not None:
@@ -196,18 +169,12 @@ class Stem:
         if self.source is not None:
             document["source"] = self.source.as_document()
         return document
-
-
 def validate_stem(document: Any) -> Stem:
-    """按契约校验并返回题干 dataclass；不合契约抛 ContractError。"""
     errors: list[str] = []
     stem = Stem.from_document(document, errors=errors)
     if errors:
         raise ContractError(errors)
     return stem
-
-
 __all__ = [
     "CHOICE_TYPES", "IMAGE_ROLES", "Image", "ImageLayout", "OPTION_KEY_RE",
-    "QUESTION_TYPES", "QuestionOption", "STEM_KEY_RE", "Stem", "validate_stem",
-]
+    "QUESTION_TYPES", "QuestionOption", "STEM_KEY_RE", "Stem", "validate_stem", ]

@@ -14,12 +14,6 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from fastapi import HTTPException
-
-# tikz 路由随后端一起迁入 editor 插件；别名挂回 app.api.tikz 供本模块沿用旧路径。
-from tests import editor_v2_support  # noqa: E402,F401
-
-from app.api import tikz as tikz_api
 from app.core.content import question_parser, tikz_render
 
 
@@ -83,34 +77,6 @@ class NormalizeTest(unittest.TestCase):
         status = tikz_render.status()
         self.assertEqual(set(status), {"available", "engine", "detail"})
         self.assertIsInstance(status["available"], bool)
-
-
-class TikzApiTest(unittest.TestCase):
-    def test_render_returns_uri(self) -> None:
-        with mock.patch.object(tikz_render, "render",
-                               return_value="/static/uploads/tikz/z.svg"):
-            body = tikz_api.tikz_render_code({"code": "\\draw (0,0)--(1,1);"})
-        self.assertEqual(body["uri"], "/static/uploads/tikz/z.svg")
-        self.assertEqual(body["engine"], tikz_render.ENGINE_LABEL)
-
-    def test_missing_code_is_400(self) -> None:
-        with self.assertRaises(HTTPException) as caught:
-            tikz_api.tikz_render_code({"code": "  "})
-        self.assertEqual(caught.exception.status_code, 400)
-
-    def test_unavailable_is_503(self) -> None:
-        with mock.patch.object(tikz_render, "render",
-                               side_effect=tikz_render.TikzUnavailable("没有 TeX")):
-            with self.assertRaises(HTTPException) as caught:
-                tikz_api.tikz_render_code({"code": "\\draw (0,0)--(1,1);"})
-        self.assertEqual(caught.exception.status_code, 503)
-
-    def test_rejected_is_422(self) -> None:
-        with mock.patch.object(tikz_render, "render",
-                               side_effect=tikz_render.TikzError("含不允许的命令")):
-            with self.assertRaises(HTTPException) as caught:
-                tikz_api.tikz_render_code({"code": "\\input{x}"})
-        self.assertEqual(caught.exception.status_code, 422)
 
 
 class RoundTripTest(unittest.TestCase):

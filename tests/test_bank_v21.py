@@ -127,7 +127,7 @@ class ModuleDictionaryTest(unittest.TestCase):
         # v22 起这里跟着 SCHEMA_VERSION 走：schema.sql 的版本号就是单源常量。
         body = self.paths.schema_path().read_text(encoding="utf-8")
         self.assertIn(f"PRAGMA user_version = {self.paths.SCHEMA_VERSION};", body)
-        self.assertEqual(27, self.paths.SCHEMA_VERSION)
+        self.assertEqual(30, self.paths.SCHEMA_VERSION)
 
     def test_04_fresh_build_has_ten_modules_and_empty_knowledge(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -304,9 +304,11 @@ class MigrateV21Test(unittest.TestCase):
                 tuple((row[1], row[2]) for row in _modules(con)),
             )
             for table in ("dim_knowledge_points", "chapter_knowledge_map",
-                          "knowledge_module_map", "question_knowledge_map",
-                          "knowledge_exam_map"):
+                          "knowledge_module_map", "question_knowledge_map"):
                 self.assertEqual(0, _count(con, table), table)
+            self.assertEqual(0, int(con.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'knowledge_exam_map'").fetchone()[0]), "v26 已删考点桥表")
             self.assertEqual(0, int(con.execute(
                 "SELECT COUNT(*) FROM stems WHERE module_id IS NOT NULL").fetchone()[0]),
                 "旧模块号不复用同一含义，题干上的旧标记必须摘掉")

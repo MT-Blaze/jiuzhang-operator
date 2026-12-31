@@ -71,6 +71,16 @@ class SymbolUnitTest(unittest.TestCase):
     def test_04_percent_escaped_inside_formula(self) -> None:
         self.assertEqual(norm("85%"), r"$85\,\%$")
 
+    def test_04b_prose_escaped_percent_and_nm_unit(self) -> None:
+        r"""B-232 第 18 题回归：正文 60\% 与 $28\mathrm{nm}$ 要渲染成规范公式。"""
+        self.assertEqual(norm(r"第一批占 60\%，次品率为 6\%"),
+                         r"第一批占 $60\,\%$，次品率为 $6\,\%$")
+        self.assertEqual(norm(r"20\%分位数"), r"20%分位数")
+        self.assertEqual(norm(r"50\% 分位数"), r"50% 分位数")
+        self.assertEqual(norm("3nm"), r"$3\,\mathrm{nm}$")
+        self.assertEqual(norm(r"工艺段覆盖至$28\mathrm{nm}$"),
+                         r"工艺段覆盖至$28\,\mathrm{nm}$")
+
     def test_05_celsius_spellings_unify(self) -> None:
         expected = r"$25\,^{\circ}\mathrm{C}$"
         for source in ("25°C", "25℃", "25 °C"):
